@@ -13,6 +13,8 @@ import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants
 import {
   getLastServiceId,
   clearLastServiceId,
+  getActiveBookingServiceId,
+  clearActiveBookingServiceId,
   getServicesFilterState,
   setServicesFilterState
 } from '../services/navigationState';
@@ -42,16 +44,21 @@ const Services: React.FC = () => {
 
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
-  // Resume last viewed service if user returns to Services without explicitly clicking "View All"
   useEffect(() => {
     const hasHighlight = location.search.includes('highlight') || location.hash.includes('service-');
     if (!isViewAllExplicit && !hasHighlight) {
+      const activeBookingId = getActiveBookingServiceId();
+      if (activeBookingId) {
+        navigate(`/book/${activeBookingId}`, { replace: true });
+        return;
+      }
       const lastServiceId = getLastServiceId();
       if (lastServiceId) {
         navigate(`/services/${lastServiceId}`, { replace: true });
         return;
       }
     } else if (isViewAllExplicit) {
+      clearActiveBookingServiceId();
       clearLastServiceId();
     }
   }, [isViewAllExplicit, location.search, location.hash, navigate]);
@@ -246,8 +253,6 @@ const Services: React.FC = () => {
             Connected directly to elite beauty agents across Nigeria. Live availability and upfront pricing.
           </motion.p>
         </header>
-
-
 
         {/* Filters & Search */}
         <section className="mb-6 sm:mb-8 md:mb-12 bg-brand-surface dark:bg-[#0D0D0D] pb-4">

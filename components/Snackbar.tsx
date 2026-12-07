@@ -1,17 +1,27 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect, ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, CheckCircle, AlertCircle, Info, AlertTriangle } from 'lucide-react';
 
 export type SnackbarType = 'success' | 'error' | 'info' | 'warning';
 
+export interface SnackbarOptions {
+    /** Keep the snackbar on screen until it is dismissed or replaced (no auto-dismiss timer). */
+    persistent?: boolean;
+    /** Stable key: showing a snackbar with the same key replaces the previous one instead of stacking. */
+    key?: string;
+}
+
 interface SnackbarMessage {
     id: string;
+    key?: string;
     message: string;
     type: SnackbarType;
+    persistent: boolean;
 }
 
 interface SnackbarContextType {
-    showSnackbar: (message: string, type: SnackbarType) => void;
+    showSnackbar: (message: string, type: SnackbarType, options?: SnackbarOptions) => void;
+    dismissSnackbar: (key: string) => void;
 }
 
 const SnackbarContext = createContext<SnackbarContextType | undefined>(undefined);
@@ -28,27 +38,78 @@ interface SnackbarProviderProps {
     children: ReactNode;
 }
 
+const AUTO_DISMISS_MS = 4000;
+
 export const SnackbarProvider: React.FC<SnackbarProviderProps> = ({ children }) => {
     const [snackbars, setSnackbars] = useState<SnackbarMessage[]>([]);
+    const counterRef = useRef(0);
+    const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-    const showSnackbar = useCallback((message: string, type: SnackbarType) => {
-        const id = Date.now().toString();
-        setSnackbars((prev) => [...prev, { id, message, type }]);
-
-        // Auto dismiss after 4 seconds
-        setTimeout(() => {
-            setSnackbars((prev) => prev.filter((snackbar) => snackbar.id !== id));
-        }, 4000);
+    const clearTimer = useCallback((id: string) => {
+        const timer = timersRef.current.get(id);
+        if (timer) {
+            clearTimeout(timer);
+            timersRef.current.delete(id);
+        }
     }, []);
 
-    const removeSnackbar = (id: string) => {
+    const removeSnackbar = useCallback((id: string) => {
+        clearTimer(id);
         setSnackbars((prev) => prev.filter((snackbar) => snackbar.id !== id));
-    };
+    }, [clearTimer]);
+
+    const dismissSnackbar = useCallback((key: string) => {
+        setSnackbars((prev) => {
+            prev.filter((s) => s.key === key).forEach((s) => clearTimer(s.id));
+            return prev.filter((s) => s.key !== key);
+        });
+    }, [clearTimer]);
+
+    const showSnackbar = useCallback((message: string, type: SnackbarType, options?: SnackbarOptions) => {
+        // Counter-based ids so two snackbars fired in the same millisecond never collide
+        counterRef.current += 1;
+        const id = `snackbar-${Date.now()}-${counterRef.current}`;
+        const persistent = Boolean(options?.persistent);
+        const key = options?.key;
+
+        setSnackbars((prev) => {
+            const kept = key
+                ? prev.filter((s) => {
+                    if (s.key === key) {
+                        clearTimer(s.id);
+                        return false;
+                    }
+                    return true;
+                })
+                : prev;
+            return [...kept, { id, key, message, type, persistent }];
+        });
+
+        if (!persistent) {
+            const timer = setTimeout(() => {
+                timersRef.current.delete(id);
+                setSnackbars((prev) => prev.filter((snackbar) => snackbar.id !== id));
+            }, AUTO_DISMISS_MS);
+            timersRef.current.set(id, timer);
+        }
+    }, [clearTimer]);
+
+    useEffect(() => {
+        const timers = timersRef.current;
+        return () => {
+            timers.forEach((timer) => clearTimeout(timer));
+            timers.clear();
+        };
+    }, []);
 
     return (
-        <SnackbarContext.Provider value={{ showSnackbar }}>
+        <SnackbarContext.Provider value={{ showSnackbar, dismissSnackbar }}>
             {children}
-            <div className="fixed bottom-24 sm:bottom-6 right-4 sm:right-6 z-[100] flex flex-col gap-3 pointer-events-none max-w-[calc(100vw-2rem)] sm:max-w-md">
+            {/* Full-width on phones (never clipped off-screen), anchored card on larger screens */}
+            <div
+                className="fixed left-4 right-4 sm:left-auto sm:right-6 bottom-24 sm:bottom-6 z-[100] flex flex-col gap-3 pointer-events-none sm:max-w-md"
+                style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+            >
                 <AnimatePresence>
                     {snackbars.map((snackbar) => (
                         <SnackbarItem key={snackbar.id} snackbar={snackbar} onClose={() => removeSnackbar(snackbar.id)} />
@@ -78,26 +139,33 @@ const SnackbarItem: React.FC<{ snackbar: SnackbarMessage; onClose: () => void }>
 
     const getIcon = (type: SnackbarType) => {
         switch (type) {
-            case 'success': return <CheckCircle className="w-5 h-5" />;
-            case 'error': return <AlertCircle className="w-5 h-5" />;
-            case 'info': return <Info className="w-5 h-5" />;
-            case 'warning': return <AlertTriangle className="w-5 h-5" />;
+            case 'success': return <CheckCircle className="w-5 h-5 shrink-0" />;
+            case 'error': return <AlertCircle className="w-5 h-5 shrink-0" />;
+            case 'info': return <Info className="w-5 h-5 shrink-0" />;
+            case 'warning': return <AlertTriangle className="w-5 h-5 shrink-0" />;
         }
     };
 
     return (
         <motion.div
-            initial={{ opacity: 0, x: 100, scale: 0.9 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 20, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-            className={`pointer-events-auto min-w-[300px] max-w-sm p-4 rounded-2xl shadow-xl backdrop-blur-md flex items-center justify-between gap-4 ${getStyles(snackbar.type)}`}
+            role={snackbar.type === 'error' ? 'alert' : 'status'}
+            aria-live={snackbar.type === 'error' ? 'assertive' : 'polite'}
+            initial={{ opacity: 0, y: 24, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+            className={`pointer-events-auto w-full p-4 rounded-2xl shadow-xl backdrop-blur-md flex items-start justify-between gap-3 ${getStyles(snackbar.type)}`}
         >
-            <div className="flex items-center gap-3">
+            <div className="flex items-start gap-3 min-w-0">
                 {getIcon(snackbar.type)}
-                <span className="font-bold text-sm leading-snug">{snackbar.message}</span>
+                <span className="font-bold text-sm leading-snug break-words">{snackbar.message}</span>
             </div>
-            <button onClick={onClose} className="p-1 hover:bg-black/10 rounded-xl transition-colors">
+            <button
+                type="button"
+                onClick={onClose}
+                aria-label="Dismiss message"
+                className="p-1 hover:bg-black/10 rounded-xl transition-colors shrink-0 cursor-pointer"
+            >
                 <X className="w-4 h-4" />
             </button>
         </motion.div>

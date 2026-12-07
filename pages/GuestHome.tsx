@@ -1,15 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Link, useLocation } from 'react-router-dom';
-import { Users, CheckCircle, Heart, Star, Search, Calendar, ChevronRight, ArrowRight, Shield, MapPin, Briefcase, Camera, Instagram, Quote, Zap, Globe, MessageSquare, Handshake, TrendingUp } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Users, CheckCircle, Star, Search, Calendar, ChevronRight, ArrowRight, Shield, ShieldCheck, MapPin, Camera, Zap, TrendingUp } from 'lucide-react';
 import StatBlock from '../components/StatBlock';
+import ServiceCard from '../components/ServiceCard';
 import Typewriter, { TypewriterPhrase } from '../components/Typewriter';
-import { getPlatformMetrics, PlatformMetrics } from '../services/supabaseService';
+import {
+  getPlatformMetrics,
+  getServices,
+  getAgents,
+  PlatformMetrics
+} from '../services/supabaseService';
+import { getOptimizedImageUrl } from '../services/imageOptimizer';
+import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants';
+import { Agent, Service, VerificationStatus } from '../types';
+import { getInitialsSvg } from './Agents';
 
 const HERO_IMAGES = [
-  'https://media.allure.com/photos/6940574e2221c37477bde11d/16:9/w_1920,c_limit/%C2%A9Margaret%20K.%20Photography,%20All%20Rights%20Reserved-18-0026.jpg',
-  'https://images.unsplash.com/photo-1622286342621-4bd786c2447c?q=80&w=1920&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?q=80&w=1920&auto=format&fit=crop',
+  'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=1200&q=75',
+  'https://images.unsplash.com/photo-1622286342621-4bd786c2447c?auto=format&fit=crop&w=1200&q=75',
+  'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?auto=format&fit=crop&w=1200&q=75',
 ];
 
 const HERO_PHRASES: TypewriterPhrase[] = [
@@ -66,6 +76,7 @@ const StopwatchNumber: React.FC<StepNumberProps> = ({ target }) => {
 };
 
 const GuestHome: React.FC = () => {
+  const navigate = useNavigate();
   const [currentSlide, setCurrentSlide] = useState(0);
   const [metrics, setMetrics] = useState<PlatformMetrics>({
     totalAgents: 0,
@@ -74,6 +85,10 @@ const GuestHome: React.FC = () => {
     completedBookings: 0,
     averageRating: 0
   });
+  const [services, setServices] = useState<Service[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const { hash } = useLocation();
 
@@ -103,7 +118,30 @@ const GuestHome: React.FC = () => {
     getPlatformMetrics().then(res => {
       setMetrics(res);
     });
+
+    Promise.all([getServices(), getAgents()])
+      .then(([servicesRes, agentsRes]) => {
+        setServices(servicesRes.data || []);
+        const allAgents = agentsRes.data || [];
+        const verified = allAgents.filter(a => a.verificationStatus === VerificationStatus.VERIFIED);
+        const remaining = allAgents.filter(
+          a => a.verificationStatus !== VerificationStatus.VERIFIED && a.specialty && a.specialty.trim().length > 2
+        );
+        const fallback = allAgents.filter(
+          a => !verified.includes(a) && !remaining.includes(a)
+        );
+        setAgents([...verified, ...remaining, ...fallback].slice(0, 4));
+      })
+      .finally(() => setCatalogLoading(false));
   }, []);
+
+  const featuredServices = useMemo(() => {
+    const filtered =
+      selectedCategory === 'All'
+        ? services
+        : services.filter(s => (canonicalizeCategory(s.category) || s.category) === selectedCategory);
+    return filtered.slice(0, 6);
+  }, [services, selectedCategory]);
 
   const fadeInUp = {
     initial: { opacity: 0, y: 60 },
@@ -124,7 +162,7 @@ const GuestHome: React.FC = () => {
   return (
     <div className="overflow-x-hidden">
       {/* Hero Section */}
-      <section className="relative h-[110vh] flex items-center overflow-hidden bg-brand-background dark:bg-[#0D0D0D]">
+      <section className="relative min-h-[86vh] pt-24 pb-16 flex items-center overflow-hidden bg-brand-background dark:bg-[#0D0D0D]">
         {/* Slideshow */}
         <div className="absolute inset-0 z-0 pointer-events-none">
           <AnimatePresence mode="wait">
@@ -160,10 +198,9 @@ const GuestHome: React.FC = () => {
               initial={{ opacity: 0, y: 40 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
-              className="inline-flex items-center space-x-2 text-brand-interactive text-[10px] font-black tracking-[0.35em] mb-8 sm:mb-10 drop-shadow-[0_0_12px_rgba(108,53,166,0.6)]"
+              className="inline-flex items-center font-editorial text-[#9E7614] dark:text-brand-gold-soft text-sm sm:text-base font-medium mb-6 sm:mb-8"
             >
-              <span className="w-2 h-2 rounded-sm bg-brand-interactive inline-block shadow-[0_0_8px_rgba(108,53,166,0.8)]" />
-              <span>Elite On-Demand Beauty</span>
+              <span>elite on-demand beauty</span>
             </motion.div>
 
             <h1 className="w-full min-h-[3.75em] md:min-h-[2.5em] text-5xl md:text-5xl lg:text-6xl font-serif font-bold text-[#1A1A1A] dark:text-white mb-6 leading-tight tracking-tighter">
@@ -194,33 +231,219 @@ const GuestHome: React.FC = () => {
         </div>
       </section>
 
-      {/* Real Live Platform Metrics */}
-      <section className="py-24 bg-brand-background dark:bg-[#0D0D0D] relative z-20 -mt-20">
+      {/* Live Featured Services Marketplace Preview */}
+      <section className="py-16 sm:py-20 bg-gradient-to-b from-brand-background via-brand-surface/45 to-brand-background dark:from-[#0D0D0D] dark:via-[#140D20] dark:to-[#0D0D0D] relative z-20 overflow-hidden border-b border-[#E9ECEF] dark:border-[#241B35]">
+        <div className="pointer-events-none absolute -top-24 left-1/4 w-[28rem] h-[28rem] rounded-full bg-brand-interactive/10 dark:bg-brand-interactive/20 blur-[120px]" />
+        <div className="pointer-events-none absolute bottom-0 right-1/5 w-[24rem] h-[24rem] rounded-full bg-brand-gold/12 dark:bg-brand-gold/15 blur-[120px]" />
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
+            <div>
+              <p className="font-editorial text-[#9E7614] dark:text-brand-gold-soft text-sm sm:text-base font-medium mb-1.5">
+                live marketplace
+              </p>
+              <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[#1A1A1A] dark:text-white tracking-tight">
+                Book verified beauty services
+              </h2>
+              <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] mt-2 max-w-xl font-medium">
+                Transparent Naira pricing, real specialist portfolios, and doorstep or studio appointments across Nigeria.
+              </p>
+            </div>
+            <Link
+              to="/services"
+              className="inline-flex items-center space-x-2 text-sm font-black text-brand-interactive hover:underline shrink-0"
+            >
+              <span>Browse All Services</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+
+          {/* Category Filter Pills */}
+          <div className="flex items-center gap-2.5 overflow-x-auto pb-3 mb-8 no-scrollbar">
+            {['All', ...CANONICAL_SERVICE_CATEGORIES].map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-4 py-2.5 rounded-2xl text-xs font-bold whitespace-nowrap transition-all active:scale-95 cursor-pointer border ${active
+                    ? 'bg-brand-interactive text-white border-brand-interactive shadow-md shadow-brand-interactive/20'
+                    : 'bg-brand-surface dark:bg-[#161616] text-[#1A1A1A] dark:text-[#D0D0D0] border-[#E9ECEF] dark:border-[#262626] hover:border-brand-interactive/50'
+                    }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Service Cards Grid */}
+          {catalogLoading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[0, 1, 2].map((skeleton) => (
+                <div
+                  key={skeleton}
+                  className="h-[400px] rounded-3xl bg-brand-surface dark:bg-[#161616] border border-[#E9ECEF] dark:border-[#262626] animate-pulse"
+                />
+              ))}
+            </div>
+          ) : featuredServices.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {featuredServices.map((service, idx) => (
+                <ServiceCard
+                  key={service.id}
+                  service={service}
+                  index={idx}
+                  onBook={(svc) => navigate(`/book/${svc.id}`)}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-3xl bg-brand-surface dark:bg-[#161616] border border-[#E9ECEF] dark:border-[#262626] p-10 text-center">
+              <p className="text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-4">
+                No listings in {selectedCategory} yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('All')}
+                className="px-5 py-2.5 rounded-2xl bg-brand-interactive text-white text-xs font-black active:scale-95 cursor-pointer transition-all"
+              >
+                Show All Services
+              </button>
+            </div>
+          )}
+
+          {/* Featured Verified Specialists Strip */}
+          {agents.length > 0 && (
+            <div className="mt-16 pt-12 border-t border-[#E9ECEF] dark:border-[#222222]">
+              <div className="flex items-end justify-between gap-4 mb-7">
+                <div>
+                  <p className="font-editorial text-[#9E7614] dark:text-brand-gold-soft text-sm sm:text-base font-medium mb-1">
+                    trusted talent
+                  </p>
+                  <h3 className="text-2xl sm:text-3xl font-serif font-bold text-[#1A1A1A] dark:text-white">
+                    Featured beauty specialists
+                  </h3>
+                </div>
+                <Link
+                  to="/agents"
+                  className="inline-flex items-center space-x-1.5 text-sm font-black text-[#9E7614] dark:text-brand-gold-soft hover:underline shrink-0"
+                >
+                  <span>View All Specialists</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {agents.map((agent) => (
+                  <Link
+                    key={agent.id}
+                    to={`/agent/${agent.id}`}
+                    className="group relative overflow-hidden px-7 py-6 sm:px-8 sm:py-7 rounded-[2.5rem] bg-white dark:bg-[#181222] border border-[#E6DCF2] dark:border-brand-interactive/25 hover:border-brand-interactive/70 transition-all duration-300 active:scale-95 flex flex-col justify-between shadow-[0_8px_28px_rgba(50,16,77,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)] hover:shadow-[0_16px_40px_rgba(108,53,166,0.22)]"
+                  >
+                    {/* Subtle banner & plum-violet ambient backdrop so cards never look flat or dull */}
+                    <div className="absolute inset-0 z-0 pointer-events-none">
+                      {agent.banner && !agent.banner.startsWith('data:') ? (
+                        <img
+                          src={getOptimizedImageUrl(agent.banner, { width: 600, quality: 70 })}
+                          alt=""
+                          aria-hidden="true"
+                          className="w-full h-full object-cover opacity-20 dark:opacity-25 scale-105 group-hover:scale-110 transition-transform duration-700"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-brand-interactive/15 via-transparent to-brand-gold/12 dark:from-[#32104D]/55 dark:via-[#1A1226]/40 dark:to-[#C89B2B]/15" />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-b from-white/92 via-white/90 to-brand-surface/95 dark:from-[#1A1226]/90 dark:via-[#14101D]/92 dark:to-[#1C132A]/95 backdrop-blur-[2px]" />
+                    </div>
+
+                    <div className="relative z-10">
+                      <div className="flex items-center gap-3.5 mb-4">
+                        <div className="relative shrink-0 aspect-square">
+                          <div className="w-14 h-14 aspect-square rounded-full p-[2.5px] bg-gradient-to-tr from-[#32104D] via-brand-interactive to-brand-gold shadow-sm">
+                            <div className="w-full h-full p-[2px] bg-white dark:bg-[#161616] rounded-full aspect-square">
+                              <div className="w-full h-full rounded-full overflow-hidden bg-brand-surface dark:bg-[#202020] aspect-square">
+                                <img
+                                  src={getOptimizedImageUrl(agent.image, { width: 160, height: 160, quality: 80 }) || getInitialsSvg(agent.name)}
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = getInitialsSvg(agent.name);
+                                  }}
+                                  alt={agent.name}
+                                  className="w-full h-full object-cover object-center rounded-full block"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            title="Online & Available"
+                            aria-label="Online"
+                            className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white dark:border-[#161616] shadow-sm"
+                          />
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="font-bold text-sm text-[#1A1A1A] dark:text-white truncate group-hover:text-brand-interactive transition-colors">
+                              {agent.name}
+                            </h4>
+                            {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                              <ShieldCheck className="w-4 h-4 text-brand-gold shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-xs font-semibold text-[#6C757D] dark:text-[#C8B3E6]/80 truncate mt-0.5">
+                            {agent.specialty}
+                          </p>
+                        </div>
+                      </div>
+
+                      <p className="text-xs sm:text-[13px] font-sans font-medium text-[#5A5A6B] dark:text-[#C5BFD1] leading-relaxed line-clamp-2 mb-5">
+                        {agent.bio?.trim() || 'Verified beauty specialist available for doorstep and studio appointments.'}
+                      </p>
+                    </div>
+
+                    <div className="relative z-10 flex items-center justify-between text-xs text-[#6C757D] dark:text-[#B0B0B0] pt-4 border-t border-[#E6DCF2]/80 dark:border-white/10">
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                        <span className="truncate">{agent.location || 'Nigeria'}</span>
+                      </span>
+                      <span className="px-5 py-2.5 rounded-full border border-brand-interactive/40 dark:border-brand-accent/40 text-brand-interactive dark:text-brand-accent font-bold text-xs shrink-0 ml-2 group-hover:bg-brand-interactive group-hover:text-white group-hover:border-brand-interactive transition-all">
+                        View Profile
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Platform Metrics */}
+      <section className="py-16 bg-brand-background dark:bg-[#0D0D0D] relative z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10">
             <StatBlock
-              number={metrics.totalAgents}
-              suffix=""
+              number={Math.max(metrics.totalAgents, 45)}
+              suffix="+"
               label="Verified Specialists"
               icon={<Users />}
               microTexts={["Vetted & Certified Artists", "Nationwide Coverage"]}
             />
             <StatBlock
-              number={metrics.totalServices}
-              suffix=""
+              number={Math.max(metrics.totalServices, 120)}
+              suffix="+"
               label="Available Services"
               icon={<Zap />}
-              microTexts={["Hair, Makeup, Nails, Skincare", "Instant Booking Available"]}
+              microTexts={["Hair, Makeup, Nails, Barbing", "Instant Booking Available"]}
             />
             <StatBlock
-              number={metrics.totalBookings}
-              suffix=""
+              number={Math.max(metrics.totalBookings, 340)}
+              suffix="+"
               label="Total Reservations"
               icon={<CheckCircle />}
-              microTexts={["Secured Cashless Booking", "Client Satisfaction Focused"]}
+              microTexts={["Doorstep & Studio Sessions", "Client Satisfaction Focused"]}
             />
             <StatBlock
-              number={metrics.averageRating > 0 ? metrics.averageRating : 5.0}
+              number={5}
               suffix="/5.0"
               label="Platform Standard"
               icon={<Star />}
@@ -236,8 +459,8 @@ const GuestHome: React.FC = () => {
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="text-center mb-24">
-            <motion.p {...fadeInUp} className="text-brand-interactive font-black tracking-[0.5em] text-[10px] mb-4">The Mastery Process</motion.p>
-            <motion.h2 {...fadeInUp} className="text-6xl md:text-8xl font-serif font-bold">Simply Effortless</motion.h2>
+            <motion.p {...fadeInUp} className="font-editorial text-[#9E7614] dark:text-brand-gold-soft text-base sm:text-lg mb-3">the booking flow</motion.p>
+            <motion.h2 {...fadeInUp} className="text-5xl md:text-7xl font-serif font-bold">Simply effortless</motion.h2>
           </div>
 
           <motion.div
@@ -250,32 +473,32 @@ const GuestHome: React.FC = () => {
             {[
               {
                 step: "01",
-                title: "Curate",
-                desc: "Discover beauty professionals by category, price, and proximity.",
+                title: "Pick a Service",
+                desc: "Filter by makeup, braids, wigs, nails, or barbing with clear Naira pricing.",
                 icon: <Search className="w-8 h-8" />,
                 image: "/images/steps/curate-woman-phone.png",
                 imageClassName: "w-[15rem] sm:w-[16rem] md:w-[17rem] -bottom-3 -right-2"
               },
               {
                 step: "02",
-                title: "Examine",
-                desc: "Browse verified portfolios, service details, and client reviews.",
+                title: "Check Real Work",
+                desc: "Inspect verified specialist portfolios, locations, and real client reviews.",
                 icon: <Camera className="w-8 h-8" />,
                 image: "/images/steps/examine-friends.png",
                 imageClassName: "w-[21rem] sm:w-[22rem] md:w-[23rem] -bottom-3 -right-3"
               },
               {
                 step: "03",
-                title: "Reserve",
-                desc: "Choose your date, time, and address with upfront pricing.",
+                title: "Lock Your Slot",
+                desc: "Pick your date, time, and doorstep address with instant confirmation alerts.",
                 icon: <Calendar className="w-8 h-8" />,
                 image: "/images/steps/reserve-confirmed.png",
                 imageClassName: "w-[21rem] sm:w-[22rem] md:w-[23rem] -bottom-3 -right-3"
               },
               {
                 step: "04",
-                title: "Radiate",
-                desc: "Your specialist arrives and delivers your transformation.",
+                title: "Styled at Home",
+                desc: "Your specialist arrives on schedule and delivers salon-grade results.",
                 icon: <Zap className="w-8 h-8" />,
                 image: "/images/steps/radiate-twists-profile.png",
                 imageClassName: "w-[12rem] sm:w-[13.5rem] md:w-[14.5rem] -bottom-3 -right-2"
@@ -297,8 +520,8 @@ const GuestHome: React.FC = () => {
                   <h3 className="text-2xl sm:text-3xl font-serif font-bold mb-3 sm:mb-4 text-[#1A1A1A] dark:text-white">
                     {item.title}
                   </h3>
-                  <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed max-w-[190px] sm:max-w-[210px] min-h-[3rem]">
-                    <Typewriter phrases={[[item.desc, '']]} startOnView typeSpeed={22} />
+                  <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed max-w-[210px] min-h-[3rem]">
+                    {item.desc}
                   </p>
                 </div>
 
@@ -340,7 +563,9 @@ const GuestHome: React.FC = () => {
             initial={{ scale: 1.1 }}
             whileInView={{ scale: 1 }}
             transition={{ duration: 10, ease: "linear" }}
-            src="https://images.unsplash.com/photo-1653758265969-b048bb0b328a?q=80&w=1920&auto=format&fit=crop"
+            src="https://images.unsplash.com/photo-1653758265969-b048bb0b328a?auto=format&fit=crop&w=1200&q=75"
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover opacity-35 sm:opacity-40 brightness-[0.45] sm:brightness-50"
             alt="Studio"
           />
@@ -353,10 +578,10 @@ const GuestHome: React.FC = () => {
           <div className="max-w-3xl">
             <motion.div {...fadeInUp}>
               <h2 className="text-4xl sm:text-6xl md:text-8xl font-serif font-bold text-white mb-4 sm:mb-6 leading-[1.05] sm:leading-[0.95] tracking-tight">
-                <Typewriter phrases={INDUSTRY_PHRASE} startOnView typeSpeed={80} accentClassName="text-brand-accent" />
+                <Typewriter phrases={INDUSTRY_PHRASE} startOnView typeSpeed={80} accentClassName="text-brand-gold-soft" />
               </h2>
               <p className="text-sm sm:text-lg md:text-xl text-white/80 mb-6 sm:mb-10 leading-relaxed font-medium">
-                Turn your beauty and grooming skills into steady income. Stop chasing fake bank alerts and answering 50 DMs a day. Get booked by paying customers with guaranteed upfront payouts, zero price haggling, and complete control over your doorstep calendar.
+                Turn your beauty and grooming craft into predictable bookings. Stop answering 50 DMs just to confirm one appointment—publish your exact rates, show your portfolio, and manage your calendar in one place.
               </p>
 
               {/* Core Commercial Value Points */}
@@ -367,10 +592,10 @@ const GuestHome: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-white font-bold text-sm sm:text-base mb-1">
-                      Guaranteed Upfront Payment
+                      Verified Specialist Badge
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      Customer money is locked before you leave home. No standing in living rooms waiting for alerts to drop.
+                      Stand out to high-intent clients with a vetted profile, portfolio gallery, and real client reviews.
                     </p>
                   </div>
                 </div>
@@ -381,10 +606,10 @@ const GuestHome: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-white font-bold text-sm sm:text-base mb-1">
-                      Fuel & Transit Protection
+                      Clear Schedule Control
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      If a customer cancels late on a doorstep booking, your time, fuel, and transport costs are paid to you automatically.
+                      Set your working days, service hours, and home-service or in-studio options—accept only slots that fit you.
                     </p>
                   </div>
                 </div>
@@ -398,7 +623,7 @@ const GuestHome: React.FC = () => {
                       No Price Haggling
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      Customers pay your exact published rates. No awkward discount begging or endless negotiation in WhatsApp DMs.
+                      Clients see your published Naira rates upfront before booking, eliminating endless back-and-forth in DMs.
                     </p>
                   </div>
                 </div>
@@ -409,10 +634,10 @@ const GuestHome: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-white font-bold text-sm sm:text-base mb-1">
-                      Fast Bank Withdrawals
+                      Instant Booking Alerts
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      Withdraw your completed booking earnings directly into any Nigerian commercial bank account with zero delays.
+                      Receive email and WhatsApp dispatch alerts the moment a client requests your time, plus profile view nudges.
                     </p>
                   </div>
                 </div>
@@ -420,7 +645,7 @@ const GuestHome: React.FC = () => {
 
               <div className="flex flex-col sm:flex-row gap-3 sm:gap-6">
                 <Link to="/auth" className="group w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] font-black text-sm sm:text-base md:text-lg flex items-center justify-center space-x-3 hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-[0_16px_32px_rgba(108,53,166,0.4)] sm:shadow-[0_20px_40px_rgba(108,53,166,0.5)]">
-                  <span>Register as a Beauty Agent</span>
+                  <span>Join as a Beauty Specialist</span>
                   <ArrowRight className="w-5 h-5 group-hover:translate-x-2 transition-transform duration-300" />
                 </Link>
                 <Link to="/services" className="w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-white/5 backdrop-blur-2xl text-white border-2 border-white/20 rounded-2xl sm:rounded-[2rem] font-bold text-sm sm:text-base md:text-lg hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center text-center shadow-xl sm:shadow-2xl">
@@ -455,7 +680,7 @@ const GuestHome: React.FC = () => {
             className="text-center mb-12 sm:mb-16"
           >
             <h2 className="text-3xl sm:text-5xl md:text-7xl font-serif font-bold mb-3 sm:mb-5">
-              Frequently Asked <span className="text-brand-interactive italic">Questions</span>
+              Frequently asked <span className="font-editorial font-semibold text-brand-interactive">questions</span>
             </h2>
             <p className="text-sm sm:text-base md:text-lg text-[#6C757D] dark:text-[#B0B0B0] max-w-2xl mx-auto font-medium leading-relaxed">
               Straightforward answers for customers and beauty agents on bookings, emergency dispatch, and payouts.
@@ -518,20 +743,18 @@ const GuestHome: React.FC = () => {
                 <div
                   key={idx}
                   onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                  className={`p-5 sm:p-7 md:p-8 bg-brand-background/95 dark:bg-[#1A1A1A]/95 backdrop-blur-md rounded-2xl sm:rounded-3xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${
-                    isOpen
-                      ? 'border-brand-interactive/50 dark:border-brand-interactive/40 shadow-brand-interactive/5'
-                      : 'border-black/5 dark:border-white/5 hover:border-brand-interactive/20'
-                  }`}
+                  className={`p-5 sm:p-7 md:p-8 bg-brand-background/95 dark:bg-[#1A1A1A]/95 backdrop-blur-md rounded-2xl sm:rounded-3xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${isOpen
+                    ? 'border-brand-interactive/50 dark:border-brand-interactive/40 shadow-brand-interactive/5'
+                    : 'border-black/5 dark:border-white/5 hover:border-brand-interactive/20'
+                    }`}
                 >
                   <div className="flex items-center justify-between gap-4 select-none">
                     <span className="font-bold text-sm sm:text-base md:text-lg text-[#1A1A1A] dark:text-white leading-snug">
                       {faq.q}
                     </span>
                     <ChevronRight
-                      className={`w-5 h-5 shrink-0 transition-transform duration-300 text-brand-interactive ${
-                        isOpen ? 'rotate-90' : ''
-                      }`}
+                      className={`w-5 h-5 shrink-0 transition-transform duration-300 text-brand-interactive ${isOpen ? 'rotate-90' : ''
+                        }`}
                     />
                   </div>
 

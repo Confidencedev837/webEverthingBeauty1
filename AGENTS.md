@@ -1,7 +1,7 @@
 # Everything Beauty — App Architecture Reference
 
 > This file documents the architecture of the Everything Beauty codebase for AI agents working in this repository.
-> Read this before making structural decisions or generating new code.
+> **Canonical System Prompt, Global Engineering Directive & Complete Brand Taste**: see [GEMINI.md](./GEMINI.md) (and standalone all-project prompt [GLOBAL_SYSTEM_PROMPT.md](./GLOBAL_SYSTEM_PROMPT.md)) at the repository root — read before making structural decisions or generating new code.
 
 ---
 
@@ -140,8 +140,11 @@ WhatsApp notification (whatsappService.ts)
 - All new components must support dark mode — pair every light class with a `dark:` variant
 - Use `rounded-2xl` minimum for cards; prefer `rounded-3xl` or `rounded-[2.5rem]`
 - Interactive elements need `active:scale-95 cursor-pointer transition-all` for tactile feedback
+- Buttons and CTAs must use **Title Case** (first letter of each primary word capitalized, e.g., `Explore Services`, `Browse Verified Specialists`) with accessible contrast on both light and dark backgrounds
 
 ### Must-Avoid
+- Do NOT make headlines, subheadings, or eyebrow labels unnecessarily `uppercase` / all-caps or forced Title Case unless explicitly requested — use natural sentence-case or lowercase with upright contrasting font (`font-editorial`, NOT `italic`) instead
+- Do NOT use pulsing dots or decorative dots next to headings or eyebrow labels
 - Do NOT use `font-light` for user-visible content
 - Do NOT use inline `style={{}}` for anything achievable with Tailwind
 - Do NOT hardcode pixel values for spacing/sizing — use Tailwind scale

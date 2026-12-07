@@ -3,10 +3,20 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Compass, Home, Scissors, Tag, AlertCircle } from 'lucide-react';
-import { getLastAgentId, getLastServiceId } from '../services/navigationState';
+import { getLastAgentId, getLastServiceId, isAuthCallbackUrl } from '../services/navigationState';
+import LoadingState from '../components/LoadingState';
 
 const NotFound: React.FC = () => {
   const navigate = useNavigate();
+
+  // Never flash 404 while Supabase OAuth / email link hash tokens are being resolved
+  if (isAuthCallbackUrl()) {
+    return (
+      <div className="min-h-screen bg-brand-background dark:bg-[#0D0D0D] flex items-center justify-center px-4 py-20">
+        <LoadingState message="Completing sign-in..." />
+      </div>
+    );
+  }
   const lastAgentId = getLastAgentId();
   const lastServiceId = getLastServiceId();
 

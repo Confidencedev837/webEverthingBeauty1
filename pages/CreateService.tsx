@@ -38,7 +38,6 @@ import { useSnackbar } from '../components/Snackbar';
 import { createService, uploadMedia, invalidateCache } from '../services/supabaseService';
 import { Service } from '../types';
 
-// Step definition
 type Step = 1 | 2 | 3 | 4;
 
 interface CategoryOption {
@@ -148,7 +147,6 @@ const PRESET_FEATURES: Record<string, string[]> = {
     'Silk press or custom curls',
     'Maintenance care instructions'
   ],
-  // Legacy aliases
   'Hair Styling': [
     'One-on-one consultation',
     'Sanitized tools & parting combs',
@@ -183,24 +181,19 @@ const CreateService: React.FC = () => {
   const { showSnackbar } = useSnackbar();
   const navigate = useNavigate();
 
-  // Wizard Step
   const [currentStep, setCurrentStep] = useState<Step>(1);
 
-  // Step 1: Basics
   const [category, setCategory] = useState<string>(CATEGORIES[0].id);
   const [name, setName] = useState<string>('');
   const [description, setDescription] = useState<string>('');
 
-  // Step 2: Pricing, Duration & Service Delivery
   const [price, setPrice] = useState<string>('');
   const [durationMins, setDurationMins] = useState<number>(60);
   const [serviceDelivery, setServiceDelivery] = useState<'doorstep' | 'in_shop'>('doorstep');
 
-  // Step 3: Features & Inclusions
   const [features, setFeatures] = useState<string[]>(PRESET_FEATURES[CATEGORIES[0].id] || []);
   const [customFeatureInput, setCustomFeatureInput] = useState<string>('');
 
-  // Step 4: Photos & Review
   const [mediaUrls, setMediaUrls] = useState<string[]>([]);
   const [imageUrlInput, setImageUrlInput] = useState<string>('');
   const [isUploadingFile, setIsUploadingFile] = useState<boolean>(false);
@@ -208,7 +201,6 @@ const CreateService: React.FC = () => {
   const [uploadSuccess, setUploadSuccess] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Submission state
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [publishProgress, setPublishProgress] = useState<number>(0);
   const [publishSuccess, setPublishSuccess] = useState<boolean>(false);
@@ -216,10 +208,8 @@ const CreateService: React.FC = () => {
   const [createdServiceId, setCreatedServiceId] = useState<string | null>(null);
   const [certifyAuthentic, setCertifyAuthentic] = useState<boolean>(false);
 
-  // Validation errors
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Restore draft from sessionStorage on mount
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem(STORAGE_KEY);
@@ -235,11 +225,9 @@ const CreateService: React.FC = () => {
         if (draft.mediaUrls && Array.isArray(draft.mediaUrls)) setMediaUrls(draft.mediaUrls);
       }
     } catch {
-      // Ignore JSON parse errors
     }
   }, []);
 
-  // Autosave draft to sessionStorage
   useEffect(() => {
     try {
       sessionStorage.setItem(
@@ -256,11 +244,9 @@ const CreateService: React.FC = () => {
         })
       );
     } catch {
-      // Ignore storage write issues
     }
   }, [category, name, description, price, durationMins, serviceDelivery, features, mediaUrls]);
 
-  // When category changes, suggest relevant features if user hasn't added custom ones
   const handleCategorySelect = (newCategory: string) => {
     setCategory(newCategory);
     if (PRESET_FEATURES[newCategory]) {
@@ -268,7 +254,6 @@ const CreateService: React.FC = () => {
     }
   };
 
-  // Step 1 Validation
   const validateStep1 = (): boolean => {
     const errs: Record<string, string> = {};
     if (!name.trim()) {
@@ -443,13 +428,7 @@ const CreateService: React.FC = () => {
           if (res.url) {
             uploadedUrls.push(res.url);
           } else {
-            // Fallback to local Data URL
-            const dataUrl = await new Promise<string>((resolve) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result as string);
-              reader.readAsDataURL(optimizedFile);
-            });
-            uploadedUrls.push(dataUrl);
+            showSnackbar(res.error || `Failed to upload ${rawFile.name}. Please try again.`, 'error');
           }
         }
       }

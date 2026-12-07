@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getOptimizedImageUrl } from './imageOptimizer';
 import {
   Service,
   Agent,
@@ -12,14 +13,12 @@ import {
   BookingMessage
 } from '../types';
 
-// Helper to check if a URL points to a video
 export function isVideoUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const clean = url.toLowerCase().split('?')[0];
   return clean.endsWith('.mp4') || clean.endsWith('.webm') || clean.endsWith('.mov') || clean.endsWith('.ogg') || url.includes('/video/') || url.includes('video');
 }
 
-// Convert DB status string to UI BookingStatus enum
 export function mapBookingStatus(status: string | null | undefined): BookingStatus {
   switch (status?.toLowerCase()) {
     case 'confirmed':
@@ -34,7 +33,6 @@ export function mapBookingStatus(status: string | null | undefined): BookingStat
   }
 }
 
-// Convert DB verification status string to UI VerificationStatus enum
 export function mapVerificationStatus(status: string | null | undefined): VerificationStatus {
   switch (status?.toLowerCase()) {
     case 'verified':
@@ -47,14 +45,10 @@ export function mapVerificationStatus(status: string | null | undefined): Verifi
   }
 }
 
-// ==========================================
-// PERSISTENT SWR CACHE & CONCURRENCY SYSTEM
-// ==========================================
-
 interface CacheEntry<T> {
   data: T;
   timestamp: number;
-  ttl: number; // ms
+  ttl: number;
 }
 
 const STORAGE_PREFIX = 'eb_cache_';
@@ -180,10 +174,6 @@ async function withInFlight<T>(key: string, fetcher: () => Promise<T>): Promise<
   return promise;
 }
 
-// ==========================================
-// SERVICES API (STRICT PRODUCTION)
-// ==========================================
-
 export async function getServices(forceRefresh = false): Promise<{ data: Service[]; error?: string }> {
   const CACHE_KEY = 'services:all';
   if (!forceRefresh) {
@@ -192,7 +182,6 @@ export async function getServices(forceRefresh = false): Promise<{ data: Service
       if (isCacheFresh(CACHE_KEY)) {
         return { data: cached };
       }
-      // Stale-While-Revalidate: Return instant cached copy for 0ms load, revalidate silently in background!
       void withInFlight(CACHE_KEY, async () => {
         await executeFetchServices(CACHE_KEY);
       });
@@ -205,7 +194,6 @@ export async function getServices(forceRefresh = false): Promise<{ data: Service
 
 async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[]; error?: string }> {
   try {
-    // Fire services query and reviews query in PARALLEL to avoid sequential round trips
     const [servicesRes, reviewsRes] = await Promise.all([
       supabase
         .from('services')
@@ -261,9 +249,11 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
 
     const formattedServices: Service[] = dbServices.map((s: any) => {
       const agentProfile = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
-      const images: string[] = Array.isArray(s.image_url)
+      const rawImages: string[] = Array.isArray(s.image_url)
         ? s.image_url.filter(Boolean)
         : (typeof s.image_url === 'string' && s.image_url.trim() ? [s.image_url] : []);
+
+      const images: string[] = rawImages.map(img => getOptimizedImageUrl(img, { width: 600, quality: 75 }));
 
       const gallery: ServiceGalleryItem[] = images.map((imgUrl) => ({
         type: isVideoUrl(imgUrl) ? 'video' : 'image',
@@ -271,7 +261,8 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         thumbnail: isVideoUrl(imgUrl) ? '' : imgUrl
       }));
 
-      const primaryImage = images.find(img => !isVideoUrl(img)) || images[0] || '';
+      const rawPrimary = images.find(img => !isVideoUrl(img)) || images[0] || '';
+      const primaryImage = getOptimizedImageUrl(rawPrimary, { width: 600, quality: 75 });
 
       const revInfo = ratingsMap[s.id];
       const rating = revInfo && revInfo.count > 0 ? Number((revInfo.total / revInfo.count).toFixed(1)) : 0;
@@ -290,14 +281,14 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         features: Array.isArray(s.features) ? s.features : [],
         agentId: s.agent_id || agentProfile?.id || '',
         agentName: agentProfile?.full_name || 'Beauty Specialist',
-        agentImage: agentProfile?.avatar_url || '',
+        agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
         agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
         agentLocation: agentProfile?.location || 'Nigeria',
         gallery
       };
     });
 
-    setCached(CACHE_KEY, formattedServices, 120000); // 2 minute cache
+    setCached(CACHE_KEY, formattedServices, 120000);
     return { data: formattedServices };
   } catch (err: any) {
     console.error('getServices exception:', err);
@@ -379,9 +370,11 @@ async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{
     }
 
     const agentProfile = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
-    const images: string[] = Array.isArray(s.image_url)
+    const rawImages: string[] = Array.isArray(s.image_url)
       ? s.image_url.filter(Boolean)
       : (typeof s.image_url === 'string' && s.image_url.trim() ? [s.image_url] : []);
+
+    const images: string[] = rawImages.map(img => getOptimizedImageUrl(img, { width: 800, quality: 75 }));
 
     const gallery: ServiceGalleryItem[] = images.map((imgUrl) => ({
       type: isVideoUrl(imgUrl) ? 'video' : 'image',
@@ -389,7 +382,8 @@ async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{
       thumbnail: isVideoUrl(imgUrl) ? '' : imgUrl
     }));
 
-    const primaryImage = images.find(img => !isVideoUrl(img)) || images[0] || '';
+    const rawPrimary = images.find(img => !isVideoUrl(img)) || images[0] || '';
+    const primaryImage = getOptimizedImageUrl(rawPrimary, { width: 800, quality: 75 });
 
     const serviceObj: Service = {
       id: s.id,
@@ -404,7 +398,7 @@ async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{
       features: Array.isArray(s.features) ? s.features : [],
       agentId: s.agent_id || agentProfile?.id || '',
       agentName: agentProfile?.full_name || 'Beauty Specialist',
-      agentImage: agentProfile?.avatar_url || '',
+      agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
       agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
       agentLocation: agentProfile?.location || 'Nigeria',
       gallery
@@ -516,8 +510,8 @@ async function executeFetchAgents(CACHE_KEY: string): Promise<{ data: Agent[]; e
         rating,
         reviews: reviewCount,
         experience: a.years_exp || 0,
-        image: a.avatar_url || '',
-        banner: a.banner_url || '',
+        image: getOptimizedImageUrl(a.avatar_url, { width: 200, height: 200, quality: 80 }) || '',
+        banner: getOptimizedImageUrl(a.banner_url, { width: 800, quality: 75 }) || '',
         bio: a.bio || '',
         location: a.location || 'Nigeria',
         phone: a.phone || '',

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, useScroll, useAnimationControls, useMotionValueEvent } from 'framer-motion';
-import { Star, Clock, MapPin, Heart, Bookmark, Share2, Check, ArrowRight, Calendar, Play, Pause, Volume2, VolumeX, Maximize, ChevronLeft, ChevronRight, MessageSquare, Send, AlertCircle, RefreshCw, User, X } from 'lucide-react';
+import { Star, Clock, MapPin, Heart, Bookmark, Share2, Check, ArrowRight, Calendar, Play, Pause, Volume2, VolumeX, Maximize, ChevronLeft, MessageSquare, Send, AlertCircle, RefreshCw, User, X } from 'lucide-react';
 import { Service, Review, ServiceGalleryItem, UserRole } from '../types';
 import {
   getServiceById,
@@ -17,14 +17,16 @@ import {
 } from '../services/supabaseService';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
+import { buildPublicShareUrl } from '../constants';
+import { notifyServiceLiked } from '../services/emailService';
 import BookingModal from '../components/BookingModal';
-import { setLastServiceId, clearLastServiceId } from '../services/navigationState';
+import { setLastServiceId, clearLastServiceId, prepareAuthRedirect, getBookingDraft } from '../services/navigationState';
 
 const ServiceDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, currentUser, role } = useAuth();
+  const { user, currentUser, role, loading: authLoading } = useAuth();
   const { showSnackbar } = useSnackbar();
   const [service, setService] = useState<Service | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -47,7 +49,6 @@ const ServiceDetail: React.FC = () => {
   const [videoDuration, setVideoDuration] = useState('0:00');
   const [isMuted, setIsMuted] = useState(false);
 
-  // Review submission state
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [newRating, setNewRating] = useState(5);
   const [newComment, setNewComment] = useState('');
@@ -55,7 +56,6 @@ const ServiceDetail: React.FC = () => {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
 
-  // Scroll-linked Shimmer Effect Controller
   const shimmerControls = useAnimationControls();
   const lastScrollY = useRef(0);
   const isShimmerRunning = useRef(false);
@@ -79,7 +79,6 @@ const ServiceDetail: React.FC = () => {
 
   useMotionValueEvent(scrollY, "change", (currentY) => {
     const delta = Math.abs(currentY - lastScrollY.current);
-    // When the user scrolls up or down a little bit (>= 16px), trigger shimmer
     if (delta > 16 && !isShimmerRunning.current) {
       lastScrollY.current = currentY;
       triggerShimmer();
@@ -170,10 +169,17 @@ const ServiceDetail: React.FC = () => {
       showSnackbar(res.error || 'Could not update like status', 'error');
       return;
     }
-    showSnackbar(
-      nextState ? 'Liked service! Thank you for the support.' : 'Removed like from service.',
-      'success'
-    );
+    if (nextState) {
+      void notifyServiceLiked({
+        agentId: service.agentId,
+        agentName: service.agentName || 'Specialist',
+        serviceId: service.id,
+        serviceName: service.name,
+        likerId: user?.id,
+        likerLocation: currentUser?.address,
+        serviceLocation: service.agentLocation,
+      });
+    }
   };
 
   const handleToggleFavorite = async () => {
@@ -198,22 +204,23 @@ const ServiceDetail: React.FC = () => {
 
   const handleShare = async () => {
     if (!service) return;
+    const shareUrl = buildPublicShareUrl(`/services/${service.id}`);
     const shareData = {
       title: service.name,
       text: `Check out ${service.name} on Everything Beauty`,
-      url: window.location.href,
+      url: shareUrl,
     };
     if (navigator.share) {
       try {
         await navigator.share(shareData);
       } catch (err: any) {
         if (err.name !== 'AbortError') {
-          navigator.clipboard.writeText(window.location.href);
+          navigator.clipboard.writeText(shareUrl);
           showSnackbar('Service link copied to clipboard!', 'info');
         }
       }
     } else {
-      navigator.clipboard.writeText(window.location.href);
+      navigator.clipboard.writeText(shareUrl);
       showSnackbar('Service link copied to clipboard!', 'info');
     }
   };
@@ -306,9 +313,14 @@ const ServiceDetail: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!loading && service) {
+    if (!loading && !authLoading && service) {
       const searchParams = new URLSearchParams(location.search);
       if (searchParams.get('book') === 'true') {
+        if (!user) {
+          showSnackbar('Please sign in or register to book this service.', 'info');
+          navigate(prepareAuthRedirect(`/book/${service.id}`), { replace: true });
+          return;
+        }
         if (role === UserRole.AGENT) {
           showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
           navigate(`/services/${service.id}`, { replace: true });
@@ -317,16 +329,20 @@ const ServiceDetail: React.FC = () => {
         navigate(`/book/${service.id}`);
       }
     }
-  }, [loading, service, location.search, navigate, role, showSnackbar]);
+  }, [loading, authLoading, user, service, location.search, navigate, role, showSnackbar]);
 
   const handleBookClick = () => {
+    if (!service) return;
+    if (!user) {
+      showSnackbar('Please sign in or register to book this service.', 'info');
+      navigate(prepareAuthRedirect(`/book/${service.id}`));
+      return;
+    }
     if (role === UserRole.AGENT) {
       showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
       return;
     }
-    if (service) {
-      navigate(`/book/${service.id}`);
-    }
+    navigate(`/book/${service.id}`);
   };
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
@@ -403,9 +419,9 @@ const ServiceDetail: React.FC = () => {
             >
               Retry
             </button>
-            <Link 
-              to="/services?all=true" 
-              onClick={() => clearLastServiceId()} 
+            <Link
+              to="/services?all=true"
+              onClick={() => clearLastServiceId()}
               className="px-6 py-2.5 bg-brand-surface dark:bg-[#252525] rounded-xl text-xs font-bold text-[#6C757D]"
             >
               All Services
@@ -428,16 +444,19 @@ const ServiceDetail: React.FC = () => {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         {/* Breadcrumbs */}
-        <nav className="flex space-x-2 text-sm text-[#6C757D] mb-8">
-          <Link 
-            to="/services?all=true" 
-            onClick={() => clearLastServiceId()} 
-            className="hover:text-brand-interactive"
+        <nav className="flex items-center gap-3 text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-6 sm:mb-8">
+          <Link
+            to="/services?all=true"
+            onClick={() => clearLastServiceId()}
+            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 dark:bg-[#1A1A1A]/90 border border-[#E6DCF2] dark:border-[#2C2438] text-sm font-bold text-[#1A1A1A] dark:text-white hover:border-brand-interactive/50 hover:text-brand-interactive shadow-sm backdrop-blur-md active:scale-95 transition-all inline-flex items-center gap-2 shrink-0"
           >
-            Services
+            <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+            <span>Services</span>
           </Link>
-          <span>/</span>
-          <span className="text-brand-interactive font-bold">{service.category}</span>
+          <span className="text-base text-[#8C839B] dark:text-[#666]">/</span>
+          <span className="text-sm font-bold text-brand-interactive truncate max-w-[220px] sm:max-w-md">
+            {service.category}
+          </span>
         </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
@@ -647,26 +666,6 @@ const ServiceDetail: React.FC = () => {
                     }`}
                   aria-hidden="true"
                 />
-
-                {/* Glassmorphic Navigation Arrows */}
-                {gallery.length > 1 && (
-                  <>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handlePrevSlide(); }}
-                      className="absolute left-4 top-1/2 -translate-y-1/2 p-3 backdrop-blur-xl bg-black/45 hover:bg-black/70 border border-white/25 text-white rounded-2xl transition-all shadow-xl hover:scale-105 active:scale-95 z-20"
-                      aria-label="Previous slide"
-                    >
-                      <ChevronLeft className="w-6 h-6" />
-                    </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleNextSlide(); }}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 p-3 backdrop-blur-xl bg-black/45 hover:bg-black/70 border border-white/25 text-white rounded-2xl transition-all shadow-xl hover:scale-105 active:scale-95 z-20"
-                      aria-label="Next slide"
-                    >
-                      <ChevronRight className="w-6 h-6" />
-                    </button>
-                  </>
-                )}
               </motion.div>
 
               {/* Hero Action Row: Thumbnail Strip on Left + Radiant Book Now Button on Right (Layered gracefully over faded portrait) */}
@@ -716,7 +715,9 @@ const ServiceDetail: React.FC = () => {
                   />
                   <div className="flex items-center gap-3.5">
                     <Calendar className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 text-white" />
-                    <span className="font-black text-white text-base sm:text-lg">Book Appointment</span>
+                    <span className="font-black text-white text-base sm:text-lg">
+                      {getBookingDraft(service.id) ? 'Resume Booking' : 'Book Appointment'}
+                    </span>
                   </div>
                   <span className="font-black text-white text-xl sm:text-2xl lg:text-[26px] tracking-tight leading-none">
                     ₦{service.price.toLocaleString()}
@@ -1134,28 +1135,6 @@ const ServiceDetail: React.FC = () => {
                   />
                 )}
               </motion.div>
-
-              {/* Lightbox Navigation Chevrons */}
-              {gallery.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); handlePrevSlide(); }}
-                    className="absolute left-2 sm:left-6 top-1/2 -translate-y-1/2 p-3 sm:p-4 rounded-2xl bg-white/10 hover:bg-white/25 border border-white/20 text-white backdrop-blur-xl transition-all shadow-2xl active:scale-95 z-20"
-                    aria-label="Previous image"
-                  >
-                    <ChevronLeft className="w-6 h-6 sm:w-8 sm:h-8" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); handleNextSlide(); }}
-                    className="absolute right-2 sm:right-6 top-1/2 -translate-y-1/2 p-3 sm:p-4 rounded-2xl bg-white/10 hover:bg-white/25 border border-white/20 text-white backdrop-blur-xl transition-all shadow-2xl active:scale-95 z-20"
-                    aria-label="Next image"
-                  >
-                    <ChevronRight className="w-6 h-6 sm:w-8 sm:h-8" />
-                  </button>
-                </>
-              )}
             </div>
 
             {/* Bottom Gallery Thumbnail Strip */}

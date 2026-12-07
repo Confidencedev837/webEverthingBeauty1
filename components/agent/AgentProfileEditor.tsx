@@ -24,7 +24,8 @@ import {
 import { Agent, Service, VerificationStatus } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useSnackbar } from '../Snackbar';
-import { updateAgentProfile, isVideoUrl } from '../../services/supabaseService';
+import { updateAgentProfile, isVideoUrl, uploadMedia } from '../../services/supabaseService';
+import { compressImageForUpload } from '../../services/imageOptimizer';
 
 export function getInitialsSvg(name: string) {
   const initials = name ? name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'A';
@@ -72,28 +73,33 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   const [tempType, setTempType] = useState<'image' | 'video'>('image');
   const [isSaving, setIsSaving] = useState(false);
 
-  // File reader helper for direct uploads
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'banner' | 'gallery') => {
+  // Upload helper: compress images and store in Supabase Storage instead of base64 in DB
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'banner' | 'gallery') => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !user?.id) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        if (target === 'avatar') {
-          setAvatarUrl(reader.result);
-          setActiveEditModal(null);
-        } else if (target === 'banner') {
-          setBannerUrl(reader.result);
-          setActiveEditModal(null);
-        } else if (target === 'gallery') {
-          const isVideo = file.type.startsWith('video/');
-          setGallery(prev => [...prev, { type: isVideo ? 'video' : 'image', url: reader.result as string }]);
-          setActiveEditModal(null);
-        }
-      }
-    };
-    reader.readAsDataURL(file);
+    const isVideo = file.type.startsWith('video/');
+    const maxWidth = target === 'avatar' ? 512 : 1400;
+    const fileToUpload = isVideo ? file : await compressImageForUpload(file, maxWidth, 0.82);
+    const folder = target === 'avatar' ? 'avatars' : target === 'banner' ? 'banners' : 'gallery';
+
+    const res = await uploadMedia(user.id, fileToUpload, folder);
+    if (!res.url) {
+      showSnackbar(res.error || 'Failed to upload media. Please try again.', 'error');
+      return;
+    }
+
+    if (target === 'avatar') {
+      setAvatarUrl(res.url);
+      setActiveEditModal(null);
+    } else if (target === 'banner') {
+      setBannerUrl(res.url);
+      setActiveEditModal(null);
+    } else if (target === 'gallery') {
+      setGallery(prev => [...prev, { type: isVideo ? 'video' : 'image', url: res.url! }]);
+      setActiveEditModal(null);
+    }
+    showSnackbar('Media uploaded successfully!', 'success');
   };
 
   // Save all profile changes to Supabase

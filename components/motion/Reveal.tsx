@@ -4,15 +4,6 @@ import React, { ElementType } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { RevealProps, MOTION_EASE, DEFAULT_DURATION, DEFAULT_Y_OFFSET } from './types';
 
-/**
- * <Reveal>
- * Standalone scroll-reveal wrapper that animates an individual element
- * as soon as it enters the viewport.
- * 
- * - Animate only transform (translateY) and opacity for 60fps+ rendering
- * - Automatically respects `prefers-reduced-motion`
- * - Triggers once only ({ once: true })
- */
 export const Reveal: React.FC<RevealProps> = ({
   children,
   delay = 0,
@@ -25,7 +16,6 @@ export const Reveal: React.FC<RevealProps> = ({
   const shouldReduceMotion = useReducedMotion();
   const MotionComponent = motion(Component as ElementType);
 
-  // If user requests reduced motion, show content instantly without offset
   if (shouldReduceMotion) {
     return <Component className={className}>{children}</Component>;
   }

@@ -1,29 +1,20 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
 
-// ============================================================================
-// SCROLL-LINKED STAT BOX TUNING CONSTANTS
-// ============================================================================
-/** Spring physics configuration for fast, ultra-responsive scroll tracking */
 export const STAT_BOX_SPRING_CONFIG = {
   stiffness: 500,
   damping: 32,
   mass: 0.08
 } as const;
 
-/** Progress checkpoints: [entering viewport, peak scale point, exiting viewport] */
 export const STAT_BOX_SCALE_INPUT: number[] = [0, 0.55, 1];
 
-/** Scale multipliers corresponding to progress checkpoints: [at entry, at focal peak, after leaving top] */
 export const STAT_BOX_SCALE_OUTPUT: number[] = [0.8, 1, 0.92];
 
-/** Progress checkpoints for box opacity interpolation */
 export const STAT_BOX_OPACITY_INPUT: number[] = [0, 0.2, 0.85, 1];
 
-/** Opacity levels corresponding to progress checkpoints */
 export const STAT_BOX_OPACITY_OUTPUT: number[] = [0.35, 1, 1, 0.5];
 
-/** Scroll intersection target boundaries */
 export const STAT_BOX_SCROLL_OFFSET: ['start end', 'end start'] = ['start end', 'end start'];
 import {
   House,
@@ -61,6 +52,7 @@ import {
   Phone,
   ArrowRight,
   ExternalLink,
+  Navigation,
   Smile,
   Coins,
   Palette
@@ -95,6 +87,7 @@ import EditServiceModal from '../components/agent/EditServiceModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import { useSnackbar } from '../components/Snackbar';
 import { dispatchBookingStatusUpdate, getWhatsAppUrl } from '../services/whatsappService';
+import { sendBookingStatusEmail } from '../services/emailService';
 
 const DAYS_OF_WEEK = [
   'Monday',
@@ -131,12 +124,6 @@ const springTransition = {
   damping: 25
 };
 
-/**
- * SkewedBounceTypewriter
- * Animates text character-by-character with tactile 3D perspective skew,
- * energetic spring bounce, and word-safe wrapping.
- * Re-triggers on page reload or tab navigation.
- */
 interface SkewedBounceTypewriterProps {
   text: string;
   trailingNode?: React.ReactNode;
@@ -421,6 +408,17 @@ const AgentDashboard: React.FC = () => {
           time: targetBooking.time,
           address: targetBooking.address
         }).catch(() => { });
+
+        void sendBookingStatusEmail({
+          bookingId: targetBooking.id,
+          status: newStatus,
+          customerId: targetBooking.customerId,
+          customerName: targetBooking.customerName,
+          agentName: targetBooking.agentName || currentUser?.name || 'Specialist',
+          serviceName: targetBooking.serviceName,
+          date: targetBooking.date,
+          time: targetBooking.time
+        });
       }
     } else {
       showSnackbar('Failed to update status', 'error');
@@ -676,8 +674,8 @@ const AgentDashboard: React.FC = () => {
               onClick={() => setView('availability')}
               title="Click to view & edit appointment schedule"
               className={`px-4 sm:px-5 py-2.5 rounded-2xl text-xs font-black flex items-center space-x-2.5 transition-all duration-300 backdrop-blur-2xl cursor-pointer select-none active:scale-95 hover:scale-[1.02] ${availability.isEmergencyOff
-                  ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.14] text-rose-600 dark:text-rose-400 border border-rose-500/30 dark:border-rose-400/25 shadow-[inset_0_1px_2px_rgba(255,255,255,0.7),0_8px_20px_-4px_rgba(244,63,94,0.22),0_2px_6px_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),inset_0_-1px_2px_rgba(0,0,0,0.5),0_10px_24px_-4px_rgba(0,0,0,0.5)]'
-                  : 'bg-emerald-500/[0.08] dark:bg-emerald-500/[0.14] text-emerald-600 dark:text-emerald-400 border border-emerald-500/35 dark:border-emerald-400/25 shadow-[inset_0_1px_2px_rgba(255,255,255,0.8),0_8px_20px_-4px_rgba(16,185,129,0.24),0_2px_6px_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),inset_0_-1px_2px_rgba(0,0,0,0.5),0_10px_24px_-4px_rgba(0,0,0,0.5)]'
+                ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.14] text-rose-600 dark:text-rose-400 border border-rose-500/30 dark:border-rose-400/25 shadow-[inset_0_1px_2px_rgba(255,255,255,0.7),0_8px_20px_-4px_rgba(244,63,94,0.22),0_2px_6px_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),inset_0_-1px_2px_rgba(0,0,0,0.5),0_10px_24px_-4px_rgba(0,0,0,0.5)]'
+                : 'bg-emerald-500/[0.08] dark:bg-emerald-500/[0.14] text-emerald-600 dark:text-emerald-400 border border-emerald-500/35 dark:border-emerald-400/25 shadow-[inset_0_1px_2px_rgba(255,255,255,0.8),0_8px_20px_-4px_rgba(16,185,129,0.24),0_2px_6px_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),inset_0_-1px_2px_rgba(0,0,0,0.5),0_10px_24px_-4px_rgba(0,0,0,0.5)]'
                 }`}
             >
               <span className="relative flex h-2.5 w-2.5 items-center justify-center shrink-0">
@@ -686,8 +684,8 @@ const AgentDashboard: React.FC = () => {
                 )}
                 <span
                   className={`relative inline-flex rounded-full h-2 w-2 ${availability.isEmergencyOff
-                      ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]'
-                      : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)]'
+                    ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]'
+                    : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)]'
                     }`}
                 />
               </span>
@@ -854,8 +852,8 @@ const AgentDashboard: React.FC = () => {
                         whileTap={{ scale: 0.95 }}
                         onClick={() => setBookingFilter(f)}
                         className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all border ${bookingFilter === f
-                            ? 'bg-brand-interactive text-white border-brand-interactive shadow-lg shadow-brand-interactive/20'
-                            : 'bg-brand-background dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] text-[#6C757D] hover:border-brand-interactive/40'
+                          ? 'bg-brand-interactive text-white border-brand-interactive shadow-lg shadow-brand-interactive/20'
+                          : 'bg-brand-background dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] text-[#6C757D] hover:border-brand-interactive/40'
                           }`}
                       >
                         {f === 'ALL' ? `All Appointments (${bookings.length})` : `${f} (${bookings.filter(b => b.status === f).length})`}
@@ -890,8 +888,8 @@ const AgentDashboard: React.FC = () => {
                 <div className="max-w-3xl space-y-8">
                   {/* Emergency Toggle Card */}
                   <div className={`p-6 sm:p-8 rounded-[2.5rem] border shadow-xl transition-all ${availability.isEmergencyOff
-                      ? 'bg-red-500/5 border-red-500/20'
-                      : 'bg-brand-background dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D]'
+                    ? 'bg-red-500/5 border-red-500/20'
+                    : 'bg-brand-background dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D]'
                     }`}>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
@@ -910,8 +908,8 @@ const AgentDashboard: React.FC = () => {
                         whileTap={{ scale: 0.95 }}
                         onClick={() => setAvailability(prev => ({ ...prev, isEmergencyOff: !prev.isEmergencyOff }))}
                         className={`px-6 py-3.5 rounded-2xl text-xs font-black transition-all shadow-md ${availability.isEmergencyOff
-                            ? 'bg-red-500 text-white shadow-red-500/25'
-                            : 'bg-brand-surface dark:bg-white/10 text-[#1A1A1A] dark:text-white hover:bg-gray-200'
+                          ? 'bg-red-500 text-white shadow-red-500/25'
+                          : 'bg-brand-surface dark:bg-white/10 text-[#1A1A1A] dark:text-white hover:bg-gray-200'
                           }`}
                       >
                         {availability.isEmergencyOff ? 'Resume Accepting Bookings' : 'Set as Unavailable Today'}
@@ -939,8 +937,8 @@ const AgentDashboard: React.FC = () => {
                               whileTap={{ scale: 0.92 }}
                               onClick={() => toggleDay(day)}
                               className={`p-3.5 rounded-2xl text-xs font-black flex flex-col items-center justify-center transition-all border ${isSelected
-                                  ? 'bg-[#6C35A6] text-white border-[#6C35A6] shadow-md shadow-[#6C35A6]/20'
-                                  : 'bg-brand-surface dark:bg-white/5 text-[#6C757D] border-[#E9ECEF] dark:border-[#2D2D2D]'
+                                ? 'bg-[#6C35A6] text-white border-[#6C35A6] shadow-md shadow-[#6C35A6]/20'
+                                : 'bg-brand-surface dark:bg-white/5 text-[#6C757D] border-[#E9ECEF] dark:border-[#2D2D2D]'
                                 }`}
                             >
                               <span>{day.slice(0, 3)}</span>
@@ -1002,8 +1000,8 @@ const AgentDashboard: React.FC = () => {
                             whileTap={{ scale: 0.94 }}
                             onClick={() => setAvailability(prev => ({ ...prev, bufferMinutes: mins }))}
                             className={`p-3 rounded-2xl text-xs font-black border transition-all ${availability.bufferMinutes === mins
-                                ? 'bg-brand-interactive text-white border-brand-interactive shadow-md'
-                                : 'bg-brand-surface dark:bg-white/5 border-[#E9ECEF] dark:border-[#2D2D2D] text-[#6C757D]'
+                              ? 'bg-brand-interactive text-white border-brand-interactive shadow-md'
+                              : 'bg-brand-surface dark:bg-white/5 border-[#E9ECEF] dark:border-[#2D2D2D] text-[#6C757D]'
                               }`}
                           >
                             {mins} Minutes
@@ -1345,8 +1343,8 @@ const AgentDashboard: React.FC = () => {
                                 <Star
                                   key={st}
                                   className={`w-3.5 h-3.5 ${st <= r.rating
-                                      ? 'text-amber-500 fill-amber-500'
-                                      : 'text-gray-300 dark:text-gray-700'
+                                    ? 'text-amber-500 fill-amber-500'
+                                    : 'text-gray-300 dark:text-gray-700'
                                     }`}
                                 />
                               ))}
@@ -1631,8 +1629,8 @@ const SidebarItem: React.FC<{
     whileHover={{ x: 2 }}
     onClick={onClick}
     className={`w-full flex items-center justify-between py-4 px-4.5 sm:py-4.5 sm:px-5 rounded-2xl font-bold transition-all text-left cursor-pointer group ${active
-        ? 'bg-[#6C35A6] text-white shadow-xl shadow-[#6C35A6]/30'
-        : 'text-[#6C757D] hover:bg-brand-surface dark:hover:bg-white/5 hover:text-[#1A1A1A] dark:hover:text-white'
+      ? 'bg-[#6C35A6] text-white shadow-xl shadow-[#6C35A6]/30'
+      : 'text-[#6C757D] hover:bg-brand-surface dark:hover:bg-white/5 hover:text-[#1A1A1A] dark:hover:text-white'
       }`}
   >
     <div className="flex items-center space-x-4 min-w-0">
@@ -1783,12 +1781,57 @@ const StatSquircle: React.FC<{
   );
 };
 
+function extractDispatchNavigation(rawNotes?: string, rawAddress?: string): {
+  coords: { lat: number; lng: number } | null;
+  cleanNotes: string;
+  maskedArea: string;
+  directionsUrl: string | null;
+} {
+  const notes = rawNotes || '';
+  const gpsMatch = notes.match(/GPS Pin:\s*\(\s*([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)(?:[^)]*)\)/i);
+  const coords = gpsMatch
+    ? { lat: Number(gpsMatch[1]), lng: Number(gpsMatch[2]) }
+    : null;
+
+  const cleanNotes = notes
+    .split('|')
+    .map((part) => part.trim())
+    .filter((part) => part && !/^GPS Pin:/i.test(part))
+    .join(' · ');
+
+  const addrParts = (rawAddress || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const maskedArea =
+    addrParts.length >= 2
+      ? addrParts.slice(-2).join(', ')
+      : addrParts[0] || 'Client area shared after acceptance';
+
+  const destination = coords
+    ? `${coords.lat},${coords.lng}`
+    : rawAddress?.trim()
+      ? encodeURIComponent(rawAddress.trim())
+      : '';
+  const directionsUrl = destination
+    ? `https://www.google.com/maps/dir/?api=1&destination=${destination}`
+    : null;
+
+  return { coords, cleanNotes, maskedArea, directionsUrl };
+}
+
 const BookingCard: React.FC<{
   booking: Booking;
   onStatusChange: (id: string, status: BookingStatus) => void;
   onOpenChat: () => void;
 }> = ({ booking, onStatusChange, onOpenChat }) => {
   const [updating, setUpdating] = useState(false);
+  const dispatchInfo = useMemo(
+    () => extractDispatchNavigation(booking.notes, booking.address),
+    [booking.notes, booking.address]
+  );
+  const canViewExactDetails =
+    booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
 
   const handleAction = async (newStatus: BookingStatus) => {
     setUpdating(true);
@@ -1817,7 +1860,7 @@ const BookingCard: React.FC<{
             <span className="text-[10px] bg-gray-100 dark:bg-white/10 px-2.5 py-0.5 rounded-lg text-gray-500 font-bold">
               #{booking.id.slice(0, 8)}
             </span>
-            {booking.customerPhone && (
+            {canViewExactDetails && booking.customerPhone && (
               <a
                 href={`tel:${booking.customerPhone}`}
                 className="inline-flex items-center text-[11px] font-bold text-brand-interactive hover:underline px-2 py-0.5 rounded-lg bg-brand-interactive/10"
@@ -1839,21 +1882,43 @@ const BookingCard: React.FC<{
         </div>
 
         {booking.address && (
-          <div className="p-2.5 bg-brand-surface dark:bg-white/5 rounded-xl border border-[#E9ECEF] dark:border-white/10 text-xs text-[#1A1A1A] dark:text-white flex items-start text-left">
-            <MapPin className="w-4 h-4 mr-2 text-brand-interactive shrink-0 mt-0.5" />
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-wider text-[#6C757D] dark:text-gray-400 block mb-0.5">Doorstep Address</span>
-              <span className="font-semibold leading-relaxed break-words">{booking.address}</span>
+          <div className="p-3 bg-brand-surface dark:bg-white/5 rounded-xl border border-[#E9ECEF] dark:border-white/10 text-xs text-[#1A1A1A] dark:text-white flex items-start justify-between gap-3 text-left">
+            <div className="flex items-start min-w-0">
+              <MapPin className="w-4 h-4 mr-2 text-brand-interactive shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="text-[11px] font-bold text-[#6C757D] dark:text-gray-400 block mb-0.5">
+                  {canViewExactDetails ? 'Doorstep address' : 'Approximate area'}
+                </span>
+                <span className="font-semibold leading-relaxed break-words block">
+                  {canViewExactDetails ? booking.address : dispatchInfo.maskedArea}
+                </span>
+                {!canViewExactDetails && (
+                  <span className="text-[11px] text-[#6C757D] dark:text-gray-400 block mt-0.5">
+                    Exact street, phone &amp; map route unlock after you accept.
+                  </span>
+                )}
+              </div>
             </div>
+            {canViewExactDetails && dispatchInfo.directionsUrl && (
+              <a
+                href={dispatchInfo.directionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-2 rounded-xl bg-brand-interactive text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-sm"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Get Directions</span>
+              </a>
+            )}
           </div>
         )}
 
-        {booking.notes && (
+        {dispatchInfo.cleanNotes && (
           <div className="p-2.5 bg-brand-interactive/5 dark:bg-brand-interactive/10 rounded-xl border border-brand-interactive/20 text-xs text-[#1A1A1A] dark:text-white flex items-start text-left">
             <MessageSquare className="w-4 h-4 mr-2 text-brand-interactive shrink-0 mt-0.5" />
             <div>
-              <span className="text-[10px] font-black uppercase tracking-wider text-brand-interactive dark:text-brand-accent block mb-0.5">Client Notes & Preferences</span>
-              <span className="font-normal italic leading-relaxed break-words">{booking.notes}</span>
+              <span className="text-[11px] font-bold text-brand-interactive dark:text-brand-accent block mb-0.5">Client notes</span>
+              <span className="font-normal leading-relaxed break-words">{dispatchInfo.cleanNotes}</span>
             </div>
           </div>
         )}

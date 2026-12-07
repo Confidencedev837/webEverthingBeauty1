@@ -4,15 +4,8 @@ import Lenis from 'lenis';
 
 let activeLenis: Lenis | null = null;
 
-/**
- * Access the active Lenis instance anywhere in the application
- */
 export const getLenis = () => activeLenis;
 
-/**
- * Universal smooth scroll helper that leverages Lenis 120Hz physics
- * with graceful fallback to native smooth scroll.
- */
 export const smoothScrollTo = (
   target: number | string | HTMLElement,
   options?: { offset?: number; duration?: number; immediate?: boolean }
@@ -42,12 +35,6 @@ export const smoothScrollTo = (
   }
 };
 
-/**
- * SmoothScroll component
- * Initializes high-precision 120Hz Lenis smooth scrolling engine.
- * Delivers Apple-grade inertia momentum, eliminates micro-stutters,
- * and maintains silky 120Hz refresh rates across desktop and mobile.
- */
 const SmoothScroll: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname, hash } = useLocation();
   const lenisRef = useRef<Lenis | null>(null);
@@ -117,7 +104,6 @@ const SmoothScroll: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           return () => clearTimeout(timer);
         }
       } catch {
-        // Fallback gracefully
       }
     }
 

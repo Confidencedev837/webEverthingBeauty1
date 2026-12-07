@@ -1,16 +1,8 @@
 import { Booking, BookingStatus, Agent } from '../types';
+import { getPublicAppOrigin } from '../constants';
 
-/**
- * Everything Beauty Official WhatsApp Communication System
- * Handles real-time status updates, reminders, and concierge dispatch
- * between Clients, Beauty Specialists, and the Official Marketplace Line.
- * 
- * STRICT COMPLIANCE: ZERO EMOJIS in templates, logs, or UI strings.
- */
-
-// Official Everything Beauty concierge phone number (Nigeria format: country code without leading +)
 export const OFFICIAL_EB_WHATSAPP = (import.meta.env.VITE_OFFICIAL_WHATSAPP_NUMBER as string) || '2348000000000';
-export const APP_LIVE_URL = typeof window !== 'undefined' && window.location.origin ? window.location.origin : 'https://everything-beautyapp.vercel.app';
+export const APP_LIVE_URL = getPublicAppOrigin();
 
 export interface WhatsAppNotificationPayload {
   recipientType: 'customer' | 'agent' | 'concierge';
@@ -30,11 +22,6 @@ export interface WhatsAppNotificationPayload {
   customNote?: string;
 }
 
-/**
- * Normalizes phone numbers to standard international WhatsApp format without '+' or leading zero.
- * Example: '08012345678' -> '2348012345678'
- * Example: '+2348012345678' -> '2348012345678'
- */
 export function formatPhoneForWhatsApp(phone?: string | null): string {
   if (!phone) return OFFICIAL_EB_WHATSAPP;
   const digitsOnly = phone.replace(/\D/g, '');
@@ -47,13 +34,8 @@ export function formatPhoneForWhatsApp(phone?: string | null): string {
   return digitsOnly || OFFICIAL_EB_WHATSAPP;
 }
 
-// Backward-compatible alias
 export const formatPhoneNumberForWhatsApp = formatPhoneForWhatsApp;
 
-/**
- * Generates an official Everything Beauty plain-text message for WhatsApp.
- * STRICT RULE: No emojis. High-clarity editorial format.
- */
 export function buildWhatsAppMessage(
   type: 'BOOKING_CREATED_CLIENT' | 'BOOKING_CREATED_AGENT' | 'STATUS_CONFIRMED' | 'STATUS_IN_PROGRESS' | 'STATUS_COMPLETED' | 'STATUS_CANCELLED' | 'REMINDER_24H' | 'REMINDER_2H' | 'DIRECT_CHAT',
   data: {
@@ -222,32 +204,24 @@ export function buildWhatsAppMessage(
   }
 }
 
-/**
- * Creates a standard universal WhatsApp Click-to-Chat URL.
- * Works seamlessly across iOS Safari, Android Chrome, WhatsApp Web, and Desktop App.
- */
 export function getWhatsAppUrl(phone: string, text: string): string {
   const cleanPhone = formatPhoneForWhatsApp(phone);
   const encodedText = encodeURIComponent(text);
   return `https://wa.me/${cleanPhone}?text=${encodedText}`;
 }
 
-/**
- * Opens a WhatsApp chat in a new secure browser window / app deeplink.
- */
 export function openWhatsAppChat(phone: string, text: string): void {
   const url = getWhatsAppUrl(phone, text);
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-/**
- * Cloud dispatch function:
- * Posts to an automated WhatsApp Business API / Webhook (e.g. Supabase Edge Function or Twilio / Meta Cloud API)
- * if configured in environment variables. Falls back gracefully without blocking.
- */
 export async function sendAutomatedWhatsAppApi(payload: WhatsAppNotificationPayload): Promise<{ sent: boolean; reason?: string }> {
-  const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string) || 'https://oldcuvmiwnvrtypnxwou.supabase.co';
-  const defaultEdgeUrl = `${supabaseUrl}/functions/v1/dispatch-whatsapp`;
+  const directSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string) || 'https://oldcuvmiwnvrtypnxwou.supabase.co';
+  const baseUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/api/eb`
+      : directSupabaseUrl;
+  const defaultEdgeUrl = `${baseUrl}/functions/v1/dispatch-whatsapp`;
   const apiUrl = (import.meta.env.VITE_WHATSAPP_API_URL as string) || defaultEdgeUrl;
 
   const targetPhone = payload.recipientPhone || OFFICIAL_EB_WHATSAPP;
@@ -295,10 +269,6 @@ export async function sendAutomatedWhatsAppApi(payload: WhatsAppNotificationPayl
   }
 }
 
-/**
- * Triggered when a new booking is created.
- * Dispatches automated cloud alert (if configured) and returns pre-formatted links.
- */
 export async function dispatchBookingCreatedAlert(params: {
   booking: any;
   serviceName: string;
@@ -333,7 +303,6 @@ export async function dispatchBookingCreatedAlert(params: {
     totalAmount: params.totalAmount
   });
 
-  // Attempt background cloud API delivery to both parties
   sendAutomatedWhatsAppApi({
     recipientType: 'customer',
     recipientPhone: params.customerPhone,
@@ -375,9 +344,6 @@ export async function dispatchBookingCreatedAlert(params: {
   };
 }
 
-/**
- * Triggered when a booking status changes (Confirmed, In Progress, Completed, Cancelled).
- */
 export async function dispatchBookingStatusUpdate(params: {
   bookingId: string;
   status: BookingStatus;
@@ -417,7 +383,6 @@ export async function dispatchBookingStatusUpdate(params: {
     address: params.address
   });
 
-  // Background API attempt
   sendAutomatedWhatsAppApi({
     recipientType: 'customer',
     recipientPhone: params.customerPhone,

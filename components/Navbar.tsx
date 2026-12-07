@@ -93,9 +93,13 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
     }
   };
 
-  const { lastAgentId, lastServiceId } = useNavigationState();
+  const { lastAgentId, lastServiceId, activeBookingServiceId } = useNavigationState();
 
-  const servicesPath = lastServiceId ? `/services/${lastServiceId}` : '/services';
+  const servicesPath = activeBookingServiceId
+    ? `/book/${activeBookingServiceId}`
+    : lastServiceId
+      ? `/services/${lastServiceId}`
+      : '/services';
   const agentsPath = lastAgentId ? `/agent/${lastAgentId}` : '/agents';
 
   const navLinks = [
@@ -109,7 +113,7 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
       name: 'Services',
       path: servicesPath,
       icon: <LayoutGrid className="w-5 h-5" />,
-      checkActive: () => location.pathname.startsWith('/services')
+      checkActive: () => location.pathname.startsWith('/services') || location.pathname.startsWith('/book')
     },
     {
       name: 'Agents',
@@ -147,8 +151,8 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
       {/* --- TOP HEADER (Desktop & Mobile) --- */}
       <nav
         className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${isScrolled
-            ? 'bg-white/90 dark:bg-[#0D0D0D]/90 backdrop-blur-md shadow-sm border-b border-black/5 dark:border-white/5'
-            : 'bg-transparent'
+          ? 'bg-white/90 dark:bg-[#0D0D0D]/90 backdrop-blur-md shadow-sm border-b border-black/5 dark:border-white/5'
+          : 'bg-transparent'
           }`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -162,8 +166,8 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
                 <span className="text-xl md:text-2xl font-serif font-bold tracking-tighter text-brand-primary dark:text-white leading-none truncate">
                   Everything<span className="text-brand-interactive ml-1">Beauty</span>
                 </span>
-                <span className="text-[10px] sm:text-[11px] md:text-xs italic font-editorial text-[#6C757D] dark:text-[#A78BCE] tracking-tight leading-tight mt-0.5 select-none whitespace-nowrap">
-                  where beauty comes to you
+                <span className="text-[11px] sm:text-xs font-sans font-semibold text-[#4A4A5A] dark:text-[#C8B3E6] tracking-wide leading-tight mt-0.5 select-none whitespace-nowrap">
+                  Where beauty comes to you
                 </span>
               </div>
             </Link>
@@ -333,8 +337,8 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
                     to="/auth"
                     className="p-2 md:px-5 md:py-2.5 bg-brand-interactive text-white rounded-xl md:rounded-2xl font-bold text-sm shadow-lg shadow-brand-interactive/20 hover:scale-105 active:scale-95 transition-all flex items-center space-x-1.5"
                   >
-                    <span className="md:hidden text-xs font-black">Join</span>
-                    <span className="hidden md:inline">Join Elite</span>
+                    <span className="md:hidden text-xs font-black">Register</span>
+                    <span className="hidden md:inline">Register Now</span>
                   </Link>
                 </>
               )}

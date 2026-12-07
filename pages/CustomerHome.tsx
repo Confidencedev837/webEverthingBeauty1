@@ -47,17 +47,14 @@ const CustomerHome: React.FC = () => {
   const [userBookings, setUserBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Filters & Pagination
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 6;
 
-  // Active booking modal
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState<Service | null>(null);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
 
-  // Horizontal Quick Strip scroll ref
   const quickStripRef = useRef<HTMLDivElement>(null);
 
   const loadData = async () => {
@@ -80,7 +77,6 @@ const CustomerHome: React.FC = () => {
     loadData();
   }, [user]);
 
-  // Dynamic greeting based on time of day
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
     if (hour < 12) return 'Good morning';
@@ -94,14 +90,12 @@ const CustomerHome: React.FC = () => {
   const navigate = useNavigate();
   const [searchTab, setSearchTab] = useState<'all' | 'services' | 'specialists'>('all');
 
-  // Active or upcoming booking
   const upcomingBooking = useMemo(() => {
     return userBookings.find(
       b => b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED
     );
   }, [userBookings]);
 
-  // Assigned specialist details for the upcoming booking (for Bolt-style card)
   const assignedAgent = useMemo(() => {
     if (!upcomingBooking) return null;
     return agents.find(a => a.id === upcomingBooking.agentId) || null;
@@ -109,7 +103,6 @@ const CustomerHome: React.FC = () => {
 
   const isSearchActive = search.trim().length > 0;
 
-  // Real-time intelligent search evaluation for services
   const intelligentResult = useMemo(() => {
     if (isSearchActive) {
       return searchServicesIntelligently(services, search);
@@ -130,7 +123,6 @@ const CustomerHome: React.FC = () => {
 
   const filteredServices = intelligentResult.matches;
 
-  // Real-time intelligent search evaluation for agents
   const intelligentAgentsResult = useMemo(() => {
     if (isSearchActive) {
       return searchAgentsIntelligently(agents, search);
@@ -146,7 +138,6 @@ const CustomerHome: React.FC = () => {
 
   const filteredAgents = intelligentAgentsResult.matches;
 
-  // Paginated services for the main list
   const paginatedServices = useMemo(() => {
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
     return filteredServices.slice(start, start + ITEMS_PER_PAGE);
@@ -154,7 +145,6 @@ const CustomerHome: React.FC = () => {
 
   const totalPages = Math.ceil(filteredServices.length / ITEMS_PER_PAGE) || 1;
 
-  // Top agents (top-rated, verified or from user's state)
   const topAgents = useMemo(() => {
     return [...agents]
       .sort((a, b) => (b.rating || 5) - (a.rating || 5))
@@ -492,16 +482,16 @@ const CustomerHome: React.FC = () => {
                           <div className="flex items-center space-x-2 w-full sm:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#E9ECEF] dark:border-[#222] relative z-10">
                             <button
                               onClick={() => handleBookSpecialist(agent)}
-                              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-brand-interactive text-white text-xs font-black shadow-md shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer whitespace-nowrap flex items-center justify-center space-x-1"
+                              className="flex-1 sm:flex-none px-5 py-2.5 rounded-full bg-brand-interactive text-white text-xs font-black shadow-md shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer whitespace-nowrap flex items-center justify-center space-x-1.5"
                             >
                               <Calendar className="w-3.5 h-3.5" />
                               <span>Book Now</span>
                             </button>
                             <Link
                               to={`/agent/${agent.id}`}
-                              className="px-3 py-2.5 rounded-xl bg-brand-surface dark:bg-[#222] hover:bg-brand-interactive/10 text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0] hover:text-brand-interactive transition-all text-center whitespace-nowrap"
+                              className="px-5 py-2.5 rounded-full border border-brand-interactive/40 dark:border-brand-accent/40 text-brand-interactive dark:text-brand-accent hover:bg-brand-interactive hover:text-white hover:border-brand-interactive text-xs font-bold active:scale-95 transition-all text-center whitespace-nowrap"
                             >
-                              Profile
+                              View Profile
                             </Link>
                           </div>
                         </div>
@@ -634,17 +624,17 @@ const CustomerHome: React.FC = () => {
                           </p>
                         )}
 
-                        <div className="pt-3 border-t border-[#E9ECEF] dark:border-[#222] flex items-center justify-between relative z-10">
+                        <div className="pt-3 border-t border-[#E9ECEF] dark:border-[#222] flex items-center justify-between gap-3 relative z-10">
                           <Link
                             to={`/agent/${agent.id}`}
-                            className="text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0] hover:text-brand-interactive transition-colors"
+                            className="px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-[#6C757D] dark:text-[#9E9AA8] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:scale-95 transition-all whitespace-nowrap"
                           >
                             View Portfolio
                           </Link>
 
                           <button
                             onClick={() => handleBookSpecialist(agent)}
-                            className="px-4 py-2 rounded-xl bg-brand-interactive text-white text-xs font-black shadow-md shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer flex items-center space-x-1"
+                            className="flex-1 py-2.5 px-5 rounded-2xl bg-brand-interactive hover:bg-brand-interactive/90 text-white text-xs sm:text-sm font-bold shadow-[0_8px_22px_rgba(108,53,166,0.36)] ring-1 ring-white/20 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                           >
                             <Calendar className="w-3.5 h-3.5" />
                             <span>Book Now</span>
@@ -1076,17 +1066,17 @@ const CustomerHome: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-[#E9ECEF] dark:border-[#262626] flex items-center justify-between relative z-10">
+                    <div className="mt-4 pt-3 border-t border-[#E9ECEF] dark:border-[#262626] flex items-center justify-between gap-3 relative z-10">
                       <Link
                         to={`/agent/${agent.id}`}
-                        className="text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0] hover:text-brand-interactive transition-colors"
+                        className="px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-[#6C757D] dark:text-[#9E9AA8] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:scale-95 transition-all whitespace-nowrap"
                       >
                         View Portfolio
                       </Link>
 
                       <button
                         onClick={() => handleBookSpecialist(agent)}
-                        className="px-3.5 py-1.5 rounded-xl bg-brand-interactive hover:bg-brand-interactive/90 text-white text-xs font-black transition-all cursor-pointer btn-mobile-scale shadow-md shadow-brand-interactive/20 flex items-center space-x-1"
+                        className="flex-1 py-2.5 px-5 rounded-2xl bg-brand-interactive hover:bg-brand-interactive/90 text-white text-xs sm:text-sm font-bold transition-all cursor-pointer btn-mobile-scale shadow-[0_8px_22px_rgba(108,53,166,0.36)] ring-1 ring-white/20 flex items-center justify-center gap-2 whitespace-nowrap"
                       >
                         <Calendar className="w-3.5 h-3.5" />
                         <span>Book Now</span>

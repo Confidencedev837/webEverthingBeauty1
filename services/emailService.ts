@@ -1,0 +1,360 @@
+import { supabase } from '../lib/supabase';
+import { BookingStatus } from '../types';
+
+export type EmailTemplateType =
+  | 'BOOKING_CREATED_CLIENT'
+  | 'BOOKING_CREATED_AGENT'
+  | 'BOOKING_STATUS_UPDATE'
+  | 'BOOKING_REMINDER'
+  | 'AGENT_VERIFIED'
+  | 'AGENT_REJECTED'
+  | 'WELCOME_CLIENT'
+  | 'WELCOME_AGENT'
+  | 'COMPLETE_PROFILE_NUDGE'
+  | 'SOCIAL_PROFILE_VIEW'
+  | 'SOCIAL_SERVICE_LIKE'
+  | 'SOCIAL_SERVICE_MILESTONE'
+  | 'PROMO_CAMPAIGN'
+  | 'CONTACT_MESSAGE';
+
+const DIRECT_SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string) || 'https://oldcuvmiwnvrtypnxwou.supabase.co';
+const SUPABASE_BASE_URL =
+  typeof window !== 'undefined' && window.location?.origin
+    ? `${window.location.origin}/api/eb`
+    : DIRECT_SUPABASE_URL;
+const SUPABASE_ANON_KEY =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string) || 'sb_publishable_5_65_nDIk9Y8yLmK8-IOIg_OSQPGEMc';
+
+const EMAIL_EDGE_URL = `${SUPABASE_BASE_URL}/functions/v1/send-email`;
+
+async function dispatchEmailEdge(body: {
+  to?: string | string[];
+  recipientUserId?: string;
+  template: EmailTemplateType;
+  data: Record<string, unknown>;
+  replyTo?: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  const validDirect = (Array.isArray(body.to) ? body.to : [body.to]).filter(
+    (e): e is string => typeof e === 'string' && e.includes('@')
+  );
+
+  if (validDirect.length === 0 && !body.recipientUserId) {
+    return { sent: false, reason: 'No valid recipient email or userId.' };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const bearer = sessionData?.session?.access_token || SUPABASE_ANON_KEY;
+
+    const response = await fetch(EMAIL_EDGE_URL, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bearer}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({
+        ...(validDirect.length > 0
+          ? { to: validDirect.length === 1 ? validDirect[0] : validDirect }
+          : {}),
+        ...(body.recipientUserId ? { recipientUserId: body.recipientUserId } : {}),
+        ...(body.replyTo ? { replyTo: body.replyTo } : {}),
+        template: body.template,
+        data: body.data,
+      }),
+    });
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result?.success === false) {
+      return { sent: false, reason: result?.warning || result?.error?.message || `HTTP ${response.status}` };
+    }
+    return { sent: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Network error sending email';
+    return { sent: false, reason: message };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function sendTemplatedEmail(
+  to: string | string[],
+  template: EmailTemplateType,
+  data: Record<string, unknown> = {}
+): Promise<{ sent: boolean; reason?: string }> {
+  return dispatchEmailEdge({ to, template, data });
+}
+
+export async function sendBookingCreatedEmails(params: {
+  bookingId?: string;
+  customerId?: string;
+  customerEmail?: string | null;
+  customerName: string;
+  agentId?: string;
+  agentEmail?: string | null;
+  agentName: string;
+  serviceName: string;
+  date: string;
+  time: string;
+  address: string;
+  totalAmount: number;
+}): Promise<void> {
+  const sharedData = {
+    bookingId: params.bookingId,
+    customerName: params.customerName,
+    agentName: params.agentName,
+    serviceName: params.serviceName,
+    date: params.date,
+    time: params.time,
+    address: params.address,
+    totalAmount: params.totalAmount,
+  };
+
+  await Promise.allSettled([
+    dispatchEmailEdge({
+      to: params.customerEmail || undefined,
+      recipientUserId: params.customerId,
+      template: 'BOOKING_CREATED_CLIENT',
+      data: sharedData,
+    }),
+    dispatchEmailEdge({
+      to: params.agentEmail || undefined,
+      recipientUserId: params.agentId,
+      template: 'BOOKING_CREATED_AGENT',
+      data: sharedData,
+    }),
+  ]);
+}
+
+export async function sendBookingStatusEmail(params: {
+  bookingId: string;
+  status: BookingStatus;
+  customerId?: string;
+  customerEmail?: string | null;
+  customerName: string;
+  agentName: string;
+  serviceName: string;
+  date: string;
+  time: string;
+}): Promise<void> {
+  await dispatchEmailEdge({
+    to: params.customerEmail || undefined,
+    recipientUserId: params.customerId,
+    template: 'BOOKING_STATUS_UPDATE',
+    data: {
+      bookingId: params.bookingId,
+      status: params.status,
+      customerName: params.customerName,
+      agentName: params.agentName,
+      serviceName: params.serviceName,
+      date: params.date,
+      time: params.time,
+    },
+  });
+}
+
+export async function sendBookingReminderEmail(params: {
+  customerId?: string;
+  customerEmail?: string | null;
+  customerName: string;
+  agentName: string;
+  serviceName: string;
+  date: string;
+  time: string;
+  address: string;
+  timeframe?: '24 hours' | '2 hours';
+}): Promise<void> {
+  await dispatchEmailEdge({
+    to: params.customerEmail || undefined,
+    recipientUserId: params.customerId,
+    template: 'BOOKING_REMINDER',
+    data: {
+      customerName: params.customerName,
+      agentName: params.agentName,
+      serviceName: params.serviceName,
+      date: params.date,
+      time: params.time,
+      address: params.address,
+      timeframe: params.timeframe,
+    },
+  });
+}
+
+export async function sendAgentVerificationEmail(params: {
+  agentId: string;
+  agentEmail?: string | null;
+  agentName: string;
+  status: 'verified' | 'rejected';
+}): Promise<void> {
+  await dispatchEmailEdge({
+    to: params.agentEmail || undefined,
+    recipientUserId: params.agentId,
+    template: params.status === 'verified' ? 'AGENT_VERIFIED' : 'AGENT_REJECTED',
+    data: { agentName: params.agentName },
+  });
+}
+
+export async function sendWelcomeEmail(params: {
+  email: string;
+  name: string;
+  role: 'customer' | 'agent';
+}): Promise<void> {
+  if (!params.email) return;
+  await dispatchEmailEdge({
+    to: params.email,
+    template: params.role === 'agent' ? 'WELCOME_AGENT' : 'WELCOME_CLIENT',
+    data: { name: params.name },
+  });
+}
+
+export async function sendCompleteProfileNudgeEmail(params: {
+  email?: string | null;
+  userId?: string;
+  name: string;
+  role: 'customer' | 'agent';
+}): Promise<{ sent: boolean; reason?: string }> {
+  return dispatchEmailEdge({
+    to: params.email || undefined,
+    recipientUserId: params.userId,
+    template: 'COMPLETE_PROFILE_NUDGE',
+    data: { name: params.name, role: params.role },
+  });
+}
+
+const VIEW_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+export async function notifyProfileViewed(params: {
+  agentId: string;
+  agentName: string;
+  viewerId?: string;
+  viewerLocation?: string;
+  serviceName?: string;
+}): Promise<void> {
+  if (!params.agentId || (params.viewerId && params.viewerId === params.agentId)) {
+    return;
+  }
+
+  // Cooldown prevents spamming a specialist if a visitor refreshes the profile page
+  const storageKey = `eb_pv_notified_${params.agentId}`;
+  try {
+    const lastSent = Number(localStorage.getItem(storageKey) || 0);
+    if (Date.now() - lastSent < VIEW_COOLDOWN_MS) return;
+    localStorage.setItem(storageKey, String(Date.now()));
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+
+  await dispatchEmailEdge({
+    recipientUserId: params.agentId,
+    template: 'SOCIAL_PROFILE_VIEW',
+    data: {
+      agentName: params.agentName,
+      viewerLocation: params.viewerLocation,
+      serviceName: params.serviceName,
+    },
+  });
+}
+
+export async function notifyServiceLiked(params: {
+  agentId: string;
+  agentName: string;
+  serviceId: string;
+  serviceName: string;
+  likerId?: string;
+  likerLocation?: string;
+  serviceLocation?: string;
+}): Promise<void> {
+  if (!params.agentId || !params.serviceId) return;
+  if (params.likerId && params.likerId === params.agentId) return;
+
+  // Cooldown avoids repeat inbox spam when a user toggles Like/Unlike rapidly
+  const storageKey = `eb_sl_${params.serviceId}`;
+  try {
+    const lastSent = Number(localStorage.getItem(storageKey) || 0);
+    if (Date.now() - lastSent < VIEW_COOLDOWN_MS) return;
+    localStorage.setItem(storageKey, String(Date.now()));
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+
+  await dispatchEmailEdge({
+    recipientUserId: params.agentId,
+    template: 'SOCIAL_SERVICE_LIKE',
+    data: {
+      agentName: params.agentName,
+      serviceName: params.serviceName,
+      viewerLocation: params.likerLocation?.trim() || undefined,
+      serviceLocation: params.serviceLocation?.trim() || undefined,
+    },
+  });
+}
+
+const MILESTONE_THRESHOLDS = new Set([1, 5, 10, 25, 50, 100, 250, 500]);
+
+export async function notifyServiceMilestone(params: {
+  agentId: string;
+  agentName: string;
+  serviceId: string;
+  serviceName: string;
+  metric: 'views' | 'likes';
+  count: number;
+}): Promise<void> {
+  if (!MILESTONE_THRESHOLDS.has(params.count)) return;
+
+  const storageKey = `eb_sm_${params.serviceId}_${params.metric}_${params.count}`;
+  try {
+    if (localStorage.getItem(storageKey)) return;
+    localStorage.setItem(storageKey, '1');
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+
+  await dispatchEmailEdge({
+    recipientUserId: params.agentId,
+    template: 'SOCIAL_SERVICE_MILESTONE',
+    data: {
+      agentName: params.agentName,
+      serviceName: params.serviceName,
+      metric: params.metric,
+      count: params.count,
+    },
+  });
+}
+
+export async function sendPromoCampaignEmail(params: {
+  to: string | string[];
+  subject: string;
+  heading: string;
+  message: string;
+  preheader?: string;
+  eyebrow?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  name?: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  return sendTemplatedEmail(params.to, 'PROMO_CAMPAIGN', params);
+}
+
+export async function sendContactFormEmail(params: {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  return dispatchEmailEdge({
+    to: 'confidenceorok30@gmail.com',
+    replyTo: params.email.trim(),
+    template: 'CONTACT_MESSAGE',
+    data: {
+      name: params.name.trim(),
+      email: params.email.trim(),
+      subject: params.subject.trim(),
+      message: params.message.trim(),
+    },
+  });
+}

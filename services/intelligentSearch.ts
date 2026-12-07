@@ -1,10 +1,5 @@
 import { Service, Agent } from '../types';
 
-/**
- * Beauty Domain Ontology & Semantic Synonyms Clusters
- * Maps concepts, sub-services, colloquial terms, and Nigerian beauty jargon
- * to their respective beauty categories and associated terms.
- */
 export const BEAUTY_DOMAINS: Record<
   string,
   {
@@ -69,18 +64,12 @@ export const BEAUTY_DOMAINS: Record<
   }
 };
 
-/**
- * Common Nigerian Cities & Districts for smart location intent detection
- */
 export const NIGERIAN_LOCATIONS = [
   'lagos', 'abuja', 'lekki', 'ikeja', 'yaba', 'vi', 'victoria island', 'surulere',
   'ikoyi', 'maryland', 'garki', 'wuse', 'maitama', 'ibadan', 'port harcourt', 'ph',
   'festac', 'ajah', 'gbagada', 'magodo', 'ogba', 'enugu', 'asaba', 'calabar'
 ];
 
-/**
- * Trending searches for quick one-tap exploration
- */
 export const TRENDING_SEARCH_TAGS = [
   'Knotless Braids',
   'Bridal Glam',
@@ -92,9 +81,6 @@ export const TRENDING_SEARCH_TAGS = [
   'Frontal Wig Install'
 ];
 
-/**
- * Semantic word mapping for backward compatibility and fast lookup
- */
 export const BEAUTY_SEMANTIC_MAP: Record<string, { category: string; suggestions: string[] }> = {};
 Object.values(BEAUTY_DOMAINS).forEach((domain) => {
   domain.keywords.forEach((kw) => {
@@ -113,9 +99,6 @@ export const CATEGORY_TOP_SUGGESTIONS: Record<string, string[]> = {
   'Skincare & Spa': ['Hydrating Deep Facial', 'Deep Tissue Massage', 'Full Body Waxing']
 };
 
-/**
- * Light stemming helper to match inflections (braiding -> braid, fades -> fade, etc.)
- */
 export function normalizeStem(word: string): string {
   const w = word.toLowerCase().trim();
   if (w.endsWith('ing') && w.length > 5) return w.slice(0, -3);
@@ -126,9 +109,6 @@ export function normalizeStem(word: string): string {
   return w;
 }
 
-/**
- * Levenshtein distance for typo tolerance (e.g. "brad" -> "braid", "makup" -> "makeup")
- */
 export function levenshteinDistance(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
@@ -162,9 +142,6 @@ export function isFuzzyMatch(word: string, target: string, maxDist: number = 2):
   return levenshteinDistance(word, target) <= maxDist;
 }
 
-/**
- * Natural Language Search Intent Parsed Object
- */
 export interface SearchIntent {
   rawQuery: string;
   cleanedTerms: string[];
@@ -174,14 +151,6 @@ export interface SearchIntent {
   matchedDomains: string[];
 }
 
-/**
- * Parse human queries into intent:
- * e.g. "cheap braids in lagos" ->
- * - cleanedTerms: ["braids"]
- * - detectedLocation: "lagos"
- * - detectedMaxPrice: 25000
- * - matchedDomains: ["hair"]
- */
 export function parseSearchIntent(rawQuery: string): SearchIntent {
   const query = rawQuery.trim().toLowerCase();
   const rawTokens = query.split(/\s+/).filter(Boolean);
@@ -194,13 +163,11 @@ export function parseSearchIntent(rawQuery: string): SearchIntent {
   for (let i = 0; i < rawTokens.length; i++) {
     const token = rawTokens[i];
 
-    // Check location
     if (NIGERIAN_LOCATIONS.includes(token)) {
       detectedLocation = token;
       continue;
     }
 
-    // Check price intent
     if (token === 'cheap' || token === 'affordable' || token === 'budget') {
       detectedMaxPrice = 25000;
       continue;
@@ -214,12 +181,11 @@ export function parseSearchIntent(rawQuery: string): SearchIntent {
       const parsedNum = parseInt(next, 10);
       if (!isNaN(parsedNum)) {
         detectedMaxPrice = parsedNum;
-        i++; // skip next
+        i++;
         continue;
       }
     }
 
-    // Common stop words
     if (['in', 'at', 'near', 'for', 'with', 'and', 'the', 'a', 'to'].includes(token)) {
       continue;
     }
@@ -227,7 +193,6 @@ export function parseSearchIntent(rawQuery: string): SearchIntent {
     remainingTokens.push(token);
   }
 
-  // Detect which beauty domains are referenced
   const matchedDomains: string[] = [];
   const searchCorpus = remainingTokens.map(normalizeStem).join(' ');
 
@@ -263,9 +228,6 @@ export interface IntelligentSearchResult<T> {
   intent?: SearchIntent;
 }
 
-/**
- * Ultra-Intelligent Service Search Engine
- */
 export function searchServicesIntelligently(
   services: Service[],
   rawQuery: string,
@@ -293,7 +255,6 @@ export function searchServicesIntelligently(
   const tokens = intent.cleanedTerms;
   const stemmedTokens = tokens.map(normalizeStem);
 
-  // 1. Multi-tier Scoring
   const scoredMatches = safeServices
     .map((service) => {
       if (!service) return { service, score: 0 };

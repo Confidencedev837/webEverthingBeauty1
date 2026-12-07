@@ -57,8 +57,9 @@ import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import BookingModal from '../components/BookingModal';
 import LottieEmptyState from '../components/LottieEmptyState';
-import { setLastAgentId, clearLastAgentId } from '../services/navigationState';
-import { canonicalizeCategory } from '../constants';
+import { setLastAgentId, clearLastAgentId, prepareAuthRedirect } from '../services/navigationState';
+import { canonicalizeCategory, getPublicAppOrigin } from '../constants';
+import { notifyProfileViewed, notifyServiceLiked } from '../services/emailService';
 
 export function getInitialsSvg(name: string) {
   const initials = name
@@ -133,14 +134,7 @@ const FacebookIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' 
 );
 
 // Custom Share Modal Component
-export const getAppBaseUrl = () => {
-  if (typeof window === 'undefined') return 'https://everythingbeauty.app';
-  const isLocal =
-    window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1' ||
-    window.location.hostname === '0.0.0.0';
-  return isLocal ? 'https://everythingbeauty.app' : window.location.origin;
-};
+export const getAppBaseUrl = getPublicAppOrigin;
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -676,7 +670,7 @@ const AgentProfile: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, currentUser } = useAuth();
+  const { user, currentUser, profile } = useAuth();
   const { showSnackbar } = useSnackbar();
 
   const servicesSectionRef = useRef<HTMLDivElement>(null);
@@ -820,6 +814,12 @@ const AgentProfile: React.FC = () => {
       setLoading(false);
       // Fast non-blocking social counts
       void loadSocialCounts(agentRes.data.id);
+      void notifyProfileViewed({
+        agentId: agentRes.data.id,
+        agentName: agentRes.data.name,
+        viewerId: user?.id,
+        viewerLocation: profile?.location || undefined
+      });
     }
   };
 
@@ -857,7 +857,8 @@ const AgentProfile: React.FC = () => {
 
   const handleToggleFollow = async (targetId: string) => {
     if (!user) {
-      navigate('/auth');
+      const returnPath = agent?.id || id ? `/agent/${agent?.id || id}` : '/agents';
+      navigate(prepareAuthRedirect(returnPath));
       return;
     }
     const isCurrentlyFollowing = myFollowingIds.includes(targetId);
@@ -891,7 +892,8 @@ const AgentProfile: React.FC = () => {
     e?.preventDefault();
 
     if (!user) {
-      navigate('/auth');
+      const returnPath = agent?.id || id ? `/agent/${agent?.id || id}` : '/services';
+      navigate(prepareAuthRedirect(returnPath));
       return;
     }
 
@@ -906,7 +908,23 @@ const AgentProfile: React.FC = () => {
     setLikedIds((prev) =>
       isLiked ? prev.filter((item) => item !== serviceId) : [...prev, serviceId]
     );
-    showSnackbar?.(isLiked ? 'Removed like from service' : 'Liked service! Thank you for the love', 'success');
+    if (!isLiked) {
+      const likedService =
+        services.find((s) => s.id === serviceId) ||
+        allServices.find((s) => s.id === serviceId);
+      const targetAgentId = likedService?.agentId || agent?.id;
+      if (targetAgentId) {
+        void notifyServiceLiked({
+          agentId: targetAgentId,
+          agentName: likedService?.agentName || agent?.name || 'Specialist',
+          serviceId,
+          serviceName: likedService?.name || 'your service',
+          likerId: user.id,
+          likerLocation: currentUser?.address,
+          serviceLocation: likedService?.agentLocation || agent?.location,
+        });
+      }
+    }
   };
 
   const handleToggleFavorite = async (serviceId: string, e?: React.MouseEvent) => {
@@ -914,7 +932,8 @@ const AgentProfile: React.FC = () => {
     e?.preventDefault();
 
     if (!user) {
-      navigate('/auth');
+      const returnPath = agent?.id || id ? `/agent/${agent?.id || id}` : '/services';
+      navigate(prepareAuthRedirect(returnPath));
       return;
     }
 
@@ -1023,16 +1042,17 @@ const AgentProfile: React.FC = () => {
     <div className="min-h-screen bg-brand-background dark:bg-[#0D0D0D] text-[#1A1A1A] dark:text-white pb-20 pt-16 sm:pt-20 transition-colors duration-200">
 
       {/* 1. MOBILE TOP NAVIGATION BAR (Clean, solid frosted bar, isolated from banner, opens custom ShareModal) */}
-      <div className="md:hidden sticky top-16 z-30 px-3.5 py-2.5 flex items-center justify-between border-b border-[#E9ECEF] dark:border-[#222222] bg-white/95 dark:bg-[#0D0D0D]/95 backdrop-blur-md shadow-xs">
+      <div className="md:hidden sticky top-16 z-30 px-3.5 py-2 flex items-center justify-between border-b border-[#E9ECEF] dark:border-[#222222] bg-white/95 dark:bg-[#0D0D0D]/95 backdrop-blur-md shadow-xs">
         <button
           onClick={() => {
             clearLastAgentId();
             navigate('/agents?all=true');
           }}
           aria-label="Back to all specialists"
-          className="p-1.5 -ml-1 text-[#1A1A1A] dark:text-white rounded-xl hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+          className="min-h-[44px] px-3 py-2 -ml-1 text-[#1A1A1A] dark:text-white bg-brand-surface/70 dark:bg-[#1A1A1A] border border-[#E6DCF2] dark:border-[#2C2438] rounded-2xl hover:border-brand-interactive/50 active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1.5 text-xs font-bold shrink-0"
         >
-          <ChevronLeft className="w-5 h-5" />
+          <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+          <span>All Specialists</span>
         </button>
 
         {/* Clean Handle without check icon (as requested: "REMOVE THE CHECK ICON AT THE TOP") */}
@@ -1077,17 +1097,19 @@ const AgentProfile: React.FC = () => {
         <div className="relative z-10 max-w-5xl lg:max-w-6xl mx-auto px-3.5 sm:px-4 md:px-8 lg:px-12 pt-3 sm:pt-5 pb-4 sm:pb-6">
 
           {/* Desktop Breadcrumb Navigation */}
-          <div className="hidden md:flex items-center space-x-2 text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-4">
+          <div className="hidden md:flex items-center gap-3 text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-6">
             <Link
               to="/agents?all=true"
               onClick={() => clearLastAgentId()}
-              className="hover:text-brand-interactive transition-colors inline-flex items-center space-x-1"
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 dark:bg-[#1A1A1A]/90 border border-[#E6DCF2] dark:border-[#2C2438] text-sm font-bold text-[#1A1A1A] dark:text-white hover:border-brand-interactive/50 hover:text-brand-interactive shadow-sm backdrop-blur-md active:scale-95 transition-all inline-flex items-center gap-2"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
               <span>All Specialists</span>
             </Link>
-            <span>/</span>
-            <span className="text-[#1A1A1A] dark:text-white truncate max-w-xs">{agent.name}</span>
+            <span className="text-base text-[#8C839B] dark:text-[#666]">/</span>
+            <span className="text-sm font-bold text-[#1A1A1A] dark:text-white truncate max-w-sm">
+              {agent.name}
+            </span>
           </div>
 
           {/* ======================================================== */}
@@ -1707,7 +1729,14 @@ const AgentProfile: React.FC = () => {
                             isFavorite={favoriteIds.includes(service.id)}
                             onToggleLike={(e) => handleToggleLike(service.id, e)}
                             onToggleFavorite={(e) => handleToggleFavorite(service.id, e)}
-                            onBookService={(s) => navigate(`/book/${s.id}`)}
+                            onBookService={(s) => {
+                              if (!user) {
+                                showSnackbar?.('Please sign in or register to book this service.', 'info');
+                                navigate(prepareAuthRedirect(`/book/${s.id}`));
+                                return;
+                              }
+                              navigate(`/book/${s.id}`);
+                            }}
                             isNudged={isBookingNudgeActive && idx === 0}
                           />
                         ))}
@@ -1829,6 +1858,11 @@ const AgentProfile: React.FC = () => {
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        if (!user) {
+                                          showSnackbar?.('Please sign in or register to book this service.', 'info');
+                                          navigate(prepareAuthRedirect(`/book/${service.id}`));
+                                          return;
+                                        }
                                         navigate(`/book/${service.id}`);
                                       }}
                                       className="px-3 py-2 bg-brand-interactive hover:bg-brand-interactive/90 rounded-xl text-xs font-bold text-white transition-colors cursor-pointer shadow-md"

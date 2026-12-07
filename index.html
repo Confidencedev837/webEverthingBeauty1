@@ -4,6 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="preconnect" href="https://oldcuvmiwnvrtypnxwou.supabase.co" crossorigin>
+    <link rel="preconnect" href="https://images.unsplash.com" crossorigin>
 
     <!-- ── Primary SEO & Brand Ranking Metadata ── -->
     <title>Everything Beauty | Verified On-Demand Beauty Professionals</title>
@@ -113,10 +115,13 @@
     </script>
 
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <link rel="preconnect" href="https://oldcuvmiwnvrtypnxwou.supabase.co" crossorigin>
+    <link rel="preconnect" href="https://images.unsplash.com" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@1,400;1,500;1,600;1,700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500&family=Playfair+Display:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap"
         rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
     <style>
@@ -131,6 +136,10 @@
             /* Lavender Mist */
             --color-brand-background: #FDFBFF;
             /* Pearl White */
+            --color-brand-gold: #C89B2B;
+            /* Warm Champagne Gold */
+            --color-brand-gold-soft: #F2D27A;
+            /* Soft Gold Highlight */
         }
 
         /* Royal Violet text on dark surfaces lacks contrast; use Soft Lavender there */
@@ -260,6 +269,11 @@
         .font-editorial {
             font-family: 'Playfair Display', Georgia, serif;
         }
+
+        .font-display-tall {
+            font-family: 'Cormorant Garamond', Georgia, serif;
+            font-style: normal;
+        }
     </style>
     <script>
         tailwind.config = {
@@ -272,11 +286,14 @@
                         'brand-accent': '#A78BCE',
                         'brand-surface': '#F3EDF8',
                         'brand-background': '#FDFBFF',
+                        'brand-gold': '#C89B2B',
+                        'brand-gold-soft': '#F2D27A',
                     },
                     fontFamily: {
                         sans: ['Plus Jakarta Sans', 'sans-serif'],
                         serif: ['Plus Jakarta Sans', 'sans-serif'],
                         editorial: ['"Playfair Display"', 'Georgia', 'serif'],
+                        displayTall: ['"Cormorant Garamond"', 'Georgia', 'serif'],
                     }
                 }
             }

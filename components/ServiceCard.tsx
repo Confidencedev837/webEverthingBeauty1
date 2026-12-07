@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Star, ChevronRight, ChevronLeft, Play, Video as VideoIcon, User, Heart, Bookmark, Layers, Clock, Calendar } from 'lucide-react';
+import { Star, Play, Video as VideoIcon, User, Heart, Bookmark, Layers, Clock, Calendar } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Service, UserRole } from '../types';
 import {
@@ -13,6 +13,9 @@ import {
 } from '../services/supabaseService';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from './Snackbar';
+import { getOptimizedImageUrl } from '../services/imageOptimizer';
+import { prepareAuthRedirect } from '../services/navigationState';
+import { notifyServiceLiked } from '../services/emailService';
 
 interface ServiceCardProps {
   service: Service;
@@ -22,11 +25,16 @@ interface ServiceCardProps {
 }
 
 const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHighlighted = false }) => {
-  const { user, role } = useAuth();
+  const { user, currentUser, role } = useAuth();
   const navigate = useNavigate();
   const { showSnackbar } = useSnackbar();
 
   const handleBookClick = () => {
+    if (!user) {
+      showSnackbar('Please sign in or register to book this service.', 'info');
+      navigate(prepareAuthRedirect(`/book/${service.id}`));
+      return;
+    }
     if (role === UserRole.AGENT) {
       showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
       return;
@@ -39,6 +47,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHig
   };
   const [videoError, setVideoError] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [isImgLoaded, setIsImgLoaded] = useState(false);
   const [isLiked, setIsLiked] = useState(Boolean(service.isLiked));
   const [isFavorite, setIsFavorite] = useState(Boolean(service.isFavorite));
   const [likesCount, setLikesCount] = useState<number>(service.likesCount ?? 0);
@@ -87,7 +96,17 @@ const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHig
       showSnackbar(res.error || 'Could not update like', 'error');
       return;
     }
-    showSnackbar(nextState ? `Liked "${service.name}"!` : `Removed like from "${service.name}".`, 'success');
+    if (nextState) {
+      void notifyServiceLiked({
+        agentId: service.agentId,
+        agentName: service.agentName || 'Specialist',
+        serviceId: service.id,
+        serviceName: service.name,
+        likerId: user?.id,
+        likerLocation: currentUser?.address,
+        serviceLocation: service.agentLocation,
+      });
+    }
   };
 
   const handleToggleFavorite = async (e: React.MouseEvent) => {
@@ -140,6 +159,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHig
   // Auto-play video when scrolled past/into the viewport
   const cardRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const videoTouchStartX = useRef<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
 
   useEffect(() => {
@@ -215,12 +235,34 @@ const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHig
       <div className="relative aspect-[4/3] overflow-hidden block bg-gray-950">
         <Link to={`/services/${service.id}`} className="absolute inset-0 block">
           {hasVideo && videoSrc && !videoError ? (
-            <div className="relative w-full h-full">
+            <div
+              className="relative w-full h-full"
+              onTouchStart={(e) => {
+                if (hasMultipleVideos) {
+                  videoTouchStartX.current = e.touches[0]?.clientX ?? null;
+                }
+              }}
+              onTouchEnd={(e) => {
+                if (!hasMultipleVideos || videoTouchStartX.current === null) return;
+                const endX = e.changedTouches[0]?.clientX ?? videoTouchStartX.current;
+                const diff = videoTouchStartX.current - endX;
+                videoTouchStartX.current = null;
+                if (Math.abs(diff) > 36) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setCurrentVideoIdx((prev) =>
+                    diff > 0
+                      ? (prev < videoList.length - 1 ? prev + 1 : 0)
+                      : (prev > 0 ? prev - 1 : videoList.length - 1)
+                  );
+                }
+              }}
+            >
               <video
                 ref={videoRef}
                 src={videoSrc}
-                poster={primaryImage || undefined}
-                preload="metadata"
+                poster={primaryImage ? getOptimizedImageUrl(primaryImage, { width: 600, quality: 75 }) : undefined}
+                preload="none"
                 muted
                 loop={!hasMultipleVideos}
                 playsInline
@@ -256,47 +298,24 @@ const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHig
                 </div>
               )}
 
-              {/* Carousel navigation arrows for multiple videos on hover */}
-              {hasMultipleVideos && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setCurrentVideoIdx((prev) => (prev > 0 ? prev - 1 : videoList.length - 1));
-                    }}
-                    className="absolute left-2 top-1/2 -translate-y-1/2 p-1 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md text-white border border-white/20 opacity-0 group-hover:opacity-100 transition-all z-20 shadow-md active:scale-95 cursor-pointer"
-                    aria-label="Previous video"
-                    title="Previous video"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setCurrentVideoIdx((prev) => (prev < videoList.length - 1 ? prev + 1 : 0));
-                    }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md text-white border border-white/20 opacity-0 group-hover:opacity-100 transition-all z-20 shadow-md active:scale-95 cursor-pointer"
-                    aria-label="Next video"
-                    title="Next video"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              )}
             </div>
           ) : primaryImage && !imgError ? (
-            <img
-              src={primaryImage}
-              loading="lazy"
-              decoding="async"
-              onError={() => setImgError(true)}
-              className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-              alt={service.name}
-            />
+            <div className="relative w-full h-full bg-brand-surface/40 dark:bg-[#1E1E1E] overflow-hidden">
+              {!isImgLoaded && (
+                <div className="absolute inset-0 bg-gradient-to-r from-black/5 via-white/10 to-black/5 dark:from-white/5 dark:via-white/10 dark:to-white/5 animate-pulse" />
+              )}
+              <img
+                src={getOptimizedImageUrl(primaryImage, { width: 600, quality: 75 })}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setIsImgLoaded(true)}
+                onError={() => setImgError(true)}
+                className={`w-full h-full object-cover transition-all duration-500 group-hover:scale-105 ${
+                  isImgLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
+                alt={service.name}
+              />
+            </div>
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-brand-interactive/20 via-black to-black text-brand-interactive p-4 text-center">
               <span className="font-serif font-bold text-sm text-white mb-0.5">{service.name}</span>
@@ -447,7 +466,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({ service, index, onBook, isHig
           <button
             type="button"
             onClick={handleBookClick}
-            className="w-full py-3.5 sm:py-4 px-8 bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white rounded-2xl sm:rounded-full font-black text-xs sm:text-sm flex items-center justify-center space-x-2.5 shadow-[0_6px_22px_rgba(108,53,166,0.38)] hover:shadow-[0_8px_26px_rgba(108,53,166,0.5)] border-t border-white/20 transition-all active:scale-[0.98] cursor-pointer"
+            className="w-full py-3 sm:py-3.5 px-6 bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white rounded-full font-black text-xs sm:text-sm flex items-center justify-center space-x-2.5 shadow-[0_6px_22px_rgba(108,53,166,0.38)] hover:shadow-[0_8px_26px_rgba(108,53,166,0.5)] border-t border-white/20 transition-all active:scale-[0.98] cursor-pointer"
           >
             <Calendar className="w-4 h-4 shrink-0" />
             <span>Book Now</span>

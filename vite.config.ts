@@ -9,6 +9,13 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
+        proxy: {
+          '/api/eb': {
+            target: 'https://oldcuvmiwnvrtypnxwou.supabase.co',
+            changeOrigin: true,
+            rewrite: (p) => p.replace(/^\/api\/eb/, ''),
+          },
+        },
       },
       plugins: [react()],
       define: {

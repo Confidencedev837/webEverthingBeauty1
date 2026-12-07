@@ -1,19 +1,52 @@
-// pages/Booking.tsx - Dedicated Responsive Booking Screen
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
-  Calendar as CalendarIcon, Clock, MapPin, MessageSquare,
-  CheckCircle, Info, AlertCircle, Ban, ArrowRight, ArrowLeft,
-  ShieldCheck, Check, Building, Navigation, Lock, User, Phone, LocateFixed
+  Calendar as CalendarIcon,
+  MapPin,
+  MessageSquare,
+  CheckCircle,
+  AlertCircle,
+  Ban,
+  ArrowLeft,
+  ShieldCheck,
+  Check,
+  Phone,
+  LocateFixed,
+  ChevronRight,
+  Maximize2,
+  X,
+  Star,
+  Clock,
+  Play,
+  RefreshCw,
+  Edit3,
+  Search
 } from 'lucide-react';
-import { Service, AgentAvailability, UserRole } from '../types';
+import { Service, AgentAvailability, ServiceGalleryItem, UserRole } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import LoadingState from '../components/LoadingState';
-import { getServiceById, createBooking, getAgentAvailability, getBookedSlots } from '../services/supabaseService';
+import {
+  getServiceById,
+  createBooking,
+  getAgentAvailability,
+  getBookedSlots,
+  isVideoUrl
+} from '../services/supabaseService';
 import { dispatchBookingCreatedAlert } from '../services/whatsappService';
+import { sendBookingCreatedEmails } from '../services/emailService';
 import { humanizeError } from '../services/errorFormatter';
+import {
+  prepareAuthRedirect,
+  setLastServiceId,
+  setActiveBookingServiceId,
+  clearActiveBookingServiceId,
+  getBookingDraft,
+  saveBookingDraft,
+  clearBookingDraft,
+  BookingLocationMode
+} from '../services/navigationState';
 
 const ALL_TIME_SLOTS = [
   '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM',
@@ -23,19 +56,36 @@ const ALL_TIME_SLOTS = [
 
 const SLOT_MINUTES = 60;
 const SAME_DAY_LEAD_MINUTES = 60;
-const LAST_END_MINUTES = 21 * 60; // 9:00 PM
+const LAST_END_MINUTES = 21 * 60;
 const MAX_DAYS_AHEAD = 90;
 const TRAVEL_FEE = 2500;
 
-const CANCELLATION_POLICY = "Cancellation and rescheduling are free up to 4 hours before your confirmed appointment time.";
-const PAYMENT_NOTE = "Payment is securely protected in escrow and released only after your appointment is fulfilled.";
+const CANCELLATION_POLICY = 'Free cancellation or rescheduling up to 4 hours before your appointment.';
+const PAYMENT_NOTE = 'Protected in escrow and released to your specialist after completion.';
 
-const NG_STATES = [
-  'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River',
-  'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT Abuja', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano',
-  'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo',
-  'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'
+interface LaunchRegionConfig {
+  id: string;
+  shortLabel: string;
+  fullLabel: string;
+  searchContext: string;
+  centerLat: number;
+  centerLng: number;
+  viewbox: string; // minLon,maxLat,maxLon,minLat
+}
+
+// Launch territories: South-West states + FCT Abuja + Port Harcourt (Rivers) — no other Northern states
+const LAUNCH_REGIONS: LaunchRegionConfig[] = [
+  { id: 'Lagos', shortLabel: 'Lagos', fullLabel: 'Lagos State', searchContext: 'Lagos', centerLat: 6.5244, centerLng: 3.3792, viewbox: '2.70,6.72,4.38,6.35' },
+  { id: 'FCT Abuja', shortLabel: 'Abuja', fullLabel: 'FCT Abuja', searchContext: 'Abuja', centerLat: 9.0765, centerLng: 7.3986, viewbox: '6.75,9.38,7.78,8.40' },
+  { id: 'Rivers', shortLabel: 'Port Harcourt', fullLabel: 'Rivers State (Port Harcourt)', searchContext: 'Port Harcourt, Rivers', centerLat: 4.8156, centerLng: 7.0498, viewbox: '6.45,5.35,7.45,4.35' },
+  { id: 'Oyo', shortLabel: 'Ibadan · Oyo', fullLabel: 'Oyo State', searchContext: 'Ibadan, Oyo', centerLat: 7.3775, centerLng: 3.9470, viewbox: '2.68,9.15,4.60,7.05' },
+  { id: 'Ogun', shortLabel: 'Ogun', fullLabel: 'Ogun State', searchContext: 'Ogun', centerLat: 7.1475, centerLng: 3.3619, viewbox: '2.68,7.65,4.60,6.35' },
+  { id: 'Osun', shortLabel: 'Osun', fullLabel: 'Osun State', searchContext: 'Osogbo, Osun', centerLat: 7.7827, centerLng: 4.5418, viewbox: '4.00,8.10,5.08,7.05' },
+  { id: 'Ondo', shortLabel: 'Ondo', fullLabel: 'Ondo State', searchContext: 'Akure, Ondo', centerLat: 7.2571, centerLng: 5.2058, viewbox: '4.40,7.80,6.05,5.85' },
+  { id: 'Ekiti', shortLabel: 'Ekiti', fullLabel: 'Ekiti State', searchContext: 'Ado Ekiti, Ekiti', centerLat: 7.6211, centerLng: 5.2215, viewbox: '4.85,8.10,5.80,7.25' }
 ];
+
+const NG_STATES = LAUNCH_REGIONS.map((r) => r.id);
 
 const VAGUE_TERMS = [
   'lagos', 'abuja', 'ibadan', 'port harcourt', 'calabar', 'uyo', 'kano', 'benin', 'enugu', 'asaba',
@@ -46,19 +96,21 @@ const VAGUE_TERMS = [
 type BookingStep = 1 | 2 | 3;
 type SlotState = 'open' | 'booked' | 'overlap' | 'past' | 'late';
 
-const STEPS: Array<{ id: BookingStep; label: string; Icon: React.ElementType }> = [
-  { id: 1, label: 'Date & Time', Icon: CalendarIcon },
-  { id: 2, label: 'Doorstep Address', Icon: MapPin },
-  { id: 3, label: 'Review & Confirm', Icon: CheckCircle }
-];
+const STEP_META: Record<BookingStep, { title: string; splitMuted: string; sub: string }> = {
+  1: { title: 'Pick', splitMuted: 'a time', sub: 'Choose a day and open arrival slot.' },
+  2: { title: 'Your', splitMuted: 'doorstep', sub: 'Pin your current spot on Google Maps or type your address.' },
+  3: { title: 'Review', splitMuted: '& confirm', sub: 'Everything clear before we lock it in.' }
+};
 
 const SLOT_LABEL: Record<SlotState, string> = {
-  open: '',
-  booked: 'Reserved',
-  overlap: 'Overlaps',
-  past: 'Passed',
-  late: 'Too late'
+  open: 'available',
+  booked: 'reserved',
+  overlap: 'unavailable',
+  past: 'passed',
+  late: 'ends late'
 };
+
+const IOS_SPRING = { type: 'spring' as const, stiffness: 320, damping: 28, mass: 0.8 };
 
 const getLagosNow = () => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -96,9 +148,18 @@ const formatLongDate = (iso: string): string =>
     weekday: 'short',
     month: 'short',
     day: 'numeric',
-    year: 'numeric',
     timeZone: 'UTC'
   });
+
+const formatPillParts = (iso: string, todayISO: string) => {
+  const dt = new Date(iso + 'T00:00:00Z');
+  const dayShort = iso === todayISO
+    ? 'Today'
+    : dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const dateNum = dt.toLocaleDateString('en-US', { day: 'numeric', timeZone: 'UTC' });
+  const monthShort = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  return { dayShort, dateNum, monthShort };
+};
 
 const weekdayName = (iso: string): string =>
   new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
@@ -111,7 +172,104 @@ const normalizeNgPhone = (raw: string): string | null => {
   return /^[789][01]\d{8}$/.test(d) ? `+234${d}` : null;
 };
 
-const stateLabel = (s: string) => (s === 'FCT Abuja' ? 'FCT Abuja' : `${s} State`);
+const PHONE_ERROR = 'Enter a valid 11-digit phone number starting with 0 (e.g. 08012345678).';
+
+/** Keeps digits only, converts a pasted +234 / 234 number to the local 0XXXXXXXXXX form, caps at 11 digits. */
+const sanitizePhoneInput = (raw: string): string => {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('234') && digits.length > 11) {
+    digits = `0${digits.slice(3)}`;
+  }
+  return digits.slice(0, 11);
+};
+
+/** Exactly 11 digits in Nigerian mobile format: 0 + (7|8|9) + (0|1) + 8 digits, e.g. 08012345678. */
+const isValidNgPhone11 = (value: string): boolean => /^0[789][01]\d{8}$/.test(value);
+
+const INPUT_BASE =
+  'w-full p-3.5 bg-[#EFEFEA] dark:bg-[#202028] rounded-2xl text-sm font-medium outline-none text-[#191817] dark:text-white placeholder:text-[#9A9790] dark:placeholder:text-[#5F5D6B]';
+
+const inputClass = (invalid: boolean, extra = ''): string =>
+  `${INPUT_BASE} ${invalid ? 'ring-2 ring-red-500/80' : 'focus:ring-2 focus:ring-brand-interactive'} ${extra}`.trim();
+
+const RequiredMark: React.FC = () => (
+  <span className="text-red-500 ml-0.5" aria-hidden="true">*</span>
+);
+
+const FieldError: React.FC<{ message?: string }> = ({ message }) =>
+  message ? (
+    <p role="alert" className="text-[11px] leading-snug font-semibold text-red-600 dark:text-red-400">
+      {message}
+    </p>
+  ) : null;
+
+interface PhoneFieldProps {
+  value: string;
+  invalid: boolean;
+  onChange: (digits: string) => void;
+}
+
+const PhoneField: React.FC<PhoneFieldProps> = ({ value, invalid, onChange }) => {
+  const complete = isValidNgPhone11(value);
+  return (
+    <div className="space-y-1.5">
+      <label
+        htmlFor="booking-phone"
+        className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block"
+      >
+        Phone number for arrival
+        <RequiredMark />
+      </label>
+      <div className="relative">
+        <Phone className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8E8C99] pointer-events-none" />
+        <input
+          id="booking-phone"
+          type="tel"
+          inputMode="numeric"
+          autoComplete="tel-national"
+          maxLength={11}
+          placeholder="08012345678"
+          value={value}
+          onChange={(e) => onChange(sanitizePhoneInput(e.target.value))}
+          aria-invalid={invalid}
+          aria-describedby="booking-phone-help"
+          required
+          className={inputClass(invalid, 'pl-10 pr-10 tabular-nums')}
+        />
+        {complete && (
+          <Check className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 text-emerald-500 stroke-[2.8]" />
+        )}
+      </div>
+      <p
+        id="booking-phone-help"
+        className={`text-[11px] leading-snug ${invalid ? 'text-red-600 dark:text-red-400 font-semibold' : 'text-[#6E6C68] dark:text-[#9694A2]'
+          }`}
+      >
+        {invalid
+          ? PHONE_ERROR
+          : 'Use the 11-digit number you can be reached on (e.g. 08012345678). This number will be verified, so please make sure it is correct.'}
+      </p>
+    </div>
+  );
+};
+
+const stateLabel = (s: string) => {
+  const found = LAUNCH_REGIONS.find((r) => r.id === s);
+  if (found) return found.fullLabel;
+  return s === 'FCT Abuja' ? 'FCT Abuja' : `${s} State`;
+};
+
+const matchNgState = (rawState?: string): string | null => {
+  if (!rawState) return null;
+  const normalized = rawState.toLowerCase().replace(/\s+state$/i, '').trim();
+  if (normalized.includes('abuja') || normalized.includes('federal capital')) {
+    return 'FCT Abuja';
+  }
+  if (normalized.includes('port harcourt') || normalized.includes('rivers')) {
+    return 'Rivers';
+  }
+  return NG_STATES.find((s) => s.toLowerCase() === normalized) || null;
+};
 
 const getSlotState = (
   slot: string,
@@ -132,234 +290,286 @@ const getSlotState = (
 
 type Coords = { lat: number; lng: number; accuracy: number };
 
-// Typewriter text with bounce
-const TypewriterBounce: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
-  const reduceMotion = useReducedMotion();
-  const [count, setCount] = useState(reduceMotion ? text.length : 0);
+interface NigerianPlaceHit {
+  placeId: string;
+  displayLabel: string;
+  road: string;
+  area: string;
+  state: string | null;
+  lat: number;
+  lng: number;
+}
 
-  useEffect(() => {
-    if (reduceMotion) {
-      setCount(text.length);
+/** Strict geofence covering only our launch regions: South-West Nigeria, FCT Abuja, and Rivers (Port Harcourt). */
+function isWithinNigeria(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  const inSouthWest = lat >= 5.85 && lat <= 9.2 && lng >= 2.65 && lng <= 6.05;
+  const inAbuja = lat >= 8.3 && lat <= 9.4 && lng >= 6.7 && lng <= 7.8;
+  const inPortHarcourt = lat >= 4.3 && lat <= 5.4 && lng >= 6.4 && lng <= 7.5;
+  return inSouthWest || inAbuja || inPortHarcourt;
+}
+
+function sampleHighPrecisionPosition(timeoutMs = 10000): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Geolocation unsupported'));
       return;
     }
-    setCount(0);
-    let i = 0;
-    const id = setInterval(() => {
-      i += 1;
-      setCount(i);
-      if (i >= text.length) clearInterval(id);
-    }, 18);
-    return () => clearInterval(id);
-  }, [text, reduceMotion]);
 
-  const typing = count < text.length;
+    let bestPos: GeolocationPosition | null = null;
+    let settled = false;
+
+    const finish = (pos: GeolocationPosition) => {
+      if (settled) return;
+      settled = true;
+      navigator.geolocation.clearWatch(watchId);
+      clearTimeout(sampleWindowTimer);
+      clearTimeout(hardTimeoutTimer);
+      resolve(pos);
+    };
+
+    const fail = (err: GeolocationPositionError | Error) => {
+      if (settled) return;
+      if (bestPos) {
+        finish(bestPos);
+        return;
+      }
+      settled = true;
+      navigator.geolocation.clearWatch(watchId);
+      clearTimeout(sampleWindowTimer);
+      clearTimeout(hardTimeoutTimer);
+      reject(err);
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) {
+          bestPos = pos;
+        }
+        if (pos.coords.accuracy <= 18) {
+          finish(pos);
+        }
+      },
+      (err) => fail(err),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs }
+    );
+
+    const sampleWindowTimer = setTimeout(() => {
+      if (bestPos) finish(bestPos);
+    }, 2400);
+
+    const hardTimeoutTimer = setTimeout(() => {
+      if (bestPos) finish(bestPos);
+      else fail(new Error('Location timed out'));
+    }, timeoutMs);
+  });
+}
+
+const StepRingIndicator: React.FC<{ step: BookingStep }> = ({ step }) => {
+  const pct = (step / 3) * 100;
+  const r = 13;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (pct / 100) * circ;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 360, damping: 20 }}
-      className={className}
-    >
-      <span className="sr-only">{text}</span>
-      <span className="grid" aria-hidden="true">
-        <span className="invisible col-start-1 row-start-1">{text}</span>
-        <span className="col-start-1 row-start-1">
-          {text.slice(0, count)}
-          {typing && <span className="inline-block w-0.5 h-3.5 ml-0.5 bg-brand-interactive align-middle" />}
-        </span>
+    <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#EFEFEA] dark:bg-[#17171C]">
+      <svg className="w-7 h-7 -rotate-90" viewBox="0 0 32 32" aria-hidden="true">
+        <circle
+          cx="16"
+          cy="16"
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          className="text-black/10 dark:text-white/10"
+        />
+        <circle
+          cx="16"
+          cy="16"
+          r={r}
+          fill="none"
+          stroke="#6C35A6"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          style={{ transition: 'stroke-dashoffset 0.35s ease' }}
+        />
+      </svg>
+      <span className="text-xs font-bold text-[#191817] dark:text-white tabular-nums">
+        Step {step} of 3
       </span>
-    </motion.div>
+    </div>
   );
 };
-
-// Stepper diagram
-const StepProgress: React.FC<{ current: BookingStep }> = ({ current }) => (
-  <nav aria-label="Booking steps" className="w-full">
-    <ol className="flex items-center justify-between text-xs font-black uppercase tracking-[0.16em]">
-      {STEPS.map((s, idx) => {
-        const isCurrent = s.id === current;
-        const isDone = s.id < current;
-
-        return (
-          <li key={s.id} className="flex items-center flex-1 last:flex-none">
-            <div
-              className={`flex items-center space-x-2 transition-colors ${isCurrent
-                ? 'text-brand-interactive'
-                : isDone
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-[#888] dark:text-[#666]'
-                }`}
-            >
-              <div
-                className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-black border transition-all shrink-0 ${isCurrent
-                  ? 'border-brand-interactive bg-brand-interactive/10 text-brand-interactive'
-                  : isDone
-                    ? 'border-emerald-500 bg-emerald-500 text-white'
-                    : 'border-black/10 dark:border-white/10 text-[#888]'
-                  }`}
-              >
-                {isDone ? <Check className="w-3.5 h-3.5" /> : <span>0{s.id}</span>}
-              </div>
-              <span className="hidden lg:inline whitespace-nowrap text-[11px]">{s.label}</span>
-            </div>
-
-            {idx < STEPS.length - 1 && (
-              <div className="flex-1 mx-2 sm:mx-3 h-[1px] bg-black/10 dark:bg-white/10 min-w-3" />
-            )}
-          </li>
-        );
-      })}
-    </ol>
-  </nav>
-);
-
-const DoorstepRoutingDiagram: React.FC = () => (
-  <div className="w-full p-4 sm:p-5 rounded-2xl bg-black/[0.02] dark:bg-white/[0.02] border border-black/5 dark:border-white/5 my-4">
-    <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-[0.18em] text-[#6C757D] dark:text-[#999] mb-3">
-      <span>Doorstep Logistics Pipeline</span>
-      <span className="text-emerald-600 dark:text-emerald-400 font-bold">Direct Specialist Dispatch</span>
-    </div>
-
-    <div className="grid grid-cols-3 gap-2 sm:gap-4 relative">
-      <div className="flex flex-col items-center text-center p-2.5 sm:p-3 rounded-xl bg-white dark:bg-[#161616] border border-black/5 dark:border-white/5 shadow-sm">
-        <div className="w-8 h-8 rounded-lg bg-brand-interactive/10 flex items-center justify-center text-brand-interactive mb-2">
-          <Building className="w-4 h-4" />
-        </div>
-        <span className="text-xs font-bold text-[#1A1A1A] dark:text-white">Kit Sanitization</span>
-        <span className="text-[10px] text-[#6C757D] dark:text-[#888] mt-0.5 leading-tight">Tools prepped</span>
-      </div>
-
-      <div className="flex flex-col items-center text-center p-2.5 sm:p-3 rounded-xl bg-white dark:bg-[#161616] border border-black/5 dark:border-white/5 shadow-sm">
-        <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 mb-2">
-          <Navigation className="w-4 h-4" />
-        </div>
-        <span className="text-xs font-bold text-[#1A1A1A] dark:text-white">En-Route GPS</span>
-        <span className="text-[10px] text-[#6C757D] dark:text-[#888] mt-0.5 leading-tight">Direct navigation</span>
-      </div>
-
-      <div className="flex flex-col items-center text-center p-2.5 sm:p-3 rounded-xl bg-white dark:bg-[#161616] border border-black/5 dark:border-white/5 shadow-sm">
-        <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 dark:text-emerald-400 mb-2">
-          <MapPin className="w-4 h-4" />
-        </div>
-        <span className="text-xs font-bold text-[#1A1A1A] dark:text-white">Your Doorstep</span>
-        <span className="text-[10px] text-[#6C757D] dark:text-[#888] mt-0.5 leading-tight">Arrival on time</span>
-      </div>
-    </div>
-  </div>
-);
-
-const ScheduleTimetableDiagram: React.FC<{
-  selectedTime: string;
-  bookedSlots: string[];
-  isToday: boolean;
-  lagosNowMinutes: number;
-  durationMins: number;
-  onSelectSlot: (slot: string) => void;
-}> = ({ selectedTime, bookedSlots, isToday, lagosNowMinutes, durationMins, onSelectSlot }) => (
-  <div className="space-y-3">
-    <div className="flex items-center justify-between text-xs font-bold text-[#6C757D] dark:text-[#999]">
-      <div className="flex items-center space-x-2">
-        <Clock className="w-4 h-4 text-brand-interactive" />
-        <span className="tracking-wide uppercase text-[11px] font-black">Interactive Time Slots</span>
-      </div>
-      <div className="flex items-center space-x-4 text-[11px]">
-        <span className="flex items-center space-x-1.5 text-emerald-600 dark:text-emerald-400 font-bold">
-          <span className="w-2 h-2 rounded-full bg-emerald-500" />
-          <span>Available</span>
-        </span>
-        <span className="flex items-center space-x-1.5 text-gray-400 font-medium">
-          <span className="w-2 h-2 rounded-full bg-gray-400" />
-          <span>Reserved</span>
-        </span>
-      </div>
-    </div>
-
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-      {ALL_TIME_SLOTS.map((slot) => {
-        const slotState = getSlotState(slot, bookedSlots, isToday, lagosNowMinutes, durationMins);
-        const isOpen = slotState === 'open';
-        const isSelected = selectedTime === slot;
-        const label = SLOT_LABEL[slotState];
-
-        return (
-          <button
-            key={slot}
-            type="button"
-            disabled={!isOpen}
-            onClick={() => onSelectSlot(slot)}
-            className={`p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${!isOpen
-              ? 'bg-black/[0.02] dark:bg-white/[0.02] border-black/5 dark:border-white/5 opacity-40 cursor-not-allowed text-[#888]'
-              : isSelected
-                ? 'bg-brand-interactive text-white border-brand-interactive shadow-md shadow-brand-interactive/20 scale-[1.01]'
-                : 'bg-white dark:bg-[#161616] text-[#1A1A1A] dark:text-white border-black/10 dark:border-white/10 hover:border-brand-interactive/50'
-              }`}
-          >
-            <div className="flex items-center justify-between w-full mb-1">
-              <span className="text-xs font-black tracking-tight">{slot}</span>
-              {!isOpen ? (
-                <Lock className="w-3 h-3 text-gray-400" />
-              ) : isSelected ? (
-                <Check className="w-3.5 h-3.5 text-white" />
-              ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              )}
-            </div>
-            <span
-              className={`text-[10px] font-bold ${isSelected ? 'text-white/80' : !isOpen ? 'text-gray-400' : 'text-[#6C757D] dark:text-[#888]'
-                }`}
-            >
-              {label || 'Instant Confirm'}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  </div>
-);
 
 const Booking: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user, currentUser, role, signOut } = useAuth();
-  const { showSnackbar } = useSnackbar();
-
-  const [service, setService] = useState<Service | null>(null);
-  const [loadingService, setLoadingService] = useState(true);
+  const prefersReducedMotion = useReducedMotion();
+  const { user, currentUser, role, loading: authLoading, signOut } = useAuth();
+  const { showSnackbar, dismissSnackbar } = useSnackbar();
 
   const lagosNow = useMemo(() => getLagosNow(), []);
   const minDate = lagosNow.dateISO;
   const maxDate = useMemo(() => addDays(minDate, MAX_DAYS_AHEAD), [minDate]);
 
-  const [currentStep, setCurrentStep] = useState<BookingStep>(1);
+  const upcomingDays = useMemo(
+    () => Array.from({ length: 14 }, (_, i) => addDays(minDate, i)),
+    [minDate]
+  );
 
-  // Form state
-  const [date, setDate] = useState(minDate);
-  const [time, setTime] = useState('11:00 AM');
-  const [streetLine, setStreetLine] = useState('');
-  const [area, setArea] = useState('');
-  const [stateName, setStateName] = useState('Lagos');
-  const [landmark, setLandmark] = useState('');
-  const [phone, setPhone] = useState('');
-  const [notes, setNotes] = useState('');
-  const [coords, setCoords] = useState<Coords | null>(null);
+  // Hydrate saved draft synchronously (purging any foreign ISP/VPN coordinates outside Nigeria)
+  const initialDraft = useMemo(() => {
+    const raw = getBookingDraft(id);
+    if (!raw) return null;
+    if (raw.coords && !isWithinNigeria(raw.coords.lat, raw.coords.lng)) {
+      return {
+        ...raw,
+        coords: null,
+        detectedAddressLabel: '',
+        locationMode: 'choose' as BookingLocationMode
+      };
+    }
+    return raw;
+  }, [id]);
+
+  const [service, setService] = useState<Service | null>(null);
+  const [loadingService, setLoadingService] = useState(true);
+
+  const [currentStep, setCurrentStep] = useState<BookingStep>(
+    initialDraft?.currentStep ?? 1
+  );
+  const [locationMode, setLocationMode] = useState<BookingLocationMode>(
+    initialDraft?.locationMode ?? 'choose'
+  );
+
+  // Form state (restored from draft when available)
+  const [date, setDate] = useState(
+    initialDraft?.date && initialDraft.date >= minDate ? initialDraft.date : minDate
+  );
+  const [hasManuallyPickedDate, setHasManuallyPickedDate] = useState(
+    initialDraft?.hasManuallyPickedDate ?? false
+  );
+  const [time, setTime] = useState(initialDraft?.time || '11:00 AM');
+  const [streetLine, setStreetLine] = useState(initialDraft?.streetLine || '');
+  const [area, setArea] = useState(initialDraft?.area || '');
+  const [stateName, setStateName] = useState(
+    initialDraft?.stateName && NG_STATES.includes(initialDraft.stateName)
+      ? initialDraft.stateName
+      : 'Lagos'
+  );
+  const [landmark, setLandmark] = useState(initialDraft?.landmark || '');
+  const [gateNote, setGateNote] = useState(initialDraft?.gateNote || '');
+  const [phone, setPhone] = useState(sanitizePhoneInput(initialDraft?.phone || ''));
+  const [notes, setNotes] = useState(initialDraft?.notes || '');
+  const [detectedAddressLabel, setDetectedAddressLabel] = useState(
+    initialDraft?.detectedAddressLabel || ''
+  );
+  const [coords, setCoords] = useState<Coords | null>(initialDraft?.coords ?? null);
   const [locating, setLocating] = useState(false);
+  const [placeQuery, setPlaceQuery] = useState('');
+  const [placeResults, setPlaceResults] = useState<NigerianPlaceHit[]>([]);
+  const [searchingPlaces, setSearchingPlaces] = useState(false);
+  const [googleMapQueryPin, setGoogleMapQueryPin] = useState<string>('');
 
   // Availability state
   const [availability, setAvailability] = useState<AgentAvailability | null>(null);
   const [bookedSlots, setBookedSlots] = useState<string[]>([]);
   const [dayOffWarning, setDayOffWarning] = useState<string | null>(null);
 
-  // Submission state
+  // Submission & overlay state
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [isServicePreviewOpen, setIsServicePreviewOpen] = useState(false);
+  const [previewMediaIndex, setPreviewMediaIndex] = useState(0);
+  const [errorMessage, setErrorMessageState] = useState('');
+  const [errorTick, setErrorTick] = useState(0);
+  const [showFieldErrors, setShowFieldErrors] = useState(false);
+  const lastSeenErrorTickRef = useRef(0);
+
+  // Every raise bumps the tick so the same message can be re-shown after the customer closed it
+  const setErrorMessage = useCallback((msg: string) => {
+    setErrorMessageState(msg);
+    if (msg) setErrorTick((t) => t + 1);
+  }, []);
+
+  // All booking errors surface as a snackbar that stays until the problem is fixed or the customer closes it
+  useEffect(() => {
+    if (errorMessage) {
+      showSnackbar(errorMessage, 'error', { persistent: true, key: 'booking-error' });
+    } else {
+      dismissSnackbar('booking-error');
+    }
+  }, [errorMessage, errorTick, showSnackbar, dismissSnackbar]);
+
+  useEffect(() => () => dismissSnackbar('booking-error'), [dismissSnackbar]);
+
+  // Clear a stale error when moving between steps, unless a fresh error was raised in the same update
+  // (this effect must stay declared before the tick-sync effect below)
+  useEffect(() => {
+    if (errorTick === lastSeenErrorTickRef.current) {
+      setErrorMessage('');
+      setShowFieldErrors(false);
+    }
+  }, [currentStep]);
+
+  useEffect(() => {
+    lastSeenErrorTickRef.current = errorTick;
+  }, [errorTick]);
   const [confirmedBookingId, setConfirmedBookingId] = useState('');
   const [createdWhatsAppUrls, setCreatedWhatsAppUrls] = useState<{
     clientWhatsAppUrl: string;
     agentWhatsAppUrl: string;
     conciergeWhatsAppUrl: string;
   } | null>(null);
+
+  // Mark this service as the active in-progress booking so clicking Services in Navbar resumes here
+  useEffect(() => {
+    if (id && !isSuccess) {
+      setLastServiceId(id);
+      setActiveBookingServiceId(id);
+    }
+  }, [id, isSuccess]);
+
+  // Continuously persist progress into sessionStorage so leaving and returning restores everything
+  useEffect(() => {
+    if (!id || isSuccess) return;
+    saveBookingDraft(id, {
+      currentStep,
+      locationMode,
+      date,
+      hasManuallyPickedDate,
+      time,
+      streetLine,
+      area,
+      stateName,
+      landmark,
+      gateNote,
+      phone,
+      notes,
+      detectedAddressLabel,
+      coords,
+      updatedAt: Date.now()
+    });
+  }, [
+    id,
+    isSuccess,
+    currentStep,
+    locationMode,
+    date,
+    hasManuallyPickedDate,
+    time,
+    streetLine,
+    area,
+    stateName,
+    landmark,
+    gateNote,
+    phone,
+    notes,
+    detectedAddressLabel,
+    coords
+  ]);
 
   // Fetch service on load
   useEffect(() => {
@@ -385,34 +595,75 @@ const Booking: React.FC = () => {
     };
   }, [id]);
 
-  // Pre-populate phone if user is logged in
   useEffect(() => {
-    if (currentUser?.phone) {
-      setPhone(currentUser.phone);
-    }
-  }, [currentUser]);
+    if (!isServicePreviewOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsServicePreviewOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isServicePreviewOpen]);
 
-  // Load specialist schedule
+  // Redirect unauthenticated users straight to Auth while preserving this booking action
   useEffect(() => {
-    if (service?.agentId) {
-      getAgentAvailability(service.agentId).then((avail) => {
-        setAvailability(avail);
-      });
+    if (!authLoading && !user && id) {
+      showSnackbar('Please sign in or register to continue your booking.', 'info');
+      navigate(prepareAuthRedirect(`/book/${id}`), { replace: true });
     }
+  }, [authLoading, user, id, navigate, showSnackbar]);
+
+  // Pre-populate phone from account if draft did not already have one
+  useEffect(() => {
+    if (currentUser?.phone && !phone) {
+      const prefilledPhone = sanitizePhoneInput(currentUser.phone);
+      if (prefilledPhone) setPhone(prefilledPhone);
+    }
+  }, [currentUser?.phone]);
+
+  // Auto-skip specialist off-days or passed same-day windows cleanly (unless draft already picked a date)
+  useEffect(() => {
+    if (!service?.agentId) return;
+    getAgentAvailability(service.agentId).then((avail) => {
+      setAvailability(avail);
+      if (!hasManuallyPickedDate && avail?.days && avail.days.length > 0) {
+        const currentDayName = weekdayName(date);
+        const isCurrentToday = date === minDate;
+        const todayHasOpenSlots =
+          !isCurrentToday ||
+          ALL_TIME_SLOTS.some(
+            (slot) => getSlotState(slot, [], true, lagosNow.minutes, service.durationMins || 60) === 'open'
+          );
+
+        if (!avail.days.includes(currentDayName) || !todayHasOpenSlots) {
+          const nextWorking = upcomingDays.find((d) => {
+            if (!avail.days.includes(weekdayName(d))) return false;
+            if (d === minDate) {
+              return ALL_TIME_SLOTS.some(
+                (slot) => getSlotState(slot, [], true, lagosNow.minutes, service.durationMins || 60) === 'open'
+              );
+            }
+            return true;
+          });
+          if (nextWorking) {
+            setDate(nextWorking);
+          }
+        }
+      }
+    });
   }, [service?.agentId]);
 
   const durationMins = service?.durationMins || 60;
   const totalAmount = (service?.price || 0) + TRAVEL_FEE;
   const isToday = date === lagosNow.dateISO;
 
-  // Conflict and day off checking
+  // Conflict and day-off check
   useEffect(() => {
     if (!date || !service?.agentId) return;
 
     const dayName = weekdayName(date);
     if (availability && availability.days.length > 0 && !availability.days.includes(dayName)) {
       setDayOffWarning(
-        `Specialist is off on ${dayName}s. Please choose an active working day (${availability.days.join(', ')}).`
+        `${service.agentName || 'This specialist'} is off on ${dayName}s. Pick one of their open days: ${availability.days.join(', ')}.`
       );
     } else {
       setDayOffWarning(null);
@@ -432,73 +683,385 @@ const Booking: React.FC = () => {
     };
 
     checkConflicts();
-  }, [date, service?.agentId, availability, durationMins, lagosNow.dateISO, lagosNow.minutes]);
+  }, [date, service?.agentId, service?.agentName, availability, durationMins, lagosNow.dateISO, lagosNow.minutes]);
 
-  // Address validation
-  const addressValidation = useMemo(() => {
+  const hasOpenSlotsSelectedDate = useMemo(
+    () =>
+      ALL_TIME_SLOTS.some(
+        (slot) => getSlotState(slot, bookedSlots, isToday, lagosNow.minutes, durationMins) === 'open'
+      ),
+    [bookedSlots, isToday, lagosNow.minutes, durationMins]
+  );
+
+  // Manual address validation (field by field, in the order the fields appear on screen)
+  const manualAddressValidation = useMemo(() => {
     const cleanStreet = streetLine.trim();
     const cleanArea = area.trim();
+    const fieldErrors: { area?: string; street?: string; phone?: string } = {};
 
-    const hasMinLength = cleanStreet.length >= 8 && cleanArea.length >= 3;
-    const hasHouseNumber = /\d/.test(cleanStreet);
-
-    const isVagueStreet = VAGUE_TERMS.includes(cleanStreet.toLowerCase());
-    const isVagueArea = VAGUE_TERMS.includes(cleanArea.toLowerCase());
-
-    const validPhone = phone.trim() ? normalizeNgPhone(phone) !== null : true;
-
-    let error: string | null = null;
-    if (!cleanStreet) {
-      error = 'Enter your street address and house or flat number.';
-    } else if (!hasHouseNumber) {
-      error = 'Include your building, plot, or flat number (e.g. "Plot 14", "Flat 2B").';
-    } else if (isVagueStreet || cleanStreet.length < 8) {
-      error = 'Please enter a complete street address rather than a vague location.';
-    } else if (!cleanArea || isVagueArea) {
-      error = 'Enter your specific neighborhood or area (e.g. "Lekki Phase 1", "Maitama").';
-    } else if (phone.trim() && !validPhone) {
-      error = 'Enter a valid Nigerian phone number (e.g. 08012345678 or +2348012345678).';
+    if (cleanArea.length < 3 || VAGUE_TERMS.includes(cleanArea.toLowerCase())) {
+      fieldErrors.area = 'Enter your specific neighborhood or area (e.g. "Lekki Phase 1", "Maitama").';
     }
 
-    const isValid = hasMinLength && hasHouseNumber && !isVagueStreet && !isVagueArea && validPhone;
+    if (!cleanStreet) {
+      fieldErrors.street = 'Enter your street address and house or flat number.';
+    } else if (!/\d/.test(cleanStreet)) {
+      fieldErrors.street = 'Include your building, plot, or flat number (e.g. "Plot 14", "Flat 2B").';
+    } else if (cleanStreet.length < 8 || VAGUE_TERMS.includes(cleanStreet.toLowerCase())) {
+      fieldErrors.street = 'Please enter a complete street address rather than a vague location.';
+    }
 
-    return {
-      isValid,
-      hasMinLength,
-      hasHouseNumber,
-      hasArea: cleanArea.length >= 3 && !isVagueArea,
-      validPhone,
-      error
-    };
+    if (!isValidNgPhone11(phone)) {
+      fieldErrors.phone = PHONE_ERROR;
+    }
+
+    const issues: Array<{ label: string; message: string }> = [];
+    if (fieldErrors.area) issues.push({ label: 'area', message: fieldErrors.area });
+    if (fieldErrors.street) issues.push({ label: 'street address', message: fieldErrors.street });
+    if (fieldErrors.phone) issues.push({ label: 'phone number', message: fieldErrors.phone });
+
+    const error =
+      issues.length === 0
+        ? null
+        : issues.length === 1
+          ? issues[0].message
+          : `Please complete the highlighted fields: ${issues.map((i) => i.label).join(', ')}.`;
+
+    return { isValid: issues.length === 0, fieldErrors, error };
   }, [streetLine, area, phone]);
 
-  const handlePinpointLocation = () => {
-    if (!navigator.geolocation) {
-      showSnackbar('Geolocation is not supported by your browser.', 'error');
+  // Pinned-location mode only needs a gate note and a valid phone
+  const gpsFieldErrors = useMemo(() => {
+    const errors: { gate?: string; phone?: string } = {};
+    if (gateNote.trim().length < 3) {
+      errors.gate = 'Add your house or flat number and a short gate note (e.g. Flat 3B, black gate).';
+    }
+    if (!isValidNgPhone11(phone)) {
+      errors.phone = PHONE_ERROR;
+    }
+    return errors;
+  }, [gateNote, phone]);
+
+  const gpsFormValid = Boolean(coords || googleMapQueryPin) && !gpsFieldErrors.gate && !gpsFieldErrors.phone;
+
+  // The moment the visible form becomes valid, the error snackbar clears itself
+  useEffect(() => {
+    if (currentStep !== 2 || !errorMessage) return;
+    const pinnedMode = locationMode === 'gps_confirm' && Boolean(coords || googleMapQueryPin);
+    const ready = pinnedMode ? gpsFormValid : manualAddressValidation.isValid;
+    if (ready) {
+      setErrorMessage('');
+      setShowFieldErrors(false);
+    }
+  }, [currentStep, errorMessage, locationMode, coords, googleMapQueryPin, gpsFormValid, manualAddressValidation.isValid, setErrorMessage]);
+
+  const activeRegion = useMemo(
+    () => LAUNCH_REGIONS.find((r) => r.id === stateName) || LAUNCH_REGIONS[0],
+    [stateName]
+  );
+
+  // Typo-tolerant autocomplete biased to the selected Launch Region (South-West + Abuja + Port Harcourt only)
+  useEffect(() => {
+    const q = placeQuery.trim();
+    if (q.length < 2) {
+      setPlaceResults([]);
+      setSearchingPlaces(false);
       return;
     }
+
+    const controller = new AbortController();
+    setSearchingPlaces(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(
+          `${q} ${activeRegion.searchContext}`
+        )}&lat=${activeRegion.centerLat}&lon=${activeRegion.centerLng}&limit=10&lang=en`;
+
+        const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&viewbox=${activeRegion.viewbox}&bounded=1&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`;
+
+        const [photonRes, nomRes] = await Promise.allSettled([
+          fetch(photonUrl, { signal: controller.signal }),
+          fetch(nominatimUrl, { signal: controller.signal })
+        ]);
+
+        const seen = new Set<string>();
+        const combined: NigerianPlaceHit[] = [];
+
+        if (photonRes.status === 'fulfilled' && photonRes.value.ok) {
+          const pJson = await photonRes.value.json();
+          const features = Array.isArray(pJson?.features) ? pJson.features : [];
+          for (const f of features) {
+            const coordsArr = f?.geometry?.coordinates;
+            const lng = Number(coordsArr?.[0]);
+            const lat = Number(coordsArr?.[1]);
+            const props = (f?.properties || {}) as Record<string, string>;
+            if (props.countrycode && props.countrycode.toUpperCase() !== 'NG') continue;
+            if (!isWithinNigeria(lat, lng)) continue;
+
+            const matchedState = matchNgState(props.state || props.county || props.city) || activeRegion.id;
+            const road = [props.housenumber, props.street || props.name].filter(Boolean).join(' ').trim();
+            const hitArea = props.district || props.locality || props.city || '';
+            const displayLabel = [road, hitArea, stateLabel(matchedState)].filter(Boolean).join(', ');
+            if (!displayLabel || seen.has(displayLabel.toLowerCase())) continue;
+            seen.add(displayLabel.toLowerCase());
+
+            combined.push({
+              placeId: `ph-${lat.toFixed(5)}-${lng.toFixed(5)}`,
+              displayLabel,
+              road: road || hitArea,
+              area: hitArea || activeRegion.shortLabel,
+              state: matchedState,
+              lat: Number(lat.toFixed(6)),
+              lng: Number(lng.toFixed(6))
+            });
+          }
+        }
+
+        if (nomRes.status === 'fulfilled' && nomRes.value.ok) {
+          const rows = await nomRes.value.json();
+          for (const r of Array.isArray(rows) ? rows : []) {
+            const lat = Number(r.lat);
+            const lng = Number(r.lon);
+            if (!isWithinNigeria(lat, lng)) continue;
+            const addr = (r.address || {}) as Record<string, string>;
+            const matchedState = matchNgState(addr.state || addr.region) || activeRegion.id;
+            const hitArea =
+              addr.suburb ||
+              addr.neighbourhood ||
+              addr.city_district ||
+              addr.quarter ||
+              addr.town ||
+              addr.city ||
+              '';
+            const road =
+              [addr.house_number, addr.road || addr.amenity || addr.building]
+                .filter(Boolean)
+                .join(' ')
+                .trim() || String(r.name || '');
+            const displayLabel =
+              [road, hitArea, stateLabel(matchedState)].filter(Boolean).join(', ') ||
+              String(r.display_name || '');
+            if (!displayLabel || seen.has(displayLabel.toLowerCase())) continue;
+            seen.add(displayLabel.toLowerCase());
+
+            combined.push({
+              placeId: String(r.place_id || `${lat}-${lng}`),
+              displayLabel,
+              road,
+              area: hitArea || activeRegion.shortLabel,
+              state: matchedState,
+              lat: Number(lat.toFixed(6)),
+              lng: Number(lng.toFixed(6))
+            });
+          }
+        }
+
+        setPlaceResults(combined.slice(0, 6));
+      } catch {
+        // Aborted or network issue
+      } finally {
+        setSearchingPlaces(false);
+      }
+    }, 280);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [placeQuery, activeRegion]);
+
+  const handleSelectNigerianPlace = (hit: NigerianPlaceHit) => {
+    setGoogleMapQueryPin('');
+    setCoords({ lat: hit.lat, lng: hit.lng, accuracy: 20 });
+    if (hit.state) setStateName(hit.state);
+    if (hit.area) setArea(hit.area);
+    if (hit.road) setStreetLine(hit.road);
+    setDetectedAddressLabel(hit.displayLabel);
+    setPlaceQuery('');
+    setPlaceResults([]);
+    setErrorMessage('');
+    setLocationMode('gps_confirm');
+  };
+
+  // Pin ANY typed street, estate, or landmark directly using Google Maps' own Nigerian place resolver
+  const handlePinQueryOnGoogleMaps = (rawQuery?: string) => {
+    const cleanQ = (rawQuery ?? placeQuery).trim();
+    if (cleanQ.length < 3) return;
+    const fullGoogleQuery = `${cleanQ}, ${activeRegion.searchContext}, Nigeria`;
+    setCoords(null);
+    setGoogleMapQueryPin(fullGoogleQuery);
+    setStreetLine(cleanQ);
+    setArea(activeRegion.shortLabel);
+    setDetectedAddressLabel(`${cleanQ}, ${activeRegion.fullLabel}`);
+    setPlaceQuery('');
+    setPlaceResults([]);
+    setErrorMessage('');
+    setLocationMode('gps_confirm');
+  };
+
+  // Path A: Detect high-precision GPS & verify it is genuinely inside Nigeria
+  const handleDetectOnGoogleMaps = async () => {
+    if (!navigator.geolocation) {
+      showSnackbar('Location detection is not supported on this device. Search your Nigerian street below.', 'error');
+      setLocationMode('manual');
+      return;
+    }
+
+    setErrorMessage('');
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-          accuracy: Math.round(pos.coords.accuracy)
-        });
-        setLocating(false);
-        showSnackbar('GPS coordinates attached to doorstep delivery notes.', 'success');
-      },
-      () => {
-        setLocating(false);
-        showSnackbar('Could not access GPS location. Please ensure location permissions are granted.', 'info');
-      },
-      { timeout: 10000, enableHighAccuracy: true }
-    );
+
+    try {
+      const pos = await sampleHighPrecisionPosition(10000);
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      const accuracy = Math.round(pos.coords.accuracy);
+
+      // Guard 1: Reject non-launch-region or foreign ISP/VPN coordinates
+      if (!isWithinNigeria(lat, lng)) {
+        setCoords(null);
+        setGoogleMapQueryPin('');
+        setDetectedAddressLabel('');
+        setLocationMode('manual');
+        setErrorMessage(
+          'Detected location is outside our current launch areas (Lagos, Abuja, Port Harcourt & South-West states) — or your laptop/ISP routed outside Nigeria. Select your city and search your street above.'
+        );
+        return;
+      }
+
+      let verifiedInNigeria = true;
+      let labelBuilt = '';
+
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5500);
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+          { signal: controller.signal }
+        );
+        clearTimeout(timer);
+
+        if (res.ok) {
+          const payload = await res.json();
+          const addr = payload?.address || {};
+          if (addr.country_code && String(addr.country_code).toLowerCase() !== 'ng') {
+            verifiedInNigeria = false;
+          } else {
+            const matchedState = matchNgState(addr.state || addr.region);
+            if (matchedState) setStateName(matchedState);
+
+            const detectedArea =
+              addr.suburb ||
+              addr.neighbourhood ||
+              addr.city_district ||
+              addr.quarter ||
+              addr.town ||
+              addr.city ||
+              '';
+            if (detectedArea) setArea(String(detectedArea));
+
+            const detectedRoad = [addr.house_number, addr.road].filter(Boolean).join(' ').trim();
+            if (detectedRoad) setStreetLine(detectedRoad);
+
+            const readableParts = [
+              detectedRoad,
+              detectedArea,
+              matchedState ? stateLabel(matchedState) : addr.state
+            ].filter(Boolean);
+            labelBuilt = readableParts.join(', ');
+          }
+        }
+      } catch {
+        // Coordinates already verified within Nigeria bounding box
+      }
+
+      if (!verifiedInNigeria) {
+        setCoords(null);
+        setGoogleMapQueryPin('');
+        setDetectedAddressLabel('');
+        setLocationMode('manual');
+        setErrorMessage(
+          'Your browser reported a network location outside our launch regions. Select your city and search your street above.'
+        );
+        return;
+      }
+
+      setGoogleMapQueryPin('');
+      setCoords({ lat, lng, accuracy });
+      setDetectedAddressLabel(labelBuilt);
+      setLocationMode('gps_confirm');
+    } catch {
+      showSnackbar('Could not access GPS signal. Search your street or type your address below.', 'info');
+      setLocationMode('manual');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleConfirmGpsLocation = () => {
+    if (!coords && !googleMapQueryPin) {
+      setErrorMessage('Pick your location first: tap Use My Current Location or search your street.');
+      return;
+    }
+    if (!gpsFormValid) {
+      setShowFieldErrors(true);
+      const missing: string[] = [];
+      if (gpsFieldErrors.gate) missing.push('house or flat number');
+      if (gpsFieldErrors.phone) missing.push('phone number');
+      setErrorMessage(
+        missing.length > 1
+          ? `Please complete your ${missing.join(' and ')} to continue.`
+          : gpsFieldErrors.gate || gpsFieldErrors.phone || 'Please complete the required fields.'
+      );
+      return;
+    }
+
+    const baseStreet = streetLine.trim();
+    const cleanGate = gateNote.trim();
+    if (!baseStreet) {
+      setStreetLine(cleanGate);
+    } else if (!baseStreet.toLowerCase().includes(cleanGate.toLowerCase())) {
+      setLandmark(cleanGate);
+    }
+    if (!area.trim()) {
+      setArea(detectedAddressLabel.split(',')[0]?.trim() || activeRegion.shortLabel);
+    }
+
+    setErrorMessage('');
+    setCurrentStep(3);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleConfirmManualAddress = () => {
+    if (!manualAddressValidation.isValid) {
+      setShowFieldErrors(true);
+      setErrorMessage(manualAddressValidation.error || 'Please complete your doorstep address details.');
+      return;
+    }
+
+    // Clear stale GPS coords when customer explicitly switches to a typed address elsewhere, then quietly geocode it
+    setCoords(null);
+    const q = encodeURIComponent(`${streetLine.trim()}, ${area.trim()}, ${stateName}, Nigeria`);
+    fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=1&q=${q}`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        const hit = Array.isArray(rows) ? rows[0] : null;
+        const lat = Number(hit?.lat);
+        const lng = Number(hit?.lon);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          setCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)), accuracy: 50 });
+        }
+      })
+      .catch(() => { });
+
+    setErrorMessage('');
+    setCurrentStep(3);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleProceedToStep2 = () => {
     if (availability?.isEmergencyOff) {
-      setErrorMessage('Specialist is temporarily not accepting appointments today.');
+      setErrorMessage('Specialist is temporarily unavailable right now.');
       return;
     }
     if (dayOffWarning) {
@@ -507,7 +1070,7 @@ const Booking: React.FC = () => {
     }
     const currentSlotState = getSlotState(time, bookedSlots, isToday, lagosNow.minutes, durationMins);
     if (currentSlotState !== 'open') {
-      setErrorMessage(`The ${time} slot is ${SLOT_LABEL[currentSlotState].toLowerCase()}. Please select an available slot.`);
+      setErrorMessage(`The ${time} slot is ${SLOT_LABEL[currentSlotState]}. Please pick an available time.`);
       return;
     }
     setErrorMessage('');
@@ -515,15 +1078,19 @@ const Booking: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleProceedToStep3 = () => {
-    if (!addressValidation.isValid) {
-      setErrorMessage(addressValidation.error || 'Please fill in complete doorstep address details.');
-      return;
+  const resolvedAddressSummary = useMemo(() => {
+    if (locationMode === 'gps_confirm' && (coords || googleMapQueryPin)) {
+      const parts = [
+        gateNote.trim(),
+        detectedAddressLabel || [streetLine.trim(), area.trim(), stateLabel(stateName)].filter(Boolean).join(', ')
+      ].filter(Boolean);
+      return parts.join(' — ');
     }
-    setErrorMessage('');
-    setCurrentStep(3);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+    if (streetLine.trim() && area.trim()) {
+      return `${streetLine.trim()}, ${area.trim()}, ${stateLabel(stateName)}`;
+    }
+    return '';
+  }, [locationMode, coords, googleMapQueryPin, gateNote, detectedAddressLabel, streetLine, area, stateName]);
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -531,12 +1098,19 @@ const Booking: React.FC = () => {
     if (!service) return;
 
     if (availability?.isEmergencyOff || dayOffWarning) {
-      setErrorMessage('Specialist is unavailable for the selected schedule. Please select another date.');
+      setErrorMessage('Specialist is unavailable for the selected schedule. Please choose another day.');
       return;
     }
 
-    if (!addressValidation.isValid) {
-      setErrorMessage(addressValidation.error || 'Please complete doorstep address verification.');
+    const isGpsValid =
+      locationMode === 'gps_confirm' &&
+      Boolean(coords || googleMapQueryPin) &&
+      gateNote.trim().length >= 3 &&
+      isValidNgPhone11(phone);
+
+    if (!isGpsValid && !manualAddressValidation.isValid) {
+      setErrorMessage('Please confirm your doorstep location in Step 2 before booking.');
+      setCurrentStep(2);
       return;
     }
 
@@ -546,11 +1120,11 @@ const Booking: React.FC = () => {
     if (!user) {
       setIsLoading(false);
       showSnackbar('Please sign in or create a customer account to finalize your booking.', 'info');
-      navigate(`/auth?redirect=/book/${service.id}`);
+      navigate(prepareAuthRedirect(`/book/${service.id}`));
       return;
     }
 
-    if (role === UserRole.AGENT || (currentUser as any)?.role === UserRole.AGENT) {
+    if (role === UserRole.AGENT) {
       setIsLoading(false);
       setErrorMessage('Specialist accounts cannot book appointments. Please sign in with a client account.');
       return;
@@ -558,10 +1132,12 @@ const Booking: React.FC = () => {
 
     const customerId = user.id;
     const agentId = service.agentId;
-    const fullAddress = `${streetLine.trim()}, ${area.trim()}, ${stateLabel(stateName)}`;
+    const fullAddress =
+      resolvedAddressSummary || `${streetLine.trim()}, ${area.trim()}, ${stateLabel(stateName)}`;
 
     const noteParts: string[] = [];
-    if (landmark.trim()) noteParts.push(`Landmark: ${landmark.trim()}`);
+    const effectiveLandmark = locationMode === 'gps_confirm' ? gateNote.trim() : landmark.trim();
+    if (effectiveLandmark) noteParts.push(`Gate / Landmark: ${effectiveLandmark}`);
     if (phone.trim()) noteParts.push(`Phone: ${normalizeNgPhone(phone) || phone.trim()}`);
     if (coords) noteParts.push(`GPS Pin: (${coords.lat}, ${coords.lng} ±${coords.accuracy}m)`);
     if (notes.trim()) noteParts.push(`Client Notes: ${notes.trim()}`);
@@ -581,6 +1157,9 @@ const Booking: React.FC = () => {
     setIsLoading(false);
 
     if (result.success) {
+      clearBookingDraft(service.id);
+      clearActiveBookingServiceId();
+
       const refId = result.data?.id ? result.data.id.slice(0, 8).toUpperCase() : 'EB-NEW';
       setConfirmedBookingId(refId);
 
@@ -588,7 +1167,7 @@ const Booking: React.FC = () => {
         booking: result.data,
         serviceName: service.name,
         agentName: service.agentName || 'Specialist',
-        agentPhone: (service as any).agentPhone,
+        agentPhone: (service as { agentPhone?: string }).agentPhone,
         customerName: currentUser?.name || 'Valued Client',
         customerPhone: phone.trim() || currentUser?.phone,
         date,
@@ -597,6 +1176,19 @@ const Booking: React.FC = () => {
         totalAmount
       });
       setCreatedWhatsAppUrls(whatsappLinks);
+      void sendBookingCreatedEmails({
+        bookingId: result.data?.id,
+        customerId,
+        customerEmail: currentUser?.email || user?.email,
+        customerName: currentUser?.name || 'Valued Client',
+        agentId,
+        agentName: service.agentName || 'Specialist',
+        serviceName: service.name,
+        date,
+        time,
+        address: fullAddress,
+        totalAmount
+      });
       setIsSuccess(true);
       showSnackbar('Appointment booked successfully!', 'success');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -605,33 +1197,34 @@ const Booking: React.FC = () => {
     }
   };
 
-  // Specialist Account Restriction View
-  if (user && (role === UserRole.AGENT || (currentUser as any)?.role === UserRole.AGENT)) {
+  // Specialist Restriction Screen
+  if (user && role === UserRole.AGENT) {
     return (
-      <div className="min-h-screen pt-28 pb-20 px-4 bg-brand-background dark:bg-[#0D0D0D] flex items-center justify-center">
-        <div className="max-w-md w-full bg-white dark:bg-[#161616] p-8 rounded-3xl border border-[#E9ECEF] dark:border-[#262626] shadow-xl text-center space-y-5">
-          <div className="w-16 h-16 mx-auto rounded-3xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20">
+      <div className="min-h-screen pt-28 pb-20 px-4 bg-[#F4F4F0] dark:bg-[#0B0B0E] flex items-center justify-center">
+        <div className="max-w-md w-full bg-white dark:bg-[#141418] p-8 rounded-[2rem] border border-black/5 dark:border-white/10 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-3xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
             <AlertCircle className="w-8 h-8" />
           </div>
-          <h2 className="text-2xl font-serif font-bold text-[#1A1A1A] dark:text-white">
+          <h2 className="text-2xl font-serif font-bold text-[#191817] dark:text-white">
             Client Account Required
           </h2>
-          <p className="text-sm text-[#6C757D] dark:text-[#A0A0A0] leading-relaxed">
-            You are currently signed in with a Beauty Specialist profile. Specialist accounts are designated for publishing and providing beauty services. To book an appointment, please sign in with a client account.
+          <p className="text-sm text-[#6E6C68] dark:text-[#9E9CA8] leading-relaxed">
+            You are currently signed in with a Beauty Specialist profile. Switch to a client account to book this appointment.
           </p>
           <div className="pt-2 flex flex-col sm:flex-row gap-3">
             <button
-              onClick={() => navigate('/services')}
-              className="flex-1 py-3.5 px-4 bg-brand-surface dark:bg-[#222] text-[#1A1A1A] dark:text-white rounded-2xl text-xs font-bold hover:bg-black/5 dark:hover:bg-white/5 transition-all"
+              onClick={() => navigate('/services?all=true')}
+              className="flex-1 py-3.5 px-4 bg-[#EFEFEA] dark:bg-[#1C1C22] text-[#191817] dark:text-white rounded-2xl text-xs font-bold hover:opacity-90 transition-all cursor-pointer"
             >
               Browse Services
             </button>
             <button
               onClick={async () => {
+                const nextPath = prepareAuthRedirect(`/book/${id || service?.id || ''}`);
                 await signOut();
-                navigate(`/auth?redirect=/book/${id}`);
+                navigate(nextPath);
               }}
-              className="flex-1 py-3.5 px-4 bg-brand-interactive text-white rounded-2xl text-xs font-bold hover:bg-brand-interactive/90 transition-all shadow-md shadow-brand-interactive/20"
+              className="flex-1 py-3.5 px-4 bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] rounded-2xl text-xs font-bold hover:opacity-90 transition-all cursor-pointer"
             >
               Switch Account
             </button>
@@ -641,25 +1234,34 @@ const Booking: React.FC = () => {
     );
   }
 
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen pt-24 pb-16 flex items-center justify-center bg-[#F4F4F0] dark:bg-[#0B0B0E]">
+        <LoadingState message="Checking your session..." />
+      </div>
+    );
+  }
+
   if (loadingService) {
     return (
-      <div className="min-h-screen pt-24 pb-16 flex items-center justify-center">
-        <LoadingState message="Loading appointment portal..." />
+      <div className="min-h-screen pt-24 pb-16 flex items-center justify-center bg-[#F4F4F0] dark:bg-[#0B0B0E]">
+        <LoadingState message="Preparing booking..." />
       </div>
     );
   }
 
   if (!service) {
     return (
-      <div className="min-h-screen pt-28 pb-16 px-4 max-w-lg mx-auto text-center flex flex-col items-center justify-center">
+      <div className="min-h-screen pt-28 pb-16 px-4 max-w-lg mx-auto text-center flex flex-col items-center justify-center bg-[#F4F4F0] dark:bg-[#0B0B0E]">
         <AlertCircle className="w-12 h-12 text-amber-500 mb-4" />
-        <h2 className="text-2xl font-serif font-bold text-[#1A1A1A] dark:text-white mb-2">Service Not Found</h2>
-        <p className="text-sm text-[#6C757D] dark:text-[#A0A0A0] mb-6">
+        <h2 className="text-2xl font-serif font-bold text-[#191817] dark:text-white mb-2">Service Not Found</h2>
+        <p className="text-sm text-[#6E6C68] dark:text-[#9E9CA8] mb-6">
           The requested service could not be retrieved or is no longer available.
         </p>
         <Link
-          to="/services"
-          className="py-3 px-6 rounded-2xl bg-brand-interactive text-white font-bold text-sm shadow-md"
+          to="/services?all=true"
+          onClick={() => clearActiveBookingServiceId()}
+          className="py-3 px-6 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm"
         >
           Browse All Services
         </Link>
@@ -667,528 +1269,888 @@ const Booking: React.FC = () => {
     );
   }
 
+  const meta = STEP_META[currentStep];
+
   return (
-    <div className="min-h-screen bg-brand-background dark:bg-[#0B0A0F] text-[#1A1A1A] dark:text-white pb-24 pt-20 sm:pt-24 transition-colors">
-      {/* Sticky Screen Subheader */}
-      <div className="sticky top-16 z-20 w-full bg-brand-background/95 dark:bg-[#0B0A0F]/95 backdrop-blur-md border-b border-black/10 dark:border-white/10 px-4 sm:px-6 lg:px-8 py-3.5 shadow-sm">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <div className="flex items-center space-x-3 sm:space-x-4">
-            <button
-              onClick={() => navigate(-1)}
-              className="p-2 sm:p-2.5 rounded-xl border border-black/10 dark:border-white/10 text-[#1A1A1A] dark:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-all flex items-center cursor-pointer"
-              aria-label="Go back"
-            >
-              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 mr-1" />
-              <span className="text-xs font-bold hidden sm:inline">Back</span>
-            </button>
+    <div className="min-h-screen bg-[#F4F4F0] dark:bg-[#0B0B0E] text-[#191817] dark:text-white pb-24 pt-16 sm:pt-20 transition-colors">
+      {/* Minimal Bento Top Header */}
+      <div className="sticky top-16 z-20 w-full bg-[#F4F4F0]/90 dark:bg-[#0B0B0E]/90 backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.07]">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (currentStep > 1 && !isSuccess) {
+                setErrorMessage('');
+                setCurrentStep((prev) => (prev - 1) as BookingStep);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              } else {
+                // Deliberately stepping back out of Booking clears auto-redirect, while keeping saved draft fields intact
+                clearActiveBookingServiceId();
+                navigate(-1);
+              }
+            }}
+            aria-label="Go back"
+            className="w-10 h-10 rounded-full bg-white dark:bg-[#16161B] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center text-[#191817] dark:text-white hover:border-brand-interactive/50 active:scale-95 transition-all cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
 
-            {service.image ? (
-              <img
-                src={service.image}
-                alt={service.name}
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=400&q=80';
-                }}
-                className="w-10 h-10 rounded-xl object-cover border border-black/10 dark:border-white/10 shadow-sm shrink-0"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-xl bg-brand-surface dark:bg-white/5 border border-black/10 dark:border-white/10 flex items-center justify-center shrink-0">
-                <CalendarIcon className="w-5 h-5 text-brand-interactive" />
-              </div>
-            )}
-            <div>
-              <h1 className="font-serif font-bold text-sm sm:text-base leading-tight truncate max-w-[160px] sm:max-w-xs md:max-w-md">
-                {service.name}
-              </h1>
-              <div className="flex items-center space-x-2 text-[11px] text-[#6C757D] dark:text-[#A0A0A0]">
-                <span>with {service.agentName}</span>
-                <span>&bull;</span>
-                <span className="font-black text-[#111] dark:text-white">₦{service.price.toLocaleString()}</span>
-              </div>
-            </div>
+          <div className="text-center min-w-0">
+            <p className="text-sm font-bold text-[#191817] dark:text-white truncate">
+              {service.name}
+            </p>
+            <p className="text-xs text-[#6E6C68] dark:text-[#8E8C99] truncate">
+              {service.agentName}
+            </p>
           </div>
 
-          <div className="hidden md:flex items-center max-w-xs w-full ml-6">
-            <StepProgress current={currentStep} />
-          </div>
+          {!isSuccess ? <StepRingIndicator step={currentStep} /> : <div className="w-10 shrink-0" />}
         </div>
       </div>
 
-      {/* Progress Bar for Mobile */}
-      <div className="md:hidden w-full bg-black/5 dark:bg-white/5 h-1">
-        <div
-          className="h-full bg-brand-interactive transition-all duration-300"
-          style={{ width: `${(currentStep / 3) * 100}%` }}
-        />
-      </div>
-
-      {/* Main Responsive Screen Body */}
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      {/* Main Container */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
         {!isSuccess ? (
-          <div className="w-full space-y-8">
-            {availability?.isEmergencyOff && (
-              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl text-xs flex items-start gap-3">
-                <Ban className="w-5 h-5 shrink-0 mt-0.5" />
-                <div>
-                  <strong className="font-black text-sm block mb-0.5">Specialist Away</strong>
-                  This specialist is temporarily unavailable today. Please select another date or check back shortly.
-                </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-start">
+            {/* LEFT / TOP: Split-weight Greeting & Bento Overview Tiles */}
+            <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-36">
+              <div className="px-1 pt-1">
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight">
+                  <span className="text-[#191817] dark:text-white">{meta.title} </span>
+                  <span className="text-[#9E9B95] dark:text-[#6E6C7A] font-medium">{meta.splitMuted}</span>
+                </h1>
+                <p className="text-sm text-[#6E6C68] dark:text-[#9694A2] mt-1">
+                  {meta.sub}
+                </p>
               </div>
-            )}
 
-            {dayOffWarning && (
-              <div className="p-4 bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 rounded-2xl text-xs flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                <div>
-                  <strong className="font-black text-sm block mb-0.5">Schedule Notice</strong>
-                  {dayOffWarning}
-                </div>
-              </div>
-            )}
-
-            {errorMessage && (
-              <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl text-xs flex items-center gap-3">
-                <AlertCircle className="w-5 h-5 shrink-0" />
-                <span className="font-medium text-xs sm:text-sm">{errorMessage}</span>
-              </div>
-            )}
-
-            {/* STEP 1: DATE & TIME */}
-            {currentStep === 1 && (
-              <motion.section
-                key="step-1"
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25 }}
-                className="space-y-6"
-              >
-                <div>
-                  <div className="text-[11px] font-black uppercase tracking-[0.2em] text-brand-interactive mb-1">
-                    Step 01 of 03 &bull; Schedule Coordination
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                    Select Appointment Date & Time
-                  </h2>
-                  <TypewriterBounce
-                    text="Choose an active working date and preferred time window. Reserved and passed slots are locked automatically to prevent scheduling conflicts."
-                    className="text-xs sm:text-sm text-[#6C757D] dark:text-[#A0A0A0] mt-1.5 leading-relaxed"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0] flex items-center">
-                    <CalendarIcon className="w-3.5 h-3.5 mr-1.5 text-brand-interactive" />
-                    Select Date
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    min={minDate}
-                    max={maxDate}
-                    value={date}
-                    onChange={(e) => {
-                      setDate(e.target.value);
-                      if (errorMessage) setErrorMessage('');
-                    }}
-                    className="w-full p-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
-                  />
-                </div>
-
-                <ScheduleTimetableDiagram
-                  selectedTime={time}
-                  bookedSlots={bookedSlots}
-                  isToday={isToday}
-                  lagosNowMinutes={lagosNow.minutes}
-                  durationMins={durationMins}
-                  onSelectSlot={(selected) => {
-                    setTime(selected);
-                    if (errorMessage) setErrorMessage('');
-                  }}
-                />
-
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#161616] border border-black/5 dark:border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-9 h-9 rounded-xl bg-brand-interactive/10 flex items-center justify-center text-brand-interactive">
-                      <User className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold block">{service.agentName}</span>
-                      <span className="text-[11px] text-[#6C757D] dark:text-[#888]">Doorstep Specialist</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-4 text-xs font-bold text-[#6C757D] dark:text-[#999]">
-                    <span>Standard Session: ~{durationMins} mins</span>
-                    <span className="text-[#1A1A1A] dark:text-white font-black">₦{service.price.toLocaleString()}</span>
-                  </div>
-                </div>
-
-                <div className="flex justify-end pt-4">
-                  <button
-                    type="button"
-                    onClick={handleProceedToStep2}
-                    disabled={!!dayOffWarning || !!availability?.isEmergencyOff}
-                    className="py-4 px-9 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-2xl font-black text-xs sm:text-sm tracking-wide flex items-center space-x-2 shadow-lg shadow-brand-interactive/20 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
-                  >
-                    <span>Continue to Doorstep Details</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </motion.section>
-            )}
-
-            {/* STEP 2: DOORSTEP ADDRESS */}
-            {currentStep === 2 && (
-              <motion.section
-                key="step-2"
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25 }}
-                className="space-y-6"
-              >
-                <div>
-                  <div className="text-[11px] font-black uppercase tracking-[0.2em] text-brand-interactive mb-1">
-                    Step 02 of 03 &bull; Doorstep Navigation
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                    Doorstep Delivery Address
-                  </h2>
-                  <TypewriterBounce
-                    text="Enter your exact doorstep delivery location. Strict verification is enforced: building number, street name, and neighborhood area are mandatory."
-                    className="text-xs sm:text-sm text-[#6C757D] dark:text-[#A0A0A0] mt-1.5 leading-relaxed"
-                  />
-                </div>
-
-                <DoorstepRoutingDiagram />
-
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0]">
-                        State / Territory
-                      </label>
-                      <select
-                        value={stateName}
-                        onChange={(e) => setStateName(e.target.value)}
-                        className="w-full p-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
-                      >
-                        {NG_STATES.map((s) => (
-                          <option key={s} value={s}>
-                            {stateLabel(s)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0]">
-                        Neighborhood / Area
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Lekki Phase 1, Maitama, GRA"
-                        value={area}
-                        onChange={(e) => {
-                          setArea(e.target.value);
-                          if (errorMessage) setErrorMessage('');
+              <div className="grid grid-cols-2 gap-3.5">
+                {/* Vivid Royal Violet Tile: Total & Tappable Service Media Preview */}
+                <div className="col-span-2 p-5 sm:p-6 rounded-[1.75rem] bg-brand-interactive text-white shadow-[0_14px_34px_rgba(108,53,166,0.28)] relative overflow-hidden">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-block px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-semibold text-white/95 mb-3">
+                        {service.category || 'Doorstep session'}
+                      </span>
+                      <div className="text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
+                        ₦{totalAmount.toLocaleString()}
+                      </div>
+                      <p className="text-xs text-white/75 mt-1 leading-relaxed">
+                        Includes ₦{TRAVEL_FEE.toLocaleString()} transit &amp; sanitized kit
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewMediaIndex(0);
+                          setIsServicePreviewOpen(true);
                         }}
-                        className="w-full p-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0] flex items-center justify-between">
-                      <span className="flex items-center">
-                        <MapPin className="w-3.5 h-3.5 mr-1.5 text-brand-interactive" />
-                        Street Address & House / Flat #
-                      </span>
-                      <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold uppercase">
-                        Required
-                      </span>
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Flat 3B, Plot 14 Admiralty Way"
-                      value={streetLine}
-                      onChange={(e) => {
-                        setStreetLine(e.target.value);
-                        if (errorMessage) setErrorMessage('');
-                      }}
-                      className="w-full p-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0]">
-                        Landmark / Estate Gate (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Beside Zenith Bank, Call at gate"
-                        value={landmark}
-                        onChange={(e) => setLandmark(e.target.value)}
-                        className="w-full p-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
-                      />
+                        className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-white/90 hover:text-white underline-offset-4 hover:underline cursor-pointer"
+                      >
+                        <span>View service details</span>
+                        <Maximize2 className="w-3 h-3" />
+                      </button>
                     </div>
 
-                    <div className="space-y-2">
-                      <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0]">
-                        Phone for Dispatch Contact
-                      </label>
-                      <div className="relative">
-                        <Phone className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#888]" />
-                        <input
-                          type="tel"
-                          placeholder="080 1234 5678"
-                          value={phone}
-                          onChange={(e) => {
-                            setPhone(e.target.value);
-                            if (errorMessage) setErrorMessage('');
+                    {(() => {
+                      const firstGallery = service.gallery?.[0];
+                      const previewUrl =
+                        (service.image && !isVideoUrl(service.image) ? service.image : firstGallery?.thumbnail || firstGallery?.url || service.image) || '';
+                      const isVid = isVideoUrl(service.image || firstGallery?.url || '');
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewMediaIndex(0);
+                            setIsServicePreviewOpen(true);
                           }}
-                          className="w-full pl-10 pr-3.5 py-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
+                          aria-label={`Preview ${service.name} details`}
+                          className="group relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-white/30 bg-black/25 shrink-0 shadow-lg hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+                        >
+                          {previewUrl && !isVideoUrl(previewUrl) ? (
+                            <img
+                              src={previewUrl}
+                              alt={service.name}
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).src =
+                                  'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=400&q=80';
+                              }}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : isVid && (firstGallery?.url || service.image) ? (
+                            <video
+                              src={firstGallery?.url || service.image}
+                              muted
+                              playsInline
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-white/10">
+                              <CalendarIcon className="w-7 h-7 text-white/85" />
+                            </div>
+                          )}
+
+                          <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-lg bg-black/55 backdrop-blur-md text-white flex items-center justify-center border border-white/20">
+                            {isVid ? <Play className="w-3 h-3 fill-current" /> : <Maximize2 className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {/* Square Tile 1: Date & Time */}
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(1)}
+                  className="p-4 rounded-[1.5rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] text-left transition-all hover:border-brand-interactive/40 cursor-pointer active:scale-[0.98]"
+                >
+                  <span className="text-xs text-[#7D7A74] dark:text-[#8E8C99] block mb-2">
+                    When
+                  </span>
+                  <div className="text-base sm:text-lg font-bold text-[#191817] dark:text-white leading-snug">
+                    {formatLongDate(date)}
+                  </div>
+                  <div className="text-xs font-semibold text-brand-interactive mt-1 tabular-nums">
+                    {time} &middot; {durationMins}m
+                  </div>
+                </button>
+
+                {/* Square Tile 2: Protection / Status */}
+                <div className="p-4 rounded-[1.5rem] bg-[#EAEAE4] dark:bg-[#1B1B22] flex flex-col justify-between">
+                  <span className="text-xs text-[#6E6C68] dark:text-[#8E8C99] block">
+                    Protection
+                  </span>
+                  <div className="mt-2">
+                    <div className="inline-flex items-center gap-1.5 text-sm font-bold text-[#191817] dark:text-white">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Escrow Safe</span>
+                    </div>
+                    <p className="text-[11px] text-[#6E6C68] dark:text-[#8E8C99] mt-0.5 leading-tight">
+                      Free reschedule 4h prior
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Live Location Pill (Once entered or pinned) */}
+              {resolvedAddressSummary && (
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(2)}
+                  className="w-full p-4 rounded-[1.5rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] flex items-center justify-between gap-3 text-left hover:border-brand-interactive/40 transition-all cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] flex items-center justify-center shrink-0">
+                      <MapPin className="w-4 h-4 text-brand-interactive" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#7D7A74] dark:text-[#8E8C99]">Doorstep</p>
+                      <p className="text-sm font-bold text-[#191817] dark:text-white truncate">
+                        {resolvedAddressSummary}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#8E8C99] shrink-0" />
+                </button>
+              )}
+            </div>
+
+            {/* RIGHT: Active Step Clean White / Obsidian Bento Sheet */}
+            <div className="lg:col-span-7 space-y-4">
+              {availability?.isEmergencyOff && (
+                <div className="p-4 rounded-[1.5rem] bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs sm:text-sm flex items-start gap-3">
+                  <Ban className="w-5 h-5 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-bold block">Specialist unavailable</strong>
+                    This specialist is not taking bookings right now. Please try another day.
+                  </div>
+                </div>
+              )}
+
+              {dayOffWarning && (
+                <div className="p-4 rounded-[1.5rem] bg-amber-500/10 border border-amber-500/25 text-amber-800 dark:text-amber-300 text-xs sm:text-sm flex items-start gap-3">
+                  <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                  <div>{dayOffWarning}</div>
+                </div>
+              )}
+
+              <AnimatePresence mode="wait">
+                {/* STEP 1: SCHEDULE */}
+                {currentStep === 1 && (
+                  <motion.section
+                    key="step-1"
+                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                    transition={IOS_SPRING}
+                    className="p-5 sm:p-7 rounded-[2rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] space-y-6"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[#191817] dark:text-white">
+                          Day
+                        </span>
+                        <input
+                          id="booking-date-input"
+                          type="date"
+                          required
+                          min={minDate}
+                          max={maxDate}
+                          value={date}
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              setHasManuallyPickedDate(true);
+                              setDate(e.target.value);
+                              if (errorMessage) setErrorMessage('');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] text-xs font-bold text-[#191817] dark:text-white border-0 outline-none cursor-pointer"
                         />
                       </div>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center justify-between p-3.5 rounded-2xl bg-black/[0.02] dark:bg-white/[0.02] border border-black/5 dark:border-white/5">
-                    <div className="flex items-center space-x-2 text-xs">
-                      <LocateFixed className="w-4 h-4 text-brand-interactive" />
-                      <span className="font-bold text-[#1A1A1A] dark:text-white">
-                        {coords ? `GPS Pin Attached (${coords.lat}, ${coords.lng})` : 'Attach Exact GPS Coordinates'}
-                      </span>
+                      <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                        {upcomingDays.map((iso) => {
+                          const { dayShort, dateNum, monthShort } = formatPillParts(iso, minDate);
+                          const isOffDay =
+                            Boolean(availability?.days?.length) &&
+                            !availability!.days.includes(weekdayName(iso));
+                          const isSelected = date === iso;
+
+                          return (
+                            <button
+                              key={iso}
+                              type="button"
+                              onClick={() => {
+                                setHasManuallyPickedDate(true);
+                                setDate(iso);
+                                if (errorMessage) setErrorMessage('');
+                              }}
+                              className={`shrink-0 min-w-[66px] px-3 py-2.5 rounded-2xl text-center transition-all active:scale-95 cursor-pointer ${isSelected
+                                  ? 'bg-[#191817] text-white dark:bg-white dark:text-[#0B0B0E] shadow-md'
+                                  : isOffDay
+                                    ? 'bg-[#F4F4F0] dark:bg-[#1B1B22] text-[#A5A39D] dark:text-[#55545E] opacity-55 hover:opacity-85'
+                                    : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#191817] dark:text-white hover:bg-[#E4E4DC] dark:hover:bg-[#282832]'
+                                }`}
+                            >
+                              <span className="block text-[11px] font-medium opacity-75">
+                                {dayShort}
+                              </span>
+                              <span className="block text-base font-bold leading-tight my-0.5 tabular-nums">
+                                {dateNum}
+                              </span>
+                              <span className="block text-[10px] font-medium opacity-70">
+                                {isOffDay ? 'Off' : monthShort}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
+
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold text-[#191817] dark:text-white">
+                          Arrival time
+                        </span>
+                        <span className="text-xs text-[#6E6C68] dark:text-[#8E8C99]">
+                          Tap a slot
+                        </span>
+                      </div>
+
+                      {!hasOpenSlotsSelectedDate && !dayOffWarning && (
+                        <div className="p-3.5 rounded-2xl bg-[#EFEFEA] dark:bg-[#1F1F27] text-xs sm:text-sm text-[#5E5C58] dark:text-[#A5A3B2]">
+                          No slots left for this day — pick another highlighted day above.
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2.5">
+                        {ALL_TIME_SLOTS.map((slot) => {
+                          const slotState = getSlotState(
+                            slot,
+                            bookedSlots,
+                            isToday,
+                            lagosNow.minutes,
+                            durationMins
+                          );
+                          const isOpen = slotState === 'open';
+                          const isSelected = time === slot;
+
+                          return (
+                            <button
+                              key={slot}
+                              type="button"
+                              disabled={!isOpen}
+                              onClick={() => {
+                                setTime(slot);
+                                if (errorMessage) setErrorMessage('');
+                              }}
+                              className={`h-12 sm:h-13 rounded-2xl text-sm font-bold tabular-nums transition-all flex items-center justify-center active:scale-95 ${!isOpen
+                                  ? 'bg-[#F4F4F0] dark:bg-[#1A1A20] text-[#B0AEA8] dark:text-[#4D4C57] cursor-not-allowed line-through opacity-55'
+                                  : isSelected
+                                    ? 'bg-brand-interactive text-white shadow-md shadow-brand-interactive/25 cursor-pointer'
+                                    : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#191817] dark:text-white hover:bg-[#E4E4DC] dark:hover:bg-[#2A2A34] cursor-pointer'
+                                }`}
+                            >
+                              {slot}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={handlePinpointLocation}
-                      disabled={locating}
-                      className="py-1.5 px-3.5 rounded-xl bg-brand-surface dark:bg-white/10 text-brand-interactive text-xs font-bold hover:bg-brand-interactive hover:text-white transition-all cursor-pointer"
+                      onClick={handleProceedToStep2}
+                      disabled={!!dayOffWarning || !!availability?.isEmergencyOff || !hasOpenSlotsSelectedDate}
+                      className="w-full py-4 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                     >
-                      {locating ? 'Detecting...' : coords ? 'Update Pin' : 'Detect Location'}
+                      Continue to Location
                     </button>
-                  </div>
+                  </motion.section>
+                )}
 
-                  <div className="p-4 rounded-2xl bg-black/[0.02] dark:bg-white/[0.02] border border-black/5 dark:border-white/5 space-y-2">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[#6C757D] dark:text-[#888] block">
-                      Doorstep Verification Checklist
-                    </span>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                      <div
-                        className={`flex items-center space-x-2 ${addressValidation.hasHouseNumber ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-[#888]'
-                          }`}
-                      >
-                        <Check className={`w-3.5 h-3.5 ${addressValidation.hasHouseNumber ? 'text-emerald-600' : 'text-gray-400'}`} />
-                        <span>House / Plot #</span>
-                      </div>
-
-                      <div
-                        className={`flex items-center space-x-2 ${addressValidation.hasArea ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-[#888]'
-                          }`}
-                      >
-                        <Check className={`w-3.5 h-3.5 ${addressValidation.hasArea ? 'text-emerald-600' : 'text-gray-400'}`} />
-                        <span>Specific Area</span>
-                      </div>
-
-                      <div
-                        className={`flex items-center space-x-2 ${addressValidation.validPhone ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-[#888]'
-                          }`}
-                      >
-                        <Check className={`w-3.5 h-3.5 ${addressValidation.validPhone ? 'text-emerald-600' : 'text-gray-400'}`} />
-                        <span>Valid Contact Phone</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentStep(1);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="py-4 px-6 text-[#6C757D] hover:text-[#1A1A1A] dark:hover:text-white font-bold text-xs sm:text-sm flex items-center space-x-1.5 transition-colors cursor-pointer"
+                {/* STEP 2: TWO-MODE GOOGLE MAP LOCATION CONFIRMATION OR MANUAL FORM */}
+                {currentStep === 2 && (
+                  <motion.section
+                    key={`step-2-${locationMode}`}
+                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                    transition={IOS_SPRING}
+                    className="p-5 sm:p-7 rounded-[2rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] space-y-5"
                   >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Back to Schedule</span>
-                  </button>
+                    {/* Launch Region Selector Pills + Direct Google Maps Street Search */}
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+                        {LAUNCH_REGIONS.map((reg) => {
+                          const active = stateName === reg.id;
+                          return (
+                            <button
+                              key={reg.id}
+                              type="button"
+                              onClick={() => setStateName(reg.id)}
+                              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${active
+                                  ? 'bg-[#191817] text-white dark:bg-white dark:text-[#0B0B0E]'
+                                  : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#6E6C68] dark:text-[#9694A2] hover:text-[#191817] dark:hover:text-white'
+                                }`}
+                            >
+                              {reg.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={handleProceedToStep3}
-                    disabled={!addressValidation.isValid}
-                    className="py-4 px-9 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-2xl font-black text-xs sm:text-sm tracking-wide flex items-center space-x-2 shadow-lg shadow-brand-interactive/20 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
-                  >
-                    <span>Review & Confirm</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </motion.section>
-            )}
+                      <div className="relative">
+                        <div className="relative flex items-center">
+                          <Search className="w-4 h-4 absolute left-3.5 text-[#8E8C99] pointer-events-none" />
+                          <input
+                            type="text"
+                            value={placeQuery}
+                            onChange={(e) => setPlaceQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && placeQuery.trim().length >= 3) {
+                                e.preventDefault();
+                                handlePinQueryOnGoogleMaps();
+                              }
+                            }}
+                            placeholder={`Search street, estate, or landmark in ${activeRegion.shortLabel}...`}
+                            className="w-full pl-10 pr-24 py-3.5 bg-[#EFEFEA] dark:bg-[#202028] rounded-2xl text-sm font-medium outline-none focus:ring-2 focus:ring-brand-interactive text-[#191817] dark:text-white placeholder:text-[#8E8A82] dark:placeholder:text-[#666473]"
+                          />
+                          {placeQuery.trim().length >= 3 && (
+                            <button
+                              type="button"
+                              onClick={() => handlePinQueryOnGoogleMaps()}
+                              className="absolute right-2 px-3 py-1.5 rounded-xl bg-brand-interactive text-white text-xs font-bold hover:opacity-90 active:scale-95 transition-all cursor-pointer"
+                            >
+                              Pin Map
+                            </button>
+                          )}
+                        </div>
 
-            {/* STEP 3: REVIEW & CONFIRM */}
-            {currentStep === 3 && (
-              <motion.section
-                key="step-3"
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25 }}
-                className="space-y-6"
-              >
-                <div>
-                  <div className="text-[11px] font-black uppercase tracking-[0.2em] text-brand-interactive mb-1">
-                    Step 03 of 03 &bull; Final Dispatch Confirmation
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                    Appointment Summary & Preferences
-                  </h2>
-                  <TypewriterBounce
-                    text="Verify your appointment window and delivery coordinates. Add any special requests, allergies, or estate gate notes before confirming."
-                    className="text-xs sm:text-sm text-[#6C757D] dark:text-[#A0A0A0] mt-1.5 leading-relaxed"
-                  />
-                </div>
+                        {(searchingPlaces || placeResults.length > 0 || placeQuery.trim().length >= 3) && (
+                          <div className="mt-2 rounded-2xl bg-white dark:bg-[#1E1E26] border border-black/[0.08] dark:border-white/[0.1] shadow-xl overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                            <button
+                              type="button"
+                              onClick={() => handlePinQueryOnGoogleMaps()}
+                              className="w-full px-4 py-3 text-left bg-brand-interactive/[0.06] dark:bg-brand-interactive/15 hover:bg-brand-interactive/15 transition-colors flex items-center justify-between gap-2.5 cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-brand-interactive">
+                                <MapPin className="w-4 h-4 shrink-0" />
+                                <span>
+                                  Pin &ldquo;{placeQuery.trim()}&rdquo; in {activeRegion.shortLabel} on Google Maps
+                                </span>
+                              </span>
+                              <ChevronRight className="w-4 h-4 text-brand-interactive shrink-0" />
+                            </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="p-5 rounded-2xl bg-white dark:bg-[#161616] border border-black/5 dark:border-white/5 space-y-2 shadow-sm">
-                    <div className="flex items-center space-x-2 text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#888]">
-                      <CalendarIcon className="w-3.5 h-3.5 text-brand-interactive" />
-                      <span>Schedule Window</span>
+                            {searchingPlaces && placeResults.length === 0 ? (
+                              <div className="px-4 py-3 text-xs text-[#6E6C68] dark:text-[#9694A2]">
+                                Finding streets in {activeRegion.shortLabel}...
+                              </div>
+                            ) : (
+                              placeResults.map((hit) => (
+                                <button
+                                  key={hit.placeId}
+                                  type="button"
+                                  onClick={() => handleSelectNigerianPlace(hit)}
+                                  className="w-full px-4 py-3 text-left hover:bg-[#F4F4F0] dark:hover:bg-[#282833] transition-colors flex items-start gap-2.5 cursor-pointer"
+                                >
+                                  <MapPin className="w-4 h-4 text-[#8E8C99] shrink-0 mt-0.5" />
+                                  <span className="text-xs sm:text-sm font-medium text-[#191817] dark:text-white leading-snug">
+                                    {hit.displayLabel}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <p className="text-base font-bold text-[#1A1A1A] dark:text-white">
-                      {formatLongDate(date)}
-                    </p>
-                    <p className="text-xs font-black text-brand-interactive">
-                      {time} (Session: ~{durationMins} mins)
-                    </p>
-                  </div>
 
-                  <div className="p-5 rounded-2xl bg-white dark:bg-[#161616] border border-black/5 dark:border-white/5 space-y-2 shadow-sm">
-                    <div className="flex items-center space-x-2 text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#888]">
-                      <MapPin className="w-3.5 h-3.5 text-brand-interactive" />
-                      <span>Verified Doorstep Location</span>
-                    </div>
-                    <p className="text-sm font-bold text-[#1A1A1A] dark:text-white leading-tight">
-                      {streetLine}, {area}, {stateLabel(stateName)}
-                    </p>
-                    {landmark && (
-                      <p className="text-[11px] text-[#6C757D] dark:text-[#888]">
-                        Landmark: {landmark}
-                      </p>
+                    {/* MODE 1: CHOOSE HOW TO SHARE LOCATION */}
+                    {locationMode === 'choose' && (
+                      <div className="space-y-4">
+                        <button
+                          type="button"
+                          onClick={handleDetectOnGoogleMaps}
+                          disabled={locating}
+                          className="w-full p-5 sm:p-6 rounded-[1.5rem] bg-brand-interactive text-white text-left shadow-[0_14px_32px_rgba(108,53,166,0.28)] hover:opacity-95 active:scale-[0.99] transition-all cursor-pointer flex items-center justify-between gap-4"
+                        >
+                          <div className="flex items-start gap-4 min-w-0">
+                            <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0 mt-0.5">
+                              {locating ? (
+                                <RefreshCw className="w-5 h-5 text-white animate-spin" />
+                              ) : (
+                                <LocateFixed className="w-5 h-5 text-white" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold mb-1.5">
+                                Fastest &middot; Google Maps
+                              </span>
+                              <h3 className="text-lg font-bold leading-snug">
+                                {locating ? 'Locking your exact spot...' : 'Use My Current Location'}
+                              </h3>
+                              <p className="text-xs sm:text-sm text-white/80 mt-1 leading-relaxed">
+                                {locating
+                                  ? 'Getting the sharpest GPS signal on Google Maps...'
+                                  : 'Finds your exact spot on Google Maps for you to preview and confirm.'}
+                              </p>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-5 h-5 text-white/80 shrink-0" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setErrorMessage('');
+                            setLocationMode('manual');
+                          }}
+                          disabled={locating}
+                          className="w-full p-5 rounded-[1.5rem] bg-[#EFEFEA] dark:bg-[#202028] text-left hover:bg-[#E5E5DF] dark:hover:bg-[#282833] active:scale-[0.99] transition-all cursor-pointer flex items-center justify-between gap-4"
+                        >
+                          <div className="flex items-start gap-4 min-w-0">
+                            <div className="w-12 h-12 rounded-2xl bg-white dark:bg-[#16161B] flex items-center justify-center shrink-0 text-[#191817] dark:text-white">
+                              <Edit3 className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="text-base sm:text-lg font-bold text-[#191817] dark:text-white leading-snug">
+                                Type Address Manually
+                              </h3>
+                              <p className="text-xs sm:text-sm text-[#6E6C68] dark:text-[#9694A2] mt-1 leading-relaxed">
+                                Booking for a hotel, event venue, or another address across town.
+                              </p>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-5 h-5 text-[#8E8C99] shrink-0" />
+                        </button>
+
+                        <div className="flex items-center gap-2 text-xs text-[#6E6C68] dark:text-[#9694A2] pt-1">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span>Your exact location stays hidden until {service.agentName} accepts your booking.</span>
+                        </div>
+                      </div>
                     )}
-                  </div>
-                </div>
 
-                <div className="space-y-2">
-                  <label className="text-xs font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0] flex items-center">
-                    <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-brand-interactive" />
-                    Special Instructions & Preferences (Optional)
-                  </label>
-                  <textarea
-                    placeholder="Hair texture, allergies, skin sensitivity, estate entry code, or special setup preferences..."
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="w-full p-4 bg-white dark:bg-[#161616] border border-black/10 dark:border-white/10 rounded-2xl text-sm h-24 resize-none outline-none focus:border-brand-interactive transition-all text-[#1A1A1A] dark:text-white shadow-sm"
-                  />
-                </div>
+                    {/* MODE 2: LIVE GOOGLE MAP VISUAL CONFIRMATION */}
+                    {locationMode === 'gps_confirm' && (coords || googleMapQueryPin) && (
+                      <div className="space-y-5">
+                        {/* Live Embedded Google Map Preview */}
+                        <div className="relative rounded-2xl overflow-hidden border border-black/[0.08] dark:border-white/[0.1] bg-[#EFEFEA] dark:bg-[#1E1E26] h-56 sm:h-64">
+                          <iframe
+                            title="Detected doorstep location on Google Maps"
+                            src={
+                              coords
+                                ? `https://maps.google.com/maps?q=${coords.lat},${coords.lng}&z=18&output=embed`
+                                : `https://maps.google.com/maps?q=${encodeURIComponent(googleMapQueryPin)}&z=17&output=embed`
+                            }
+                            className="w-full h-full border-0"
+                            loading="lazy"
+                            referrerPolicy="no-referrer-when-downgrade"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleDetectOnGoogleMaps}
+                            disabled={locating}
+                            className="absolute top-3 right-3 px-3 py-1.5 rounded-full bg-white/95 dark:bg-[#16161B]/95 backdrop-blur-md text-xs font-bold text-[#191817] dark:text-white shadow-md border border-black/10 dark:border-white/10 inline-flex items-center gap-1.5 cursor-pointer active:scale-95"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${locating ? 'animate-spin' : ''}`} />
+                            <span>{locating ? 'Updating...' : 'Use Phone GPS'}</span>
+                          </button>
+                        </div>
 
-                <div className="p-6 bg-brand-surface/40 dark:bg-white/[0.03] rounded-3xl border border-black/5 dark:border-white/5 space-y-3.5">
-                  <div className="flex items-center justify-between text-xs sm:text-sm">
-                    <span className="text-[#6C757D] dark:text-[#888]">Base Specialist Service</span>
-                    <span className="font-bold">₦{service.price.toLocaleString()}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs sm:text-sm">
-                    <span className="text-[#6C757D] dark:text-[#888] flex items-center">
-                      Sanitation, Kit & Doorstep Transit
-                      <Info className="w-3 h-3 ml-1 text-brand-interactive" />
-                    </span>
-                    <span className="font-bold">₦{TRAVEL_FEE.toLocaleString()}</span>
-                  </div>
-                  <div className="pt-3 border-t border-black/10 dark:border-white/10 flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-black uppercase tracking-wider block text-[#6C757D] dark:text-[#888]">
-                        Total Amount
-                      </span>
-                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center mt-0.5">
-                        <ShieldCheck className="w-3 h-3 mr-1" />
-                        Guaranteed Doorstep Delivery
-                      </span>
-                    </div>
-                    <span className="text-2xl sm:text-3xl font-black text-[#111] dark:text-white">
-                      ₦{totalAmount.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
+                        {/* Human-Readable Detected Street Card (Zero Raw Coordinates) */}
+                        <div className="p-4 rounded-2xl bg-[#F4F4F0] dark:bg-[#202028] flex items-start gap-3">
+                          <div
+                            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${coords && coords.accuracy > 800
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-emerald-500 text-white'
+                              }`}
+                          >
+                            {coords && coords.accuracy > 800 ? (
+                              <AlertCircle className="w-4 h-4" />
+                            ) : (
+                              <Check className="w-4 h-4 stroke-[2.8]" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className={`text-xs font-semibold ${coords && coords.accuracy > 800
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                            >
+                              {coords && coords.accuracy > 800
+                                ? 'Approximate Wi-Fi / network location — search your street above if off'
+                                : 'Pinned on Google Maps'}
+                            </p>
+                            <p className="text-sm sm:text-base font-bold text-[#191817] dark:text-white leading-snug mt-0.5">
+                              {detectedAddressLabel || `${area || stateLabel(stateName)} (Map pin ready)`}
+                            </p>
+                          </div>
+                        </div>
 
-                <div className="space-y-1 text-[11px] text-[#6C757D] dark:text-[#888]">
-                  <p>{CANCELLATION_POLICY}</p>
-                  {PAYMENT_NOTE && <p>{PAYMENT_NOTE}</p>}
-                </div>
+                        {/* Two finishing fields, both required */}
+                        <p className="text-[11px] text-[#6E6C68] dark:text-[#9694A2]">
+                          <span className="text-red-500 font-bold">*</span> Required. Complete both fields to continue.
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          <div className="space-y-1.5 sm:col-span-2">
+                            <label
+                              htmlFor="booking-gate-note"
+                              className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block"
+                            >
+                              House / flat number &amp; gate note
+                              <RequiredMark />
+                            </label>
+                            <input
+                              id="booking-gate-note"
+                              type="text"
+                              required
+                              aria-invalid={showFieldErrors && Boolean(gpsFieldErrors.gate)}
+                              placeholder="e.g. Flat 3B, black gate opposite Zenith Bank"
+                              value={gateNote}
+                              onChange={(e) => setGateNote(e.target.value)}
+                              className={inputClass(showFieldErrors && Boolean(gpsFieldErrors.gate))}
+                            />
+                            <FieldError message={showFieldErrors ? gpsFieldErrors.gate : undefined} />
+                          </div>
 
-                <div className="flex items-center justify-between pt-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentStep(2);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="py-4 px-6 text-[#6C757D] hover:text-[#1A1A1A] dark:hover:text-white font-bold text-xs sm:text-sm flex items-center space-x-1.5 transition-colors cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Back to Address</span>
-                  </button>
+                          <div className="sm:col-span-2">
+                            <PhoneField
+                              value={phone}
+                              invalid={showFieldErrors && Boolean(gpsFieldErrors.phone)}
+                              onChange={setPhone}
+                            />
+                          </div>
+                        </div>
 
-                  <button
-                    type="button"
-                    onClick={handleConfirm}
-                    disabled={isLoading}
-                    className="py-4 px-9 sm:px-12 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-2xl font-black text-xs sm:text-sm tracking-wide flex items-center space-x-2 shadow-xl shadow-brand-interactive/25 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
-                  >
-                    {isLoading ? (
-                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <CheckCircle className="w-4 h-4" />
-                        <span>Confirm & Schedule Appointment</span>
-                      </>
+                        <div className="space-y-2.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={handleConfirmGpsLocation}
+                            className="w-full py-4 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer"
+                          >
+                            Confirm Location &amp; Continue
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setErrorMessage('');
+                              setLocationMode('manual');
+                            }}
+                            className="w-full py-3 rounded-2xl text-xs font-bold text-[#6E6C68] dark:text-[#9694A2] hover:text-[#191817] dark:hover:text-white transition-colors cursor-pointer"
+                          >
+                            Not the right spot? Type address manually instead
+                          </button>
+                        </div>
+                      </div>
                     )}
-                  </button>
-                </div>
-              </motion.section>
-            )}
+
+                    {/* MODE 3: CLEAN MANUAL FORM */}
+                    {(locationMode === 'manual' || (locationMode === 'gps_confirm' && !coords && !googleMapQueryPin)) && (
+                      <div className="space-y-5">
+                        <div className="flex items-center justify-between gap-2 pb-1">
+                          <span className="text-sm font-bold text-[#191817] dark:text-white">
+                            Enter doorstep address
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleDetectOnGoogleMaps}
+                            disabled={locating}
+                            className="px-3 py-1.5 rounded-full bg-brand-interactive/12 text-brand-interactive text-xs font-bold inline-flex items-center gap-1.5 hover:bg-brand-interactive hover:text-white transition-all cursor-pointer"
+                          >
+                            <LocateFixed className="w-3.5 h-3.5" />
+                            <span>{locating ? 'Locating...' : 'Use Current Location'}</span>
+                          </button>
+                        </div>
+
+                        <p className="text-[11px] text-[#6E6C68] dark:text-[#9694A2]">
+                          <span className="text-red-500 font-bold">*</span> Required. Optional fields are labelled.
+                        </p>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="booking-state"
+                              className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block"
+                            >
+                              State
+                              <RequiredMark />
+                            </label>
+                            <select
+                              id="booking-state"
+                              value={stateName}
+                              onChange={(e) => setStateName(e.target.value)}
+                              className="w-full p-3.5 bg-[#EFEFEA] dark:bg-[#202028] rounded-2xl text-sm font-medium outline-none focus:ring-2 focus:ring-brand-interactive text-[#191817] dark:text-white border-0"
+                            >
+                              {NG_STATES.map((s) => (
+                                <option key={s} value={s}>
+                                  {stateLabel(s)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="booking-area"
+                              className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block"
+                            >
+                              Area / neighborhood
+                              <RequiredMark />
+                            </label>
+                            <input
+                              id="booking-area"
+                              type="text"
+                              required
+                              aria-invalid={showFieldErrors && Boolean(manualAddressValidation.fieldErrors.area)}
+                              placeholder="e.g. Lekki Phase 1, Wuse II"
+                              value={area}
+                              onChange={(e) => setArea(e.target.value)}
+                              className={inputClass(showFieldErrors && Boolean(manualAddressValidation.fieldErrors.area))}
+                            />
+                            <FieldError message={showFieldErrors ? manualAddressValidation.fieldErrors.area : undefined} />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="booking-street"
+                            className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block"
+                          >
+                            Street address &amp; house / flat number
+                            <RequiredMark />
+                          </label>
+                          <input
+                            id="booking-street"
+                            type="text"
+                            required
+                            aria-invalid={showFieldErrors && Boolean(manualAddressValidation.fieldErrors.street)}
+                            placeholder="e.g. Flat 3B, Plot 14 Admiralty Way"
+                            value={streetLine}
+                            onChange={(e) => setStreetLine(e.target.value)}
+                            className={inputClass(showFieldErrors && Boolean(manualAddressValidation.fieldErrors.street))}
+                          />
+                          <FieldError message={showFieldErrors ? manualAddressValidation.fieldErrors.street : undefined} />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="booking-landmark"
+                              className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block"
+                            >
+                              Landmark or gate note <span className="font-medium opacity-75">(optional)</span>
+                            </label>
+                            <input
+                              id="booking-landmark"
+                              type="text"
+                              placeholder="e.g. Beside Zenith Bank"
+                              value={landmark}
+                              onChange={(e) => setLandmark(e.target.value)}
+                              className={inputClass(false)}
+                            />
+                          </div>
+
+                          <PhoneField
+                            value={phone}
+                            invalid={showFieldErrors && Boolean(manualAddressValidation.fieldErrors.phone)}
+                            onChange={setPhone}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-2 text-xs text-[#6E6C68] dark:text-[#9694A2]">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span>Your exact address and phone stay hidden until confirmation.</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleConfirmManualAddress}
+                          className="w-full py-4 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer"
+                        >
+                          Confirm Address &amp; Continue
+                        </button>
+                      </div>
+                    )}
+                  </motion.section>
+                )}
+
+                {/* STEP 3: REVIEW & CONFIRM */}
+                {currentStep === 3 && (
+                  <motion.section
+                    key="step-3"
+                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                    transition={IOS_SPRING}
+                    className="p-5 sm:p-7 rounded-[2rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] space-y-5"
+                  >
+                    <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
+                      <div className="py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] flex items-center justify-center shrink-0">
+                            <CalendarIcon className="w-4 h-4 text-brand-interactive" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-[#191817] dark:text-white">
+                              {formatLongDate(date)} at {time}
+                            </p>
+                            <p className="text-xs text-[#6E6C68] dark:text-[#8E8C99]">
+                              ~{durationMins} min appointment
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentStep(1)}
+                          className="px-3 py-1.5 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] text-xs font-bold text-[#191817] dark:text-white hover:opacity-80 cursor-pointer"
+                        >
+                          Change
+                        </button>
+                      </div>
+
+                      <div className="py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] flex items-center justify-center shrink-0">
+                            <MapPin className="w-4 h-4 text-brand-interactive" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#191817] dark:text-white truncate">
+                              {resolvedAddressSummary || `${streetLine}, ${area}`}
+                            </p>
+                            <p className="text-xs text-[#6E6C68] dark:text-[#8E8C99] truncate">
+                              {coords ? 'Google Maps pin attached privately' : stateLabel(stateName)}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentStep(2)}
+                          className="px-3 py-1.5 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] text-xs font-bold text-[#191817] dark:text-white hover:opacity-80 cursor-pointer shrink-0"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2] block">
+                        Notes for {service.agentName} (optional)
+                      </label>
+                      <textarea
+                        placeholder="Hair texture, skin sensitivities, seating preferences..."
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        className="w-full p-3.5 bg-[#EFEFEA] dark:bg-[#202028] rounded-2xl text-sm h-24 resize-none outline-none focus:ring-2 focus:ring-brand-interactive text-[#191817] dark:text-white placeholder:text-[#9A9790] dark:placeholder:text-[#5F5D6B]"
+                      />
+                    </div>
+
+                    <div className="space-y-1 text-xs text-[#6E6C68] dark:text-[#8E8C99]">
+                      <p>{CANCELLATION_POLICY}</p>
+                      <p>{PAYMENT_NOTE}</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleConfirm}
+                      disabled={isLoading}
+                      className="w-full py-4 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 flex items-center justify-center gap-2 shadow-lg"
+                    >
+                      {isLoading ? (
+                        <div className="w-5 h-5 border-2 border-current/30 border-t-current rounded-full animate-spin" />
+                      ) : (
+                        <>
+                          <CheckCircle className="w-4 h-4" />
+                          <span>Confirm Appointment · ₦{totalAmount.toLocaleString()}</span>
+                        </>
+                      )}
+                    </button>
+                  </motion.section>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         ) : (
-          /* SUCCESS DISPATCH SCREEN */
-          <div className="py-12 sm:py-20 flex flex-col items-center text-center max-w-lg mx-auto">
+          /* SUCCESS SCREEN */
+          <motion.div
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={IOS_SPRING}
+            className="py-12 sm:py-20 flex flex-col items-center text-center max-w-md mx-auto"
+          >
             <motion.div
-              initial={{ scale: 0 }}
+              initial={prefersReducedMotion ? { scale: 1 } : { scale: 0.7 }}
               animate={{ scale: 1 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 20 }}
-              className="w-20 h-20 bg-emerald-500 rounded-3xl flex items-center justify-center text-white mb-6 shadow-[0_0_35px_rgba(16,185,129,0.35)] border border-white/20"
+              transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+              className="w-20 h-20 bg-emerald-500 rounded-[1.75rem] flex items-center justify-center text-white mb-6 shadow-[0_14px_34px_rgba(16,185,129,0.3)]"
             >
               <CheckCircle className="w-10 h-10" />
             </motion.div>
 
-            <h2 className="text-3xl sm:text-4xl font-serif font-bold mb-2 text-[#1A1A1A] dark:text-white">
-              Appointment Dispatched
+            <span className="px-3 py-1 rounded-full bg-[#EFEFEA] dark:bg-[#1B1B22] text-xs font-bold text-[#6E6C68] dark:text-[#A09EAE] mb-3">
+              Reference #{confirmedBookingId}
+            </span>
+
+            <h2 className="text-3xl font-bold mb-2 text-[#191817] dark:text-white">
+              Appointment <span className="text-[#9E9B95] font-medium">confirmed</span>
             </h2>
 
-            <div className="text-xs font-black tracking-widest uppercase text-brand-interactive mb-4">
-              Booking Reference #{confirmedBookingId}
-            </div>
-
-            <p className="text-xs sm:text-sm text-[#6C757D] dark:text-[#A0A0A0] leading-relaxed mb-8">
-              Your appointment with <strong className="text-[#1A1A1A] dark:text-white">{service.agentName}</strong> has been secured for <strong className="text-[#1A1A1A] dark:text-white">{formatLongDate(date)} at {time}</strong>. Real-time updates have been registered.
+            <p className="text-sm text-[#6E6C68] dark:text-[#9694A2] leading-relaxed mb-8">
+              Your session with <strong className="text-[#191817] dark:text-white">{service.agentName}</strong> is scheduled for{' '}
+              <strong className="text-[#191817] dark:text-white">{formatLongDate(date)} at {time}</strong>.
             </p>
 
-            <div className="w-full flex flex-col sm:flex-row gap-3">
+            <div className="w-full space-y-3">
               {createdWhatsAppUrls && (
                 <a
                   href={createdWhatsAppUrls.clientWhatsAppUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 py-4 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-bold text-xs shadow-lg shadow-emerald-600/20 active:scale-95 transition-all flex items-center justify-center space-x-2"
+                  className="w-full py-4 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-bold text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Open WhatsApp Update</span>
@@ -1196,17 +2158,183 @@ const Booking: React.FC = () => {
               )}
               <button
                 onClick={() => navigate('/customer/dashboard')}
-                className="flex-1 py-4 px-5 bg-white dark:bg-[#161616] text-[#1A1A1A] dark:text-white border border-black/10 dark:border-white/10 rounded-2xl font-bold text-xs hover:border-brand-interactive transition-all cursor-pointer"
+                className="w-full py-4 px-5 bg-white dark:bg-[#16161B] text-[#191817] dark:text-white border border-black/[0.06] dark:border-white/[0.08] rounded-2xl font-bold text-sm hover:opacity-90 transition-all cursor-pointer"
               >
                 View in Dashboard
               </button>
             </div>
-          </div>
+          </motion.div>
         )}
       </main>
+
+      {/* Conversion-Safe In-Flow Service Quick Preview Overlay */}
+      <AnimatePresence>
+        {isServicePreviewOpen && service && (() => {
+          const galleryItems: ServiceGalleryItem[] =
+            service.gallery && service.gallery.length > 0
+              ? service.gallery
+              : service.image
+                ? [{ type: isVideoUrl(service.image) ? 'video' : 'image', url: service.image }]
+                : [];
+          const activeMedia = galleryItems[previewMediaIndex] || galleryItems[0];
+
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsServicePreviewOpen(false)}
+              className="fixed inset-0 z-50 bg-black/65 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${service.name} quick preview`}
+            >
+              <motion.div
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 28, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24, scale: 0.97 }}
+                transition={IOS_SPRING}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full sm:max-w-lg bg-white dark:bg-[#16161B] rounded-t-[2rem] sm:rounded-[2rem] overflow-hidden border border-black/[0.06] dark:border-white/[0.08] shadow-2xl max-h-[88vh] flex flex-col"
+              >
+                <div className="relative h-64 sm:h-72 bg-black overflow-hidden shrink-0 select-none">
+                  <motion.div
+                    key={previewMediaIndex}
+                    drag={galleryItems.length > 1 ? 'x' : false}
+                    dragConstraints={{ left: 0, right: 0 }}
+                    dragElastic={0.25}
+                    onDragEnd={(_, info) => {
+                      if (galleryItems.length <= 1) return;
+                      if (info.offset.x < -36 || info.velocity.x < -280) {
+                        setPreviewMediaIndex((prev) => (prev < galleryItems.length - 1 ? prev + 1 : 0));
+                      } else if (info.offset.x > 36 || info.velocity.x > 280) {
+                        setPreviewMediaIndex((prev) => (prev > 0 ? prev - 1 : galleryItems.length - 1));
+                      }
+                    }}
+                    className="w-full h-full cursor-grab active:cursor-grabbing"
+                  >
+                    {activeMedia?.type === 'video' ? (
+                      <video
+                        src={activeMedia.url}
+                        poster={activeMedia.thumbnail || undefined}
+                        controls
+                        playsInline
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : activeMedia?.url ? (
+                      <img
+                        src={activeMedia.url}
+                        alt={service.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-brand-interactive/20 text-white font-bold">
+                        {service.name}
+                      </div>
+                    )}
+                  </motion.div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsServicePreviewOpen(false)}
+                    aria-label="Close service preview"
+                    className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md text-white border border-white/20 flex items-center justify-center cursor-pointer active:scale-95 transition-all z-10"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+
+                  {galleryItems.length > 1 && (
+                    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md">
+                      {galleryItems.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setPreviewMediaIndex(idx)}
+                          aria-label={`View media ${idx + 1}`}
+                          className={`h-1.5 rounded-full transition-all cursor-pointer ${idx === previewMediaIndex ? 'w-4 bg-white' : 'w-1.5 bg-white/45'
+                            }`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="inline-block px-2.5 py-1 rounded-full bg-[#EFEFEA] dark:bg-[#22222A] text-[11px] font-semibold text-[#5E5C58] dark:text-[#A8A6B4] mb-2">
+                        {service.category || 'Doorstep beauty'}
+                      </span>
+                      <h3 className="text-xl font-bold text-[#191817] dark:text-white leading-snug">
+                        {service.name}
+                      </h3>
+                      <p className="text-xs text-[#6E6C68] dark:text-[#9694A2] mt-0.5">
+                        with <span className="font-semibold text-[#191817] dark:text-white">{service.agentName}</span>
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-lg font-bold text-brand-interactive tabular-nums block">
+                        ₦{service.price.toLocaleString()}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs text-[#6E6C68] dark:text-[#9694A2]">
+                        <Clock className="w-3 h-3" />
+                        <span>~{durationMins}m</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {service.rating > 0 && (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 text-xs font-semibold">
+                      <Star className="w-3.5 h-3.5 fill-current" />
+                      <span>{service.rating.toFixed(1)}</span>
+                      {service.reviewCount > 0 && (
+                        <span className="opacity-75">({service.reviewCount} reviews)</span>
+                      )}
+                    </div>
+                  )}
+
+                  {service.description && (
+                    <p className="text-sm text-[#5E5C58] dark:text-[#A5A3B2] leading-relaxed">
+                      {service.description}
+                    </p>
+                  )}
+
+                  {service.features && service.features.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-xs font-bold text-[#191817] dark:text-white">
+                        Included in this session
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {service.features.slice(0, 6).map((feat, i) => (
+                          <span
+                            key={i}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EFEFEA] dark:bg-[#22222A] text-xs font-medium text-[#191817] dark:text-white"
+                          >
+                            <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>{feat}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 sm:px-6 border-t border-black/[0.06] dark:border-white/[0.07] bg-white dark:bg-[#16161B]">
+                  <button
+                    type="button"
+                    onClick={() => setIsServicePreviewOpen(false)}
+                    className="w-full py-3.5 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer"
+                  >
+                    Continue Booking
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
     </div>
   );
 };
 
 export default Booking;
-

@@ -14,7 +14,6 @@ interface AddressAutocompleteProps {
   className?: string;
 }
 
-// Module-level flag to avoid loading the script twice
 let scriptLoaded = false;
 let scriptLoading = false;
 const scriptReadyCallbacks: (() => void)[] = [];

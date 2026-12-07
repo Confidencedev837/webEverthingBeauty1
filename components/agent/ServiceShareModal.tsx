@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Copy, Check, ExternalLink, Share2, Star } from 'lucide-react';
 import { Service } from '../../types';
+import { buildPublicShareUrl } from '../../constants';
 
 interface ServiceShareModalProps {
   service: Partial<Service> | null;
@@ -14,17 +15,8 @@ const ServiceShareModal: React.FC<ServiceShareModalProps> = ({ service, isOpen, 
 
   if (!isOpen || !service) return null;
 
-  // Generate direct shareable link (live webapp origin, not fixed to localhost)
   const serviceId = service.id || '';
-  const getAppBaseUrl = () => {
-    if (typeof window === 'undefined') return 'https://everythingbeauty.app';
-    const { hostname, origin } = window.location;
-    if (!origin || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0') {
-      return 'https://everythingbeauty.app';
-    }
-    return origin;
-  };
-  const shareUrl = `${getAppBaseUrl()}/#/services/${serviceId}`;
+  const shareUrl = buildPublicShareUrl(`/services/${serviceId}`);
   const serviceTitle = service.name || 'New Beauty Service';
   const priceStr = service.price ? `₦${Number(service.price).toLocaleString()}` : '';
 

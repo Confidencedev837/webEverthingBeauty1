@@ -3,12 +3,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowUp } from 'lucide-react';
 import { smoothScrollTo } from './SmoothScroll';
 
-/**
- * ScrollToTopButton
- * Floating tactile capsule button that appears when user scrolls down.
- * Positioned on the bottom-right with responsive clearance above the mobile bottom bar.
- * Uses Lenis 120Hz physics for a silky smooth glide to top.
- */
 const ScrollToTopButton: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
 
@@ -31,7 +25,6 @@ const ScrollToTopButton: React.FC = () => {
 
     window.addEventListener('scroll', handleWindowScroll, { passive: true });
 
-    // Also listen to Lenis instance if available
     const lenis = (window as any).lenis;
     const unsubscribeLenis = typeof lenis?.on === 'function'
       ? lenis.on('scroll', ({ scroll }: { scroll: number }) => {

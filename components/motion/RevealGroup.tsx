@@ -4,15 +4,6 @@ import React, { ElementType } from 'react';
 import { motion, useReducedMotion, Variants } from 'framer-motion';
 import { RevealGroupProps, DEFAULT_STAGGER } from './types';
 
-/**
- * <RevealGroup>
- * Orchestrating container that triggers its <RevealItem> children
- * sequentially from top to bottom via Framer Motion `staggerChildren`.
- * 
- * - Viewport detection triggers once ({ once: true, amount: 0.2 })
- * - Direct children with <RevealItem> inherit `hidden` and `visible` variants
- * - Respects prefers-reduced-motion to eliminate motion/delays when preferred
- */
 export const RevealGroup: React.FC<RevealGroupProps> = ({
   children,
   stagger = DEFAULT_STAGGER,

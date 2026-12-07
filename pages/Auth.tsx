@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User as UserIcon,
@@ -22,12 +22,20 @@ import {
   ShieldCheck,
   FileText
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { getPublicAppOrigin } from '../constants';
+import { sendWelcomeEmail } from '../services/emailService';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
 import { supabase } from '../lib/supabase';
 import { humanizeError } from '../services/errorFormatter';
 import { CANONICAL_SERVICE_CATEGORIES } from '../constants';
+import {
+  setPostAuthRedirect,
+  consumePostAuthRedirect,
+  sanitizeInternalRedirect
+} from '../services/navigationState';
+import LoadingState from '../components/LoadingState';
 
 type AuthView = 'login' | 'signup' | 'forgot' | 'onboarding';
 
@@ -63,8 +71,14 @@ const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' })
 );
 
 const Auth: React.FC = () => {
-  const { user, profile, loading: authLoading, signIn, signInWithGoogle, signUp, completeProfile } = useAuth();
+  const { user, profile, loading: authLoading, signIn, signInWithGoogle, signInWithGoogleIdToken, signUp, completeProfile } = useAuth();
+  const googleBtnOverlayRef = useRef<HTMLDivElement | null>(null);
+  const userTypeRef = useRef<'customer' | 'agent'>('customer');
+  const authSubmittingRef = useRef(false);
+  const hasNavigatedRef = useRef(false);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const queryRedirect = sanitizeInternalRedirect(searchParams.get('redirect'));
 
   const [view, setView] = useState<AuthView>('login');
   const [userType, setUserType] = useState<'customer' | 'agent'>('customer');
@@ -75,7 +89,6 @@ const Auth: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [forgotSuccess, setForgotSuccess] = useState(false);
 
-  // Form Fields
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -92,17 +105,45 @@ const Auth: React.FC = () => {
   const [serviceDelivery, setServiceDelivery] = useState<'doorstep' | 'in_shop'>('doorstep');
   const [bio, setBio] = useState('');
 
-  // Step-wise submission progress states
   const [submitProgress, setSubmitProgress] = useState(0);
   const [submitSuccess, setSubmitSuccess] = useState(false);
 
-  // Auto-detect returning Google OAuth user or un-onboarded profile
+  // Persist explicit ?redirect= query target so even full-page Google OAuth returns to the intended action
   useEffect(() => {
+    if (queryRedirect) {
+      setPostAuthRedirect(queryRedirect);
+    }
+  }, [queryRedirect]);
+
+  const resolvePostAuthDestination = (targetRole?: UserRole | string | null): string => {
+    const normalized =
+      targetRole === UserRole.ADMIN || targetRole === 'admin'
+        ? 'admin'
+        : targetRole === UserRole.AGENT || targetRole === 'agent'
+          ? 'agent'
+          : 'customer';
+
+    const storedRedirect = consumePostAuthRedirect();
+    const pending = queryRedirect || storedRedirect;
+
+    if (normalized === 'admin') {
+      return '/admin/dashboard';
+    }
+    if (normalized === 'agent') {
+      if (pending && !pending.startsWith('/book')) {
+        return pending;
+      }
+      return '/agent/dashboard';
+    }
+    return pending || '/';
+  };
+
+  useEffect(() => {
+    if (authSubmittingRef.current || hasNavigatedRef.current) return;
     if (!authLoading && user) {
       if (profile?.user_type) {
-        if (profile.user_type === 'admin') navigate('/admin/dashboard');
-        else if (profile.user_type === 'agent') navigate('/agent/dashboard');
-        else navigate('/');
+        hasNavigatedRef.current = true;
+        navigate(resolvePostAuthDestination(profile.user_type), { replace: true });
       } else {
         const savedIntent = sessionStorage.getItem('eb_auth_intent_role');
         if (savedIntent === 'agent' || savedIntent === 'customer') {
@@ -111,12 +152,66 @@ const Auth: React.FC = () => {
         if (user.user_metadata?.full_name && !fullName) {
           setFullName(user.user_metadata.full_name);
         }
+        setGoogleLoading(false);
         setView('onboarding');
       }
     }
-  }, [user, profile, authLoading, navigate]);
+  }, [user, profile, authLoading, navigate, queryRedirect]);
 
-  // Google OAuth Trigger
+  useEffect(() => {
+    userTypeRef.current = userType;
+  }, [userType]);
+
+  useEffect(() => {
+    const clientId =
+      (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) ||
+      '227620297415-39hj5pd3k35m05posl97l3c0cgjua945.apps.googleusercontent.com';
+
+    let attempts = 0;
+    const initGis = () => {
+      const gsi = (window as any).google?.accounts?.id;
+      if (!gsi || !googleBtnOverlayRef.current) {
+        attempts += 1;
+        if (attempts < 25) {
+          setTimeout(initGis, 200);
+        }
+        return;
+      }
+
+      gsi.initialize({
+        client_id: clientId,
+        callback: async (response: { credential?: string }) => {
+          if (!response?.credential) return;
+          setErrorMsg(null);
+          setGoogleLoading(true);
+          try {
+            const res = await signInWithGoogleIdToken(response.credential, userTypeRef.current);
+            if (!res.success) {
+              setErrorMsg(humanizeError(res.error, 'Failed to authenticate with Google.'));
+              setGoogleLoading(false);
+            }
+          } catch (err: any) {
+            setErrorMsg(humanizeError(err, 'An error occurred during Google sign-in.'));
+            setGoogleLoading(false);
+          }
+        },
+        ux_mode: 'popup',
+      });
+
+      googleBtnOverlayRef.current.innerHTML = '';
+      gsi.renderButton(googleBtnOverlayRef.current, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        width: googleBtnOverlayRef.current.offsetWidth || 380,
+      });
+    };
+
+    if (isLogin || (!isLogin && agentStep === 1)) {
+      initGis();
+    }
+  }, [isLogin, agentStep, signInWithGoogleIdToken]);
+
   const handleGoogleAuth = async () => {
     setErrorMsg(null);
     setGoogleLoading(true);
@@ -132,7 +227,6 @@ const Auth: React.FC = () => {
     }
   };
 
-  // Agent Step 1 Validation
   const validateAgentStep1 = () => {
     if (!fullName.trim()) {
       setErrorMsg('Please enter your legal full name.');
@@ -154,7 +248,6 @@ const Auth: React.FC = () => {
     return true;
   };
 
-  // Agent Step 1 Proceed
   const handleAgentStep1Continue = (e: React.FormEvent) => {
     e.preventDefault();
     if (validateAgentStep1()) {
@@ -162,12 +255,10 @@ const Auth: React.FC = () => {
     }
   };
 
-  // Standard Email/Password Submission
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
-    // If agent on Step 1, proceed to Step 2
     if (!isLogin && userType === 'agent' && agentStep === 1) {
       if (validateAgentStep1()) {
         setAgentStep(2);
@@ -182,6 +273,7 @@ const Auth: React.FC = () => {
       }
     }
 
+    authSubmittingRef.current = true;
     setLoading(true);
     setSubmitProgress(14);
     setSubmitSuccess(false);
@@ -204,13 +296,14 @@ const Auth: React.FC = () => {
           setSubmitProgress(100);
           setSubmitSuccess(true);
           await new Promise((r) => setTimeout(r, 650));
-          if (res.role === UserRole.ADMIN) navigate('/admin/dashboard');
-          else if (res.role === UserRole.AGENT) navigate('/agent/dashboard');
-          else navigate('/');
+          hasNavigatedRef.current = true;
+          authSubmittingRef.current = false;
+          navigate(resolvePostAuthDestination(res.role), { replace: true });
         } else {
           clearInterval(progressInterval);
           setSubmitProgress(0);
           setErrorMsg(humanizeError(res.error, 'Failed to sign in. Please verify your credentials.'));
+          authSubmittingRef.current = false;
           setLoading(false);
         }
       } else {
@@ -233,16 +326,23 @@ const Auth: React.FC = () => {
         });
 
         if (res.success) {
+          void sendWelcomeEmail({
+            email: email.trim(),
+            name: formattedName,
+            role: userType
+          });
           clearInterval(progressInterval);
           setSubmitProgress(100);
           setSubmitSuccess(true);
           await new Promise((r) => setTimeout(r, 750));
-          if (res.role === UserRole.AGENT) navigate('/agent/dashboard');
-          else navigate('/');
+          hasNavigatedRef.current = true;
+          authSubmittingRef.current = false;
+          navigate(resolvePostAuthDestination(res.role), { replace: true });
         } else {
           clearInterval(progressInterval);
           setSubmitProgress(0);
           setErrorMsg(humanizeError(res.error, 'Failed to register account.'));
+          authSubmittingRef.current = false;
           setLoading(false);
         }
       }
@@ -250,6 +350,7 @@ const Auth: React.FC = () => {
       clearInterval(progressInterval);
       setSubmitProgress(0);
       setErrorMsg(humanizeError(err, 'An unexpected authentication error occurred.'));
+      authSubmittingRef.current = false;
       setLoading(false);
     }
   };
@@ -270,6 +371,7 @@ const Auth: React.FC = () => {
       return;
     }
 
+    authSubmittingRef.current = true;
     setLoading(true);
     setErrorMsg(null);
     setSubmitProgress(15);
@@ -305,28 +407,34 @@ const Auth: React.FC = () => {
       });
 
       if (res.success) {
+        if (user?.email) {
+          void sendWelcomeEmail({
+            email: user.email,
+            name: formattedName,
+            role: userType
+          });
+        }
         clearInterval(progressInterval);
         setSubmitProgress(100);
         setSubmitSuccess(true);
         sessionStorage.removeItem('eb_auth_intent_role');
 
         await new Promise((r) => setTimeout(r, 750));
-
-        if (res.role === UserRole.AGENT) {
-          navigate('/agent/dashboard');
-        } else {
-          navigate('/');
-        }
+        hasNavigatedRef.current = true;
+        authSubmittingRef.current = false;
+        navigate(resolvePostAuthDestination(res.role), { replace: true });
       } else {
         clearInterval(progressInterval);
         setSubmitProgress(0);
         setErrorMsg(humanizeError(res.error, 'Failed to complete profile.'));
+        authSubmittingRef.current = false;
         setLoading(false);
       }
     } catch (err: any) {
       clearInterval(progressInterval);
       setSubmitProgress(0);
       setErrorMsg(humanizeError(err, 'An unexpected error occurred.'));
+      authSubmittingRef.current = false;
       setLoading(false);
     }
   };
@@ -341,7 +449,7 @@ const Auth: React.FC = () => {
     setErrorMsg(null);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
-        redirectTo: `${window.location.origin}/#/reset-password`,
+        redirectTo: `${getPublicAppOrigin()}/#/reset-password`,
       });
       if (error) {
         setErrorMsg(humanizeError(error, 'Failed to send password reset email.'));
@@ -355,6 +463,14 @@ const Auth: React.FC = () => {
       setLoading(false);
     }
   };
+
+  if (!authSubmittingRef.current && !loading && !authLoading && user && profile?.user_type) {
+    return (
+      <div className="min-h-screen bg-brand-background dark:bg-[#0D0D0D] flex items-center justify-center px-4 py-20 pt-24">
+        <LoadingState message="Taking you back..." />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-brand-background dark:bg-[#0D0D0D] pt-20">
@@ -372,7 +488,7 @@ const Auth: React.FC = () => {
           <motion.div initial={{ opacity: 0, x: -40 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.7 }}>
             <h1 className="text-7xl font-serif font-black mb-8 leading-tight tracking-tight">
               Everything <br />
-              <span className="italic opacity-85">Beauty.</span>
+              <span className="font-editorial font-semibold opacity-90">Beauty.</span>
             </h1>
             <p className="text-xl font-medium leading-relaxed mb-10 opacity-90">
               The premier on-demand beauty marketplace in Nigeria. Connecting verified specialists directly with doorstep clients.
@@ -867,27 +983,34 @@ const Auth: React.FC = () => {
                 {/* Google Sign In Button (Shown on Login and on Step 1 of Signup) */}
                 {(isLogin || (!isLogin && agentStep === 1)) && (
                   <>
-                    <button
-                      type="button"
-                      onClick={handleGoogleAuth}
-                      disabled={googleLoading}
-                      className="tactile-3d w-full py-3.5 sm:py-4 px-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 text-[#1A1A1A] dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-3 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-70"
-                    >
-                      {googleLoading ? (
-                        <div className="w-5 h-5 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
-                      ) : (
-                        <>
-                          <GoogleIcon />
-                          <span>
-                            {isLogin
-                              ? 'Sign in with Google'
-                              : userType === 'agent'
-                              ? 'Join as Agent with Google'
-                              : 'Sign up with Google'}
-                          </span>
-                        </>
-                      )}
-                    </button>
+                    <div className="relative w-full">
+                      <button
+                        type="button"
+                        onClick={handleGoogleAuth}
+                        disabled={googleLoading}
+                        className="tactile-3d w-full py-3.5 sm:py-4 px-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 text-[#1A1A1A] dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-3 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-70"
+                      >
+                        {googleLoading ? (
+                          <div className="w-5 h-5 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <GoogleIcon />
+                            <span>
+                              {isLogin
+                                ? 'Sign in with Google'
+                                : userType === 'agent'
+                                ? 'Join as Agent with Google'
+                                : 'Sign up with Google'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                      <div
+                        ref={googleBtnOverlayRef}
+                        aria-hidden="true"
+                        className="absolute inset-0 opacity-0 overflow-hidden flex items-center justify-center cursor-pointer"
+                      />
+                    </div>
 
                     {/* Divider */}
                     <div className="relative my-5">

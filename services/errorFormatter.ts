@@ -1,14 +1,7 @@
-// services/errorFormatter.ts
-// Centralized humanized error handling for Everything Beauty
 
-/**
- * Transforms raw database, auth, and network errors into polished,
- * user-friendly messages while keeping raw technical details in the console.
- */
 export function humanizeError(rawError: any, fallbackMessage = 'We could not complete your request. Please try again.'): string {
   if (!rawError) return fallbackMessage;
 
-  // Always log full development error to developer console
   console.error('[Everything Beauty System Error]:', rawError);
 
   const message = typeof rawError === 'string'
@@ -17,7 +10,6 @@ export function humanizeError(rawError: any, fallbackMessage = 'We could not com
 
   const lower = message.toLowerCase();
 
-  // 1. Supabase Check / Foreign Key / DB Constraints
   if (lower.includes('check constraint') || lower.includes('violates check') || lower.includes('service_type_check')) {
     return 'Some profile details could not be verified. Please check your delivery selection and try again.';
   }
@@ -28,7 +20,6 @@ export function humanizeError(rawError: any, fallbackMessage = 'We could not com
     return 'An account with this email or phone number already exists. Please sign in instead.';
   }
 
-  // 2. Authentication Errors
   if (lower.includes('invalid login credentials') || lower.includes('invalid_grant')) {
     return 'Incorrect email or password. Please check your details and try again.';
   }
@@ -45,7 +36,6 @@ export function humanizeError(rawError: any, fallbackMessage = 'We could not com
     return 'You do not have permission to perform this action.';
   }
 
-  // 3. Network and Connectivity
   if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('network request failed')) {
     return 'Unable to reach the server. Please check your internet connection and try again.';
   }
@@ -53,7 +43,6 @@ export function humanizeError(rawError: any, fallbackMessage = 'We could not com
     return 'Too many attempts. Please wait a minute and try again.';
   }
 
-  // If the error message already looks human and doesn't leak SQL/table internals
   const looksLikeDevError = lower.includes('relation') ||
     lower.includes('column') ||
     lower.includes('syntax error') ||

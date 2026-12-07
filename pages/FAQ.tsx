@@ -1,7 +1,102 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import { ChevronRight, HelpCircle, ShieldCheck, MessageCircle, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { ChevronRight, HelpCircle, MessageCircle, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
+
+// Diagonal twin-corner stepped ribbon cutouts (Top-Right & Bottom-Left) — distinct from About's 3-corner square mosaic
+const FAQ_DIAGONAL_CLIP_PATH = [
+  '0% 0%',
+  'calc(100% - 84px) 0%',
+  'calc(100% - 84px) 18px',
+  'calc(100% - 42px) 18px',
+  'calc(100% - 42px) 38px',
+  '100% 38px',
+  '100% 100%',
+  '84px 100%',
+  '84px calc(100% - 18px)',
+  '42px calc(100% - 18px)',
+  '42px calc(100% - 38px)',
+  '0% calc(100% - 38px)'
+].join(', ');
+
+interface FaqRibbonBar {
+  id: string;
+  sizeClass: string;
+  posClass: string;
+  bgPos: string;
+  shift: { x: number; y: number };
+}
+
+const FAQ_CORNER_BARS: FaqRibbonBar[] = [
+  { id: 'tr-a', sizeClass: 'w-9 h-3.5 sm:w-10 sm:h-4', posClass: '-top-1 right-10 sm:right-11', bgPos: '86% 4%', shift: { x: 4, y: -4 } },
+  { id: 'tr-b', sizeClass: 'w-8 h-3.5 sm:w-9 sm:h-4', posClass: 'top-3.5 -right-1.5', bgPos: '96% 12%', shift: { x: 6, y: -2 } },
+  { id: 'tr-c', sizeClass: 'w-5 h-3', posClass: '-top-4 right-2', bgPos: '98% 2%', shift: { x: 7, y: -6 } },
+  { id: 'bl-a', sizeClass: 'w-9 h-3.5 sm:w-10 sm:h-4', posClass: '-bottom-1 left-10 sm:left-11', bgPos: '14% 96%', shift: { x: -4, y: 4 } },
+  { id: 'bl-b', sizeClass: 'w-8 h-3.5 sm:w-9 sm:h-4', posClass: 'bottom-3.5 -left-1.5', bgPos: '4% 88%', shift: { x: -6, y: 2 } },
+  { id: 'bl-c', sizeClass: 'w-5 h-3', posClass: '-bottom-4 left-2', bgPos: '2% 98%', shift: { x: -7, y: 6 } }
+];
+
+const FaqSteppedShowcase: React.FC = () => {
+  const prefersReducedMotion = useReducedMotion();
+  const [hovered, setHovered] = useState(false);
+
+  return (
+    <div
+      className="relative w-full py-4 px-2 sm:px-4 select-none"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <div className="relative w-full aspect-[16/10] group">
+        {/* Top-Left & Bottom-Right precision champagne-gold architectural L-brackets */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-2 -left-2 w-6 h-6 border-t-2 border-l-2 border-[#C89B2B]/75 z-20"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-2 -right-2 w-6 h-6 border-b-2 border-r-2 border-[#C89B2B]/75 z-20"
+        />
+
+        {/* Sharp diagonal-stepped frame */}
+        <div
+          className="relative w-full h-full overflow-hidden bg-[#4B2B99] shadow-[0_24px_56px_rgba(50,16,77,0.28)]"
+          style={{ clipPath: `polygon(${FAQ_DIAGONAL_CLIP_PATH})` }}
+        >
+          <img
+            src="/images/faq-hero-visual.png"
+            alt="Questions and answers illustration for Everything Beauty support"
+            loading="eager"
+            decoding="async"
+            className="w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.03]"
+          />
+          <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/15" />
+        </div>
+
+        {/* Separated horizontal stepped ribbon bars on Top-Right & Bottom-Left */}
+        {FAQ_CORNER_BARS.map((bar, idx) => (
+          <motion.div
+            key={bar.id}
+            aria-hidden="true"
+            animate={
+              prefersReducedMotion
+                ? undefined
+                : hovered
+                  ? { x: bar.shift.x, y: bar.shift.y }
+                  : { x: 0, y: 0 }
+            }
+            transition={{ type: 'spring', stiffness: 320, damping: 22, delay: idx * 0.02 }}
+            style={{
+              backgroundImage: "url('/images/faq-hero-visual.png')",
+              backgroundSize: '360% 360%',
+              backgroundPosition: bar.bgPos
+            }}
+            className={`pointer-events-none absolute ${bar.posClass} ${bar.sizeClass} rounded-none border border-[#C89B2B]/60 shadow-[0_6px_16px_rgba(50,16,77,0.25)] z-20`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};
 
 const FAQ: React.FC = () => {
   const faqs = [
@@ -42,25 +137,23 @@ const FAQ: React.FC = () => {
       <section className="pt-32 pb-16 sm:pt-40 sm:pb-24 px-4 sm:px-6 relative z-10 max-w-7xl mx-auto">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-8 items-center">
           <motion.div {...fadeInUp}>
-            <div className="inline-flex items-center space-x-2 text-brand-interactive text-[10px] font-black tracking-[0.35em] mb-6 drop-shadow-[0_0_12px_rgba(108,53,166,0.6)]">
-              <ShieldCheck className="w-4 h-4" />
-              <span>Clarity & Transparency</span>
-            </div>
+            <p className="font-editorial text-[#9E7614] dark:text-brand-gold-soft text-sm sm:text-base font-medium mb-4">
+              clarity &amp; transparency
+            </p>
             <h1 className="text-5xl sm:text-6xl md:text-7xl font-serif font-bold mb-6 text-[#1A1A1A] dark:text-white leading-tight">
-              How can we <br className="hidden lg:block" /><span className="text-brand-interactive italic">help?</span>
+              How can we <br className="hidden lg:block" /><span className="font-editorial font-semibold text-brand-interactive">help?</span>
             </h1>
-            <p className="text-lg sm:text-xl md:text-2xl text-[#6C757D] dark:text-[#B0B0B0] font-light leading-relaxed max-w-lg">
+            <p className="text-lg sm:text-xl text-[#5A5A6B] dark:text-[#B0B0B0] font-medium leading-relaxed max-w-lg">
               Everything you need to know about navigating the Everything Beauty marketplace safely and efficiently.
             </p>
           </motion.div>
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.9, rotate: 2 }}
-            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-            transition={{ duration: 0.8, ease: "easeOut" }}
-            className="relative hidden md:block"
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.55, ease: 'easeOut' }}
+            className="relative"
           >
-            <div className="absolute -inset-4 bg-brand-interactive/20 rounded-[3rem] blur-xl transform -rotate-6" />
-            <img src="https://images.unsplash.com/photo-1560066984-138dadb4c035?q=80&w=1974&auto=format&fit=crop" alt="Beauty Professional" className="relative w-full h-[500px] object-cover rounded-[3rem] shadow-2xl" />
+            <FaqSteppedShowcase />
           </motion.div>
         </div>
       </section>

@@ -26,6 +26,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import SmoothScroll from './components/SmoothScroll';
 import ScrollProgressBar from './components/ScrollProgressBar';
 import ScrollToTopButton from './components/ScrollToTopButton';
+import { Analytics } from '@vercel/analytics/react';
 import { supabase } from './lib/supabase';
 
 const App: React.FC = () => {
@@ -54,11 +55,9 @@ const App: React.FC = () => {
     }
   }, [themeMode]);
 
-  // Handle Supabase OAuth callback & password recovery in HashRouter
   useEffect(() => {
     const rawHash = window.location.hash || '';
 
-    // Handle password recovery
     if (rawHash.includes('type=recovery')) {
       if (!rawHash.startsWith('#/reset-password')) {
         const cleanTokens = rawHash.replace(/^#/, '');
@@ -67,7 +66,7 @@ const App: React.FC = () => {
       return;
     }
 
-    // Handle OAuth tokens (e.g. Google Sign-In)
+    // Handle OAuth / email-link callbacks without leaving invalid hash routes in HashRouter
     if (rawHash.includes('access_token=') || rawHash.includes('refresh_token=')) {
       const cleanHash = rawHash.replace(/^#\/?/, '').replace(/^#/, '');
       const searchParams = new URLSearchParams(cleanHash);
@@ -78,12 +77,17 @@ const App: React.FC = () => {
         supabase.auth.setSession({
           access_token: accessToken,
           refresh_token: refreshToken
-        }).then(({ data, error }) => {
-          if (!error && data.session) {
-            window.location.hash = '/auth';
-          }
+        }).finally(() => {
+          window.location.hash = '/auth';
         });
+      } else {
+        window.location.hash = '/auth';
       }
+      return;
+    }
+
+    if (rawHash.includes('error_description=') || rawHash.includes('error=')) {
+      window.location.hash = '/auth';
     }
   }, []);
 
@@ -152,7 +156,14 @@ const App: React.FC = () => {
                         Defining the future of on-demand beauty services. Verified professionals, premium results, total convenience.
                       </p>
                       <div className="flex space-x-4 sm:space-x-5 md:space-x-6">
-                        <InstagramIcon />
+                        <a
+                          href="https://www.instagram.com/everythingbeauty628/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Everything Beauty on Instagram"
+                        >
+                          <InstagramIcon />
+                        </a>
                         <TwitterIcon />
                         <LinkedInIcon />
                         <FacebookIcon />
@@ -201,6 +212,7 @@ const App: React.FC = () => {
                 </div>
               </footer>
               <ScrollToTopButton />
+              <Analytics />
             </div>
           </SnackbarProvider>
         </AuthProvider>

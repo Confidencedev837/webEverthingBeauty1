@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { User, UserRole, VerificationStatus } from '../types';
 import { mapVerificationStatus } from '../services/supabaseService';
 import { humanizeError } from '../services/errorFormatter';
+import { getPublicAppOrigin } from '../constants';
 
 interface AuthContextType {
   user: any | null;
@@ -12,6 +13,7 @@ interface AuthContextType {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   signInWithGoogle: (roleIntent?: 'customer' | 'agent') => Promise<{ success: boolean; error?: string }>;
+  signInWithGoogleIdToken: (credential: string, roleIntent?: 'customer' | 'agent') => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   signUp: (email: string, password: string, profileData: {
     fullName: string;
     userType: 'customer' | 'agent';
@@ -44,7 +46,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [role, setRole] = useState<UserRole>(UserRole.CUSTOMER);
   const [loading, setLoading] = useState(true);
 
-  // Derive a live User object from database session & profile
   const currentUser: User | null = user ? {
     id: user.id,
     name: profile?.full_name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'User',
@@ -79,11 +80,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    // Check active session
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (session?.user) {
-        setUser(session.user);
         await fetchProfile(session.user.id);
+        setUser(session.user);
       } else {
         setUser(null);
         setProfile(null);
@@ -92,11 +92,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLoading(false);
     });
 
-    // Listen to real-time auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
       if (session?.user) {
-        setUser(session.user);
         await fetchProfile(session.user.id);
+        setUser(session.user);
       } else {
         setUser(null);
         setProfile(null);
@@ -122,8 +121,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (data.user) {
-        setUser(data.user);
         const profileRes = await fetchProfile(data.user.id);
+        setUser(data.user);
         return { success: true, role: profileRes.role };
       }
 
@@ -139,7 +138,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin
+          redirectTo: getPublicAppOrigin()
         }
       });
       if (error) {
@@ -148,6 +147,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: true };
     } catch (err: any) {
       return { success: false, error: humanizeError(err, 'Google sign-in request failed. Please try again.') };
+    }
+  };
+
+  const signInWithGoogleIdToken = async (
+    credential: string,
+    roleIntent: 'customer' | 'agent' = 'customer'
+  ) => {
+    try {
+      sessionStorage.setItem('eb_auth_intent_role', roleIntent);
+      const { data, error } = await supabase.auth.signInWithIdToken({
+        provider: 'google',
+        token: credential,
+      });
+      if (error) {
+        return { success: false, error: humanizeError(error) };
+      }
+      if (data.user) {
+        const profileRes = await fetchProfile(data.user.id);
+        setUser(data.user);
+        return { success: true, role: profileRes.role };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: humanizeError(err, 'Google sign-in failed. Please try again.') };
     }
   };
 
@@ -166,7 +189,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      // Normalize service_type for database constraint ('mobile' | 'studio' | 'hybrid' | null)
       let dbServiceType: 'mobile' | 'studio' | 'hybrid' | null = null;
       if (profileData.userType === 'agent') {
         const raw = (profileData.serviceType || '').toLowerCase();
@@ -281,8 +303,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           console.error('[Everything Beauty System Error]:', profileErr);
         }
 
-        setUser(data.user);
         await fetchProfile(data.user.id);
+        setUser(data.user);
         const assignedRole = profileData.userType === 'agent' ? UserRole.AGENT : UserRole.CUSTOMER;
         return { success: true, role: assignedRole };
       }
@@ -316,6 +338,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         signIn,
         signInWithGoogle,
+        signInWithGoogleIdToken,
         signUp,
         completeProfile,
         signOut,

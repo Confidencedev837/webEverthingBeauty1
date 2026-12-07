@@ -25,6 +25,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Booking, BookingStatus, Service, VerificationStatus } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
+import { buildPublicShareUrl } from '../constants';
 import { getBookingsForUser, getServices, updateBookingStatus } from '../services/supabaseService';
 
 const AgentHome: React.FC = () => {
@@ -109,7 +110,7 @@ const AgentHome: React.FC = () => {
   }, [bookings]);
 
   // Share profile link
-  const profileUrl = `${window.location.origin}/#/agent/${agentId}`;
+  const profileUrl = buildPublicShareUrl(`/agent/${agentId}`);
   const handleCopyProfileLink = () => {
     navigator.clipboard.writeText(profileUrl);
     setCopied(true);

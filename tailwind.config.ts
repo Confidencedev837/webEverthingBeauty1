@@ -21,6 +21,8 @@ const config: Config = {
           accent: '#A78BCE',
           surface: '#F3EDF8',
           background: '#FDFBFF',
+          gold: '#C89B2B',
+          'gold-soft': '#F2D27A',
         },
       },
     },

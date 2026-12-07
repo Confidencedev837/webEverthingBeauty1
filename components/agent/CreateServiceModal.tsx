@@ -14,7 +14,8 @@ import {
   DollarSign
 } from 'lucide-react';
 import { useSnackbar } from '../Snackbar';
-import { createService, isVideoUrl } from '../../services/supabaseService';
+import { createService, isVideoUrl, uploadMedia } from '../../services/supabaseService';
+import { compressImageForUpload } from '../../services/imageOptimizer';
 import { Service } from '../../types';
 
 interface MediaItem {
@@ -50,7 +51,6 @@ const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
 }) => {
   const { showSnackbar } = useSnackbar();
 
-  // Form Fields
   const [name, setName] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [price, setPrice] = useState('');
@@ -63,18 +63,16 @@ const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
     'Consultation included'
   ]);
 
-  // Media Management
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [urlInput, setUrlInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Status & Validation
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   if (!isOpen) return null;
 
-  // Validation
   const validateForm = () => {
     const errs: Record<string, string> = {};
     if (!name.trim()) {
@@ -122,32 +120,39 @@ const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
     setUrlInput('');
   };
 
-  // Add Media by Local File Upload
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Add Media by Local File Upload (compressed + uploaded to Supabase Storage)
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      const isVideo = file.type.startsWith('video/');
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
+    setIsUploadingMedia(true);
+    try {
+      for (const file of Array.from(files)) {
+        const isVideo = file.type.startsWith('video/');
+        const fileToUpload = isVideo ? file : await compressImageForUpload(file, 1200, 0.82);
+        const res = await uploadMedia(agentId, fileToUpload, 'gallery');
+
+        if (res.url) {
           setMediaItems(prev => [
             ...prev,
             {
               id: Date.now().toString() + Math.random(),
               type: isVideo ? 'video' : 'image',
-              url: reader.result as string,
+              url: res.url!,
               name: file.name
             }
           ]);
+        } else {
+          showSnackbar(res.error || `Failed to upload ${file.name}. Please try again.`, 'error');
         }
-      };
-      reader.readAsDataURL(file);
-    });
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+      }
+    } catch (err: any) {
+      showSnackbar(err?.message || 'Failed to upload media. Please try again.', 'error');
+    } finally {
+      setIsUploadingMedia(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
@@ -159,6 +164,10 @@ const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
   // Handle Form Submit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingMedia) {
+      showSnackbar('Please wait for media uploads to finish.', 'info');
+      return;
+    }
     if (!validateForm()) return;
     if (!agentId) return;
 

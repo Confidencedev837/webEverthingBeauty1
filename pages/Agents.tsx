@@ -2,9 +2,11 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, Star, ShieldCheck, MapPin, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { Agent, Service } from '../types';
+import { Agent, Service, UserRole } from '../types';
 import { getAgents, getServices } from '../services/supabaseService';
 import { searchAgentsIntelligently } from '../services/intelligentSearch';
+import { useAuth } from '../context/AuthContext';
+import { useSnackbar } from '../components/Snackbar';
 import LoadingState from '../components/LoadingState';
 import IntelligentSearchBar from '../components/IntelligentSearchBar';
 import BookingModal from '../components/BookingModal';
@@ -13,7 +15,8 @@ import {
   getLastAgentId,
   clearLastAgentId,
   getAgentsFilterState,
-  setAgentsFilterState
+  setAgentsFilterState,
+  prepareAuthRedirect
 } from '../services/navigationState';
 
 export function getInitialsSvg(name: string) {
@@ -25,6 +28,8 @@ export function getInitialsSvg(name: string) {
 const Agents: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { user, role } = useAuth();
+  const { showSnackbar } = useSnackbar();
   const isViewAllExplicit = searchParams.get('all') === 'true' || searchParams.get('view') === 'all';
 
   // Navigation state persistence
@@ -112,6 +117,15 @@ const Agents: React.FC = () => {
   const handleBookAgent = (agent: Agent) => {
     const agentService = services.find(s => s.agentId === agent.id);
     if (agentService) {
+      if (!user) {
+        showSnackbar('Please sign in or register to book this service.', 'info');
+        navigate(prepareAuthRedirect(`/book/${agentService.id}`));
+        return;
+      }
+      if (role === UserRole.AGENT) {
+        showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
+        return;
+      }
       navigate(`/book/${agentService.id}`);
     } else {
       navigate(`/agent/${agent.id}`);
@@ -190,7 +204,7 @@ const Agents: React.FC = () => {
               animate={{ opacity: 1, x: 0 }}
               className="text-3xl sm:text-4xl md:text-5xl lg:text-7xl font-serif font-bold mb-4 sm:mb-6 leading-tight text-[#1A1A1A] dark:text-white"
             >
-              Meet Verified <span className="text-brand-interactive italic">Beauty</span> Specialists
+              Meet verified <span className="font-editorial font-semibold text-brand-interactive">beauty</span> specialists
             </motion.h1>
             <motion.p
               initial={{ opacity: 0, x: -30 }}
@@ -500,21 +514,21 @@ const Agents: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Right / Bottom: Actions (Book Now + View Profile) */}
-                  <div className="w-full sm:w-auto shrink-0 flex sm:flex-col items-center justify-between sm:justify-center gap-2 sm:pl-3 sm:border-l sm:border-[#E9ECEF] sm:dark:border-[#262626] z-10 pt-1 sm:pt-0">
+                  {/* Right / Bottom: Actions (Book Now primary + View Profile secondary) */}
+                  <div className="w-full sm:w-auto shrink-0 flex sm:flex-col items-center justify-between sm:justify-center gap-2.5 sm:pl-4 sm:border-l sm:border-[#E9ECEF] sm:dark:border-[#262626] z-10 pt-1 sm:pt-0">
                     <button
                       onClick={() => navigate(`/agent/${agent.id}?book=true#services`)}
-                      className="flex-1 sm:flex-none sm:w-36 py-2 sm:py-2.5 px-3 sm:px-4 rounded-xl bg-brand-interactive text-white font-black text-[11px] sm:text-xs hover:bg-brand-interactive/90 transition-all flex items-center justify-center space-x-1.5 shadow-md shadow-brand-interactive/25 active:scale-95 cursor-pointer"
+                      className="flex-[1.6] sm:flex-none sm:w-40 py-2.5 px-5 rounded-2xl bg-brand-interactive text-white font-bold text-xs hover:bg-brand-interactive/90 transition-all flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(108,53,166,0.34)] ring-1 ring-white/20 active:scale-95 cursor-pointer whitespace-nowrap"
                     >
-                      <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                      <Calendar className="w-3.5 h-3.5" />
                       <span>Book Now</span>
                     </button>
                     <Link
                       to={`/agent/${agent.id}`}
-                      className="flex-1 sm:flex-none sm:w-36 py-2 px-3 sm:px-4 rounded-xl bg-brand-surface dark:bg-[#202020] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#333] hover:border-brand-interactive hover:text-brand-interactive font-bold text-[11px] sm:text-xs transition-all flex items-center justify-center space-x-1 active:scale-95 cursor-pointer"
+                      className="flex-1 sm:flex-none sm:w-40 py-2.5 px-4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] text-[#5C556A] dark:text-[#A59EB5] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.1] font-semibold text-xs transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer whitespace-nowrap"
                     >
                       <span>View Profile</span>
-                      <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                     </Link>
                   </div>
                 </motion.div>

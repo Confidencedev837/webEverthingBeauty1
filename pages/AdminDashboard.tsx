@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { ShieldCheck, Users, Calendar, BarChart, Settings, LogOut, CheckCircle, XCircle, FileText, Search, ArrowRight, RefreshCw, AlertCircle, User } from 'lucide-react';
 import { VerificationStatus, Agent } from '../types';
 import { getAgents, updateAgentVerification } from '../services/supabaseService';
+import { sendAgentVerificationEmail } from '../services/emailService';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -33,18 +34,30 @@ const AdminDashboard: React.FC = () => {
 
   const handleVerify = async (agentId: string) => {
     setProcessingId(agentId);
+    const target = agents.find(a => a.id === agentId);
     const ok = await updateAgentVerification(agentId, 'verified');
     if (ok) {
       setAgents(prev => prev.map(a => a.id === agentId ? { ...a, verificationStatus: VerificationStatus.VERIFIED } : a));
+      void sendAgentVerificationEmail({
+        agentId,
+        agentName: target?.name || 'Specialist',
+        status: 'verified'
+      });
     }
     setProcessingId(null);
   };
 
   const handleReject = async (agentId: string) => {
     setProcessingId(agentId);
+    const target = agents.find(a => a.id === agentId);
     const ok = await updateAgentVerification(agentId, 'rejected');
     if (ok) {
       setAgents(prev => prev.map(a => a.id === agentId ? { ...a, verificationStatus: VerificationStatus.REJECTED } : a));
+      void sendAgentVerificationEmail({
+        agentId,
+        agentName: target?.name || 'Specialist',
+        status: 'rejected'
+      });
     }
     setProcessingId(null);
   };
