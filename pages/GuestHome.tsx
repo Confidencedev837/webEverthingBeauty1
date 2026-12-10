@@ -208,7 +208,7 @@ const GuestHome: React.FC = () => {
             </h1>
 
             <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
-              Discover Nigeria's finest beauty professionals and barbers. On-demand, in-shop, or hybrid—instantly.
+              Discover Nigeria's finest beauty professionals. On-demand, in-shop, or hybrid—instantly.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
@@ -581,7 +581,7 @@ const GuestHome: React.FC = () => {
                 <Typewriter phrases={INDUSTRY_PHRASE} startOnView typeSpeed={80} accentClassName="text-brand-gold-soft" />
               </h2>
               <p className="text-sm sm:text-lg md:text-xl text-white/80 mb-6 sm:mb-10 leading-relaxed font-medium">
-                Turn your beauty and grooming craft into predictable bookings. Stop answering 50 DMs just to confirm one appointment—publish your exact rates, show your portfolio, and manage your calendar in one place.
+                Turn your beauty and grooming skills into predictable bookings. Stop answering 50 DMs just to confirm one appointment—publish your exact rates, show your portfolio, and manage your calendar in one place.
               </p>
 
               {/* Core Commercial Value Points */}

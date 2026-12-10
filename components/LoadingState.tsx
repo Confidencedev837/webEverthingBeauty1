@@ -7,10 +7,9 @@ interface LoadingStateProps {
 }
 
 const DEFAULT_CUES = [
-  'Curating verified specialists',
-  'Loading live portfolios',
+  'Loading verified specialists',
   'Checking open time slots',
-  'Preparing your experience',
+  'Almost ready',
 ];
 
 const LoadingState: React.FC<LoadingStateProps> = ({ message, text }) => {
@@ -65,8 +64,8 @@ const LoadingState: React.FC<LoadingStateProps> = ({ message, text }) => {
             prefersReducedMotion
               ? undefined
               : {
-                  scale: [1, 1.05, 0.97, 1],
-                }
+                scale: [1, 1.05, 0.97, 1],
+              }
           }
           transition={{
             duration: 0.85,
