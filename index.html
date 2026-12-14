@@ -274,6 +274,93 @@
             font-family: 'Cormorant Garamond', Georgia, serif;
             font-style: normal;
         }
+
+        /* Circular theme reveal: the new theme snapshot is clipped by a JS-driven circle */
+        ::view-transition-old(root),
+        ::view-transition-new(root) {
+            animation: none;
+            mix-blend-mode: normal;
+        }
+
+        ::view-transition-old(root) {
+            z-index: 1;
+        }
+
+        ::view-transition-new(root) {
+            z-index: 2;
+        }
+
+        /* Liquid glass search bar: blur + SVG refraction + bevel highlights.
+           Browsers without url() backdrop-filter support keep the blur-only fallback. */
+        .glass-search {
+            position: relative;
+            isolation: isolate;
+            overflow: hidden;
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.34));
+            -webkit-backdrop-filter: blur(14px) saturate(1.5);
+            backdrop-filter: blur(14px) saturate(1.5);
+            backdrop-filter: url(#glass-refraction) blur(8px) saturate(1.5);
+            box-shadow:
+                inset 1px 1px 0 rgba(255, 255, 255, 0.95),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+                inset -8px -8px 16px rgba(108, 53, 166, 0.07),
+                inset 2px 0 3px -1px rgba(0, 224, 255, 0.35),
+                inset -2px 0 3px -1px rgba(255, 0, 170, 0.28),
+                0 10px 30px rgba(50, 16, 77, 0.12);
+            transition: box-shadow 0.3s ease, background 0.3s ease;
+        }
+
+        .dark .glass-search {
+            background: linear-gradient(135deg, rgba(40, 40, 46, 0.55), rgba(22, 22, 26, 0.38));
+            box-shadow:
+                inset 1px 1px 0 rgba(255, 255, 255, 0.4),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+                inset -8px -8px 16px rgba(0, 0, 0, 0.28),
+                inset 2px 0 3px -1px rgba(0, 224, 255, 0.3),
+                inset -2px 0 3px -1px rgba(255, 0, 170, 0.26),
+                0 12px 34px rgba(0, 0, 0, 0.5);
+        }
+
+        .glass-search:focus-within {
+            backdrop-filter: url(#glass-refraction-focus) blur(8px) saturate(1.6);
+            box-shadow:
+                inset 1px 1px 0 rgba(255, 255, 255, 1),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.45),
+                inset -8px -8px 16px rgba(108, 53, 166, 0.09),
+                inset 2px 0 3px -1px rgba(0, 224, 255, 0.45),
+                inset -2px 0 3px -1px rgba(255, 0, 170, 0.38),
+                0 0 0 3px rgba(108, 53, 166, 0.22),
+                0 14px 38px rgba(108, 53, 166, 0.22);
+        }
+
+        /* Diagonal sheen that sweeps once across the glass when the field gains focus */
+        .glass-search::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.5) 50%, transparent 62%);
+            transform: translateX(-130%);
+        }
+
+        .glass-search:focus-within::after {
+            animation: glass-sheen 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        @keyframes glass-sheen {
+            from { transform: translateX(-130%); }
+            to { transform: translateX(130%); }
+        }
+
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+            .glass-search { background: rgba(255, 255, 255, 0.92); }
+            .dark .glass-search { background: rgba(28, 28, 32, 0.94); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .glass-search:focus-within::after { animation: none; }
+        }
     </style>
     <script>
         tailwind.config = {

@@ -1,9 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, Star, ShieldCheck, MapPin, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
-import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Agent, Service, UserRole } from '../types';
-import { getAgents, getServices } from '../services/supabaseService';
+import { getAgents, getServices, getCached } from '../services/supabaseService';
 import { searchAgentsIntelligently } from '../services/intelligentSearch';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
@@ -27,17 +27,20 @@ export function getInitialsSvg(name: string) {
 
 const Agents: React.FC = () => {
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   const [searchParams] = useSearchParams();
   const { user, role } = useAuth();
   const { showSnackbar } = useSnackbar();
   const isViewAllExplicit = searchParams.get('all') === 'true' || searchParams.get('view') === 'all';
 
-  // Navigation state persistence
+  // Navigation state persistence & synchronous cache hydration for instant scroll restoration
   const savedFilters = useMemo(() => getAgentsFilterState(), []);
+  const initialCachedAgents = useMemo(() => getCached<Agent[]>('agents:all'), []);
+  const initialCachedServices = useMemo(() => getCached<Service[]>('services:all'), []);
 
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [services, setServices] = useState<Service[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [agents, setAgents] = useState<Agent[]>(() => initialCachedAgents || []);
+  const [services, setServices] = useState<Service[]>(() => initialCachedServices || []);
+  const [loading, setLoading] = useState<boolean>(() => !initialCachedAgents);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(savedFilters?.search || '');
   const [selectedSpecialty, setSelectedSpecialty] = useState(savedFilters?.specialty || 'All');
@@ -47,8 +50,12 @@ const Agents: React.FC = () => {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
-  // Resume last viewed agent profile if user returns to Agents without explicitly clicking "View All"
+  // Resume last viewed agent profile if user returns via Navbar tab, unless returning via Back (POP) or "View All"
   useEffect(() => {
+    if (navigationType === 'POP') {
+      clearLastAgentId();
+      return;
+    }
     if (!isViewAllExplicit) {
       const lastAgentId = getLastAgentId();
       if (lastAgentId) {
@@ -58,7 +65,7 @@ const Agents: React.FC = () => {
     } else {
       clearLastAgentId();
     }
-  }, [isViewAllExplicit, navigate]);
+  }, [isViewAllExplicit, navigate, navigationType]);
 
   // Persist filter and search state across unmounts
   useEffect(() => {

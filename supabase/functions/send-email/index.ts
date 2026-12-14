@@ -23,6 +23,7 @@ export type EmailTemplateType =
   | "SOCIAL_PROFILE_VIEW"
   | "SOCIAL_SERVICE_LIKE"
   | "SOCIAL_SERVICE_MILESTONE"
+  | "CHAT_UNREAD_ALERT"
   | "PROMO_CAMPAIGN"
   | "CONTACT_MESSAGE";
 
@@ -113,6 +114,323 @@ function renderDetailTable(rows: Array<{ label: string; value?: unknown }>): str
         </td>
       </tr>
     </table>
+  `;
+}
+
+function sanitizeHttpUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return "";
+  return trimmed;
+}
+
+/**
+ * Compact, utility-first notification layout (Snapchat-direct + Google-clean):
+ * Shows the service media front and center with crisp appointment facts and a single action,
+ * avoiding mini-landing-page banners or marketing filler.
+ */
+function renderBookingReminderEmail(opts: {
+  customerName: string;
+  agentName: string;
+  agentAvatar?: string;
+  serviceName: string;
+  serviceCategory?: string;
+  serviceImage?: string;
+  date?: string;
+  time?: string;
+  address?: string;
+  timeframe?: string;
+  refCode?: string;
+  ctaUrl: string;
+}): string {
+  const safeImage = sanitizeHttpUrl(opts.serviceImage);
+  const safeAvatar = sanitizeHttpUrl(opts.agentAvatar);
+  const timeframeLabel = opts.timeframe ? `In ${opts.timeframe}` : "Coming up";
+  const headline = opts.timeframe
+    ? `Your appointment is in ${opts.timeframe}`
+    : "Your appointment is coming up";
+  const preheader = `${opts.serviceName} with ${opts.agentName}${opts.date ? ` on ${opts.date}` : ""}${opts.time ? ` at ${opts.time}` : ""}.`;
+
+  const mediaCardHtml = safeImage
+    ? `
+      <tr>
+        <td style="padding:0 24px 18px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #E5E7EB;border-radius:14px;overflow:hidden;background:#FFFFFF;">
+            <tr>
+              <td style="padding:0;line-height:0;background:#F3F4F6;">
+                <img src="${escapeHtml(safeImage)}"
+                     alt="${escapeHtml(opts.serviceName)}"
+                     width="472"
+                     style="display:block;width:100%;max-height:240px;object-fit:cover;border:0;" />
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:14px 16px;border-top:1px solid #F0F1F4;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td style="vertical-align:middle;">
+                      <div style="font-size:15px;font-weight:700;color:#111827;line-height:1.3;">
+                        ${escapeHtml(opts.serviceName)}
+                      </div>
+                      <div style="font-size:13px;font-weight:500;color:#6B7280;line-height:1.4;margin-top:2px;">
+                        with ${escapeHtml(opts.agentName)}${opts.serviceCategory ? ` · ${escapeHtml(opts.serviceCategory)}` : ""}
+                      </div>
+                    </td>
+                    ${
+                      safeAvatar
+                        ? `
+                          <td align="right" style="vertical-align:middle;width:40px;padding-left:12px;">
+                            <img src="${escapeHtml(safeAvatar)}"
+                                 alt="${escapeHtml(opts.agentName)}"
+                                 width="34"
+                                 height="34"
+                                 style="display:block;width:34px;height:34px;border-radius:9999px;object-fit:cover;border:1px solid #E5E7EB;" />
+                          </td>
+                        `
+                        : ""
+                    }
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    `
+    : "";
+
+  const factRows = [
+    { label: "Service", value: safeImage ? "" : opts.serviceName },
+    { label: "Date", value: opts.date },
+    { label: "Time", value: opts.time },
+    { label: "Specialist", value: opts.agentName },
+    { label: "Address", value: opts.address },
+    { label: "Reference", value: opts.refCode },
+  ].filter((r) => r.value && String(r.value).trim() !== "");
+
+  const factRowsHtml = factRows
+    .map((r, idx) => {
+      const border = idx < factRows.length - 1 ? "border-bottom:1px solid #F0F1F4;" : "";
+      return `
+        <tr>
+          <td style="padding:10px 0;${border}font-size:13px;line-height:1.4;color:#6B7280;font-weight:500;width:32%;vertical-align:top;">
+            ${escapeHtml(r.label)}
+          </td>
+          <td style="padding:10px 0;${border}font-size:13.5px;line-height:1.4;color:#111827;font-weight:600;text-align:right;vertical-align:top;">
+            ${escapeHtml(r.value)}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(headline)}</title>
+</head>
+<body style="margin:0;padding:0;background:#F6F7F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#111827;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">
+    ${escapeHtml(preheader)}
+  </div>
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F6F7F9;padding:28px 14px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#FFFFFF;border:1px solid #E5E7EB;border-radius:16px;overflow:hidden;">
+          <!-- Compact brand bar -->
+          <tr>
+            <td style="padding:18px 24px 16px;border-bottom:1px solid #F0F1F4;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="font-size:15px;font-weight:700;color:#32104D;letter-spacing:-0.02em;vertical-align:middle;">
+                    Everything Beauty
+                  </td>
+                  <td align="right" style="font-size:12px;font-weight:600;color:#6C35A6;vertical-align:middle;">
+                    ${escapeHtml(timeframeLabel)}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Direct headline -->
+          <tr>
+            <td style="padding:22px 24px 16px;">
+              <h1 style="margin:0 0 6px;font-size:20px;line-height:1.3;font-weight:700;color:#111827;letter-spacing:-0.02em;">
+                ${escapeHtml(headline)}
+              </h1>
+              <p style="margin:0;font-size:14px;line-height:1.5;color:#4B5563;">
+                Hi ${escapeHtml(opts.customerName)}, your session with ${escapeHtml(opts.agentName)} is scheduled soon.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Service media preview -->
+          ${mediaCardHtml}
+
+          <!-- Scannable appointment facts -->
+          ${
+            factRowsHtml
+              ? `
+                <tr>
+                  <td style="padding:0 24px 20px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                      ${factRowsHtml}
+                    </table>
+                  </td>
+                </tr>
+              `
+              : ""
+          }
+
+          <!-- Single utility CTA -->
+          <tr>
+            <td style="padding:2px 24px 24px;">
+              <a href="${escapeHtml(opts.ctaUrl)}"
+                 style="display:inline-block;background:#6C35A6;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;line-height:1;padding:13px 22px;border-radius:10px;">
+                View Appointment
+              </a>
+            </td>
+          </tr>
+
+          <!-- Quiet 1-line utility footer -->
+          <tr>
+            <td style="padding:14px 24px;background:#FAFAFB;border-top:1px solid #F0F1F4;font-size:12px;line-height:1.5;color:#6B7280;">
+              Need to reschedule or message your specialist? Open your dashboard in Everything Beauty.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+  `;
+}
+
+function renderUnreadChatNotificationEmail(opts: {
+  recipientName: string;
+  senderName: string;
+  senderAvatar?: string;
+  serviceName?: string;
+  serviceImage?: string;
+  isPreBooking: boolean;
+  messagePreview: string;
+  ctaUrl: string;
+}): string {
+  const safeAvatar = sanitizeHttpUrl(opts.senderAvatar);
+  const safeServiceImg = sanitizeHttpUrl(opts.serviceImage);
+  const tagLabel = opts.isPreBooking ? "New inquiry" : "Booking message";
+  const headline = `New message from ${opts.senderName}`;
+  const preheader = `${opts.senderName}: "${opts.messagePreview}"`;
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(headline)}</title>
+</head>
+<body style="margin:0;padding:0;background:#F6F7F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#111827;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">
+    ${escapeHtml(preheader)}
+  </div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F6F7F9;padding:28px 14px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#FFFFFF;border:1px solid #E5E7EB;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:18px 24px 16px;border-bottom:1px solid #F0F1F4;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="font-size:15px;font-weight:700;color:#32104D;letter-spacing:-0.02em;">
+                    Everything Beauty
+                  </td>
+                  <td align="right" style="font-size:12px;font-weight:600;color:#6C35A6;">
+                    ${escapeHtml(tagLabel)}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:22px 24px 14px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  ${
+                    safeAvatar
+                      ? `<td style="width:48px;vertical-align:top;padding-right:12px;">
+                           <img src="${escapeHtml(safeAvatar)}" alt="${escapeHtml(opts.senderName)}" width="40" height="40" style="display:block;width:40px;height:40px;border-radius:9999px;object-fit:cover;border:1px solid #E5E7EB;" />
+                         </td>`
+                      : ""
+                  }
+                  <td style="vertical-align:middle;">
+                    <h1 style="margin:0;font-size:18px;line-height:1.3;font-weight:700;color:#111827;">
+                      ${escapeHtml(headline)}
+                    </h1>
+                    <p style="margin:2px 0 0;font-size:13px;color:#6B7280;">
+                      Hi ${escapeHtml(opts.recipientName)}${opts.serviceName ? ` · Regarding ${escapeHtml(opts.serviceName)}` : ""}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:4px 24px 18px;">
+              <div style="background:#F8F6FC;border:1px solid #E8E0F5;border-radius:14px;padding:14px 16px;font-size:14px;line-height:1.55;color:#1F2937;">
+                &ldquo;${escapeHtml(opts.messagePreview)}&rdquo;
+              </div>
+            </td>
+          </tr>
+
+          ${
+            safeServiceImg && opts.serviceName
+              ? `<tr>
+                   <td style="padding:0 24px 18px;">
+                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #E5E7EB;border-radius:12px;overflow:hidden;">
+                       <tr>
+                         <td style="width:64px;padding:0;line-height:0;background:#F3F4F6;">
+                           <img src="${escapeHtml(safeServiceImg)}" alt="${escapeHtml(opts.serviceName)}" width="64" height="64" style="display:block;width:64px;height:64px;object-fit:cover;border:0;" />
+                         </td>
+                         <td style="padding:10px 14px;vertical-align:middle;">
+                           <div style="font-size:13px;font-weight:700;color:#111827;">${escapeHtml(opts.serviceName)}</div>
+                           <div style="font-size:12px;color:#6B7280;margin-top:2px;">${opts.isPreBooking ? "Client inquiry before booking" : "Active booking thread"}</div>
+                         </td>
+                       </tr>
+                     </table>
+                   </td>
+                 </tr>`
+              : ""
+          }
+
+          <tr>
+            <td style="padding:2px 24px 24px;">
+              <a href="${escapeHtml(opts.ctaUrl)}"
+                 style="display:inline-block;background:#6C35A6;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;line-height:1;padding:13px 22px;border-radius:10px;">
+                Open Chat &amp; Reply
+              </a>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:14px 24px;background:#FAFAFB;border-top:1px solid #F0F1F4;font-size:12px;line-height:1.5;color:#6B7280;">
+              Keep all replies and payments inside Everything Beauty so your conversation and escrow protection stay active.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
   `;
 }
 
@@ -292,19 +610,18 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
     case "BOOKING_REMINDER":
       return {
         subject: `Reminder: ${data.serviceName || "Beauty appointment"} ${data.timeframe ? `in ${data.timeframe}` : "coming up"}`,
-        html: renderLayout({
-          preheader: `Get ready for your appointment with ${data.agentName || "your specialist"}.`,
-          eyebrow: "appointment reminder",
-          heading: "Your beauty session is coming up",
-          bodyHtml: `
-            <p style="margin:0 0 14px;">Hi ${escapeHtml(data.customerName || "there")},</p>
-            <p style="margin:0 0 6px;">Quick reminder that your <strong>${escapeHtml(data.serviceName)}</strong> appointment with <strong>${escapeHtml(data.agentName)}</strong> is scheduled soon.</p>
-            ${renderDetailTable([
-            { label: "Date & time", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
-            { label: "Address", value: data.address },
-          ])}
-          `,
-          ctaLabel: "View Appointment Details",
+        html: renderBookingReminderEmail({
+          customerName: String(data.customerName || "there"),
+          agentName: String(data.agentName || "your specialist"),
+          agentAvatar: typeof data.agentAvatar === "string" ? data.agentAvatar : undefined,
+          serviceName: String(data.serviceName || "Beauty appointment"),
+          serviceCategory: typeof data.serviceCategory === "string" ? data.serviceCategory : undefined,
+          serviceImage: typeof data.serviceImage === "string" ? data.serviceImage : undefined,
+          date: typeof data.date === "string" ? data.date : undefined,
+          time: typeof data.time === "string" ? data.time : undefined,
+          address: typeof data.address === "string" ? data.address : undefined,
+          timeframe: typeof data.timeframe === "string" ? data.timeframe : undefined,
+          refCode: ref || undefined,
           ctaUrl: `${APP_URL}/#/customer/dashboard`,
         }),
       };
@@ -439,6 +756,32 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           `,
           ctaLabel: "Check Your Services",
           ctaUrl: `${APP_URL}/#/agent/dashboard`,
+        }),
+      };
+    }
+
+    case "CHAT_UNREAD_ALERT": {
+      const recipientRole = String(data.recipientRole || "AGENT").toUpperCase();
+      const senderName = String(data.senderName || "Someone");
+      const serviceName = typeof data.serviceName === "string" ? data.serviceName : undefined;
+      const ctaUrl =
+        recipientRole === "AGENT"
+          ? `${APP_URL}/#/agent/dashboard?tab=messages`
+          : `${APP_URL}/#/customer/dashboard?tab=messages`;
+
+      return {
+        subject: serviceName
+          ? `New message from ${senderName} about ${serviceName}`
+          : `New message from ${senderName} on Everything Beauty`,
+        html: renderUnreadChatNotificationEmail({
+          recipientName: String(data.recipientName || "there"),
+          senderName,
+          senderAvatar: typeof data.senderAvatar === "string" ? data.senderAvatar : undefined,
+          serviceName,
+          serviceImage: typeof data.serviceImage === "string" ? data.serviceImage : undefined,
+          isPreBooking: Boolean(data.isPreBooking),
+          messagePreview: String(data.messagePreview || "Sent you a message."),
+          ctaUrl,
         }),
       };
     }

@@ -9,6 +9,7 @@ import {
   getPlatformMetrics,
   getServices,
   getAgents,
+  getCached,
   PlatformMetrics
 } from '../services/supabaseService';
 import { getOptimizedImageUrl } from '../services/imageOptimizer';
@@ -85,9 +86,23 @@ const GuestHome: React.FC = () => {
     completedBookings: 0,
     averageRating: 0
   });
-  const [services, setServices] = useState<Service[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  const initialCachedServices = useMemo(() => getCached<Service[]>('services:all'), []);
+  const initialCachedAgents = useMemo(() => {
+    const allAgents = getCached<Agent[]>('agents:all');
+    if (!allAgents) return null;
+    const verified = allAgents.filter(a => a.verificationStatus === VerificationStatus.VERIFIED);
+    const remaining = allAgents.filter(
+      a => a.verificationStatus !== VerificationStatus.VERIFIED && a.specialty && a.specialty.trim().length > 2
+    );
+    const fallback = allAgents.filter(
+      a => !verified.includes(a) && !remaining.includes(a)
+    );
+    return [...verified, ...remaining, ...fallback].slice(0, 4);
+  }, []);
+
+  const [services, setServices] = useState<Service[]>(() => initialCachedServices || []);
+  const [agents, setAgents] = useState<Agent[]>(() => initialCachedAgents || []);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(() => !initialCachedServices);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const { hash } = useLocation();
@@ -207,7 +222,7 @@ const GuestHome: React.FC = () => {
               <Typewriter phrases={HERO_PHRASES} loop />
             </h1>
 
-            <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
+           all the ot <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
               Discover Nigeria's finest beauty professionals. On-demand, in-shop, or hybrid—instantly.
             </p>
 

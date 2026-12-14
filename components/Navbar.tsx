@@ -11,19 +11,23 @@ import {
   LogOut,
   ChevronDown
 } from 'lucide-react';
-import ThemeToggle from './ThemeToggle';
+import ThemeToggle, { getThemeDisplay } from './ThemeToggle';
+import ConfirmActionModal from './ConfirmActionModal';
 import { ThemeMode, UserRole } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationState } from '../services/navigationState';
+import { getOriginFromElement, ThemeTransitionOrigin } from '../services/themeTransition';
 
 interface NavbarProps {
   themeMode: ThemeMode;
-  toggleTheme: () => void;
+  toggleTheme: (origin?: ThemeTransitionOrigin) => void;
 }
 
 const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isSignOutConfirmOpen, setIsSignOutConfirmOpen] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const { user, currentUser, role, signOut } = useAuth();
@@ -94,6 +98,7 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
   };
 
   const { lastAgentId, lastServiceId, activeBookingServiceId } = useNavigationState();
+  const mobileThemeMeta = getThemeDisplay(themeMode, 'w-4 h-4');
 
   const servicesPath = activeBookingServiceId
     ? `/book/${activeBookingServiceId}`
@@ -142,7 +147,10 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
   ];
 
   const handleSignOut = async () => {
+    setIsSigningOut(true);
     await signOut();
+    setIsSigningOut(false);
+    setIsSignOutConfirmOpen(false);
     navigate('/');
   };
 
@@ -192,7 +200,10 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
 
             {/* Action Buttons */}
             <div className="flex items-center space-x-2 sm:space-x-3 md:space-x-4 shrink-0">
-              <ThemeToggle mode={themeMode} onToggle={toggleTheme} />
+              {/* On phones, signed-in users switch theme inside the profile menu to keep the header clean */}
+              <div className={user ? 'hidden md:block' : 'block'}>
+                <ThemeToggle mode={themeMode} onToggle={toggleTheme} />
+              </div>
 
               {user ? (
                 /* Unified Profile Pill with Dropdown Menu */
@@ -292,6 +303,19 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
                             </span>
                           </Link>
 
+                          {role === UserRole.CUSTOMER && (
+                            <Link
+                              to="/customer/profile"
+                              onClick={() => setIsProfileMenuOpen(false)}
+                              className="group flex items-center space-x-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-[#1A1A1A] dark:text-white hover:bg-brand-interactive/10 hover:text-brand-interactive transition-all duration-150"
+                            >
+                              <UserIcon className="w-4 h-4 text-brand-interactive group-hover:scale-110 transition-transform duration-150" />
+                              <span className="group-hover:translate-x-0.5 transition-transform duration-150">
+                                Edit Profile
+                              </span>
+                            </Link>
+                          )}
+
                           {role === UserRole.AGENT && currentUser?.id && (
                             <Link
                               to={`/agent/${currentUser.id}`}
@@ -304,6 +328,26 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
                               </span>
                             </Link>
                           )}
+
+                          {/* Phone-only theme switcher row inside profile menu */}
+                          <button
+                            type="button"
+                            onClick={(event) => toggleTheme(getOriginFromElement(event.currentTarget))}
+                            aria-label={`Switch theme (current: ${mobileThemeMeta.label})`}
+                            className="md:hidden w-full group flex items-center justify-between px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold text-[#1A1A1A] dark:text-white hover:bg-brand-interactive/10 hover:text-brand-interactive transition-all duration-150 cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive"
+                          >
+                            <span className="flex items-center space-x-2.5">
+                              <span className="text-brand-interactive group-hover:rotate-12 transition-transform duration-300">
+                                {mobileThemeMeta.icon}
+                              </span>
+                              <span className="group-hover:translate-x-0.5 transition-transform duration-150">
+                                Theme
+                              </span>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-[#C8B3E6] border border-brand-interactive/15 dark:border-white/10">
+                              {mobileThemeMeta.shortLabel}
+                            </span>
+                          </button>
                         </div>
 
                         <div className="my-1.5 border-t border-black/5 dark:border-white/5" />
@@ -312,7 +356,7 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
                         <button
                           onClick={() => {
                             setIsProfileMenuOpen(false);
-                            handleSignOut();
+                            setIsSignOutConfirmOpen(true);
                           }}
                           className="w-full group flex items-center space-x-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all duration-150 cursor-pointer text-left active:scale-[0.98]"
                         >
@@ -409,6 +453,17 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
           )}
         </div>
       </div>
+      <ConfirmActionModal
+        isOpen={isSignOutConfirmOpen}
+        question="Are you sure you want to sign out?"
+        description="You can sign right back in anytime to access your bookings and saved services."
+        cancelLabel="Go Back"
+        confirmLabel="Yes, Sign Out"
+        tone="danger"
+        isLoading={isSigningOut}
+        onClose={() => setIsSignOutConfirmOpen(false)}
+        onConfirm={() => void handleSignOut()}
+      />
     </>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   Calendar as CalendarIcon,
@@ -21,12 +21,15 @@ import {
   Play,
   RefreshCw,
   Edit3,
-  Search
+  Search,
+  CreditCard,
+  Lock
 } from 'lucide-react';
-import { Service, AgentAvailability, ServiceGalleryItem, UserRole } from '../types';
+import { Service, AgentAvailability, ServiceGalleryItem, UserRole, ChatContextTarget } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import LoadingState from '../components/LoadingState';
+import BookingChatDrawer from '../components/BookingChatDrawer';
 import {
   getServiceById,
   createBooking,
@@ -34,6 +37,11 @@ import {
   getBookedSlots,
   isVideoUrl
 } from '../services/supabaseService';
+import {
+  launchBookingPaystackCheckout,
+  verifyBookingPaystack,
+  loadPaystackInlineScript
+} from '../services/paymentService';
 import { dispatchBookingCreatedAlert } from '../services/whatsappService';
 import { sendBookingCreatedEmails } from '../services/emailService';
 import { humanizeError } from '../services/errorFormatter';
@@ -93,13 +101,14 @@ const VAGUE_TERMS = [
   'around', 'nearby', 'anywhere', 'call me', 'gate', 'somewhere', 'na', 'nil', 'none'
 ];
 
-type BookingStep = 1 | 2 | 3;
+type BookingStep = 1 | 2 | 3 | 4;
 type SlotState = 'open' | 'booked' | 'overlap' | 'past' | 'late';
 
 const STEP_META: Record<BookingStep, { title: string; splitMuted: string; sub: string }> = {
   1: { title: 'Pick', splitMuted: 'a time', sub: 'Choose a day and open arrival slot.' },
   2: { title: 'Your', splitMuted: 'doorstep', sub: 'Pin your current spot on Google Maps or type your address.' },
-  3: { title: 'Review', splitMuted: '& confirm', sub: 'Everything clear before we lock it in.' }
+  3: { title: 'Review', splitMuted: 'details', sub: 'Check your appointment schedule, location, and notes.' },
+  4: { title: 'Secure', splitMuted: 'payment', sub: 'Pay safely via Paystack escrow now, or pay after specialist confirmation.' }
 };
 
 const SLOT_LABEL: Record<SlotState, string> = {
@@ -366,7 +375,7 @@ function sampleHighPrecisionPosition(timeoutMs = 10000): Promise<GeolocationPosi
 }
 
 const StepRingIndicator: React.FC<{ step: BookingStep }> = ({ step }) => {
-  const pct = (step / 3) * 100;
+  const pct = (step / 4) * 100;
   const r = 13;
   const circ = 2 * Math.PI * r;
   const offset = circ - (pct / 100) * circ;
@@ -397,7 +406,7 @@ const StepRingIndicator: React.FC<{ step: BookingStep }> = ({ step }) => {
         />
       </svg>
       <span className="text-xs font-bold text-[#191817] dark:text-white tabular-nums">
-        Step {step} of 3
+        Step {step} of 4
       </span>
     </div>
   );
@@ -405,6 +414,7 @@ const StepRingIndicator: React.FC<{ step: BookingStep }> = ({ step }) => {
 
 const Booking: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const prefersReducedMotion = useReducedMotion();
   const { user, currentUser, role, loading: authLoading, signOut } = useAuth();
@@ -518,11 +528,68 @@ const Booking: React.FC = () => {
     lastSeenErrorTickRef.current = errorTick;
   }, [errorTick]);
   const [confirmedBookingId, setConfirmedBookingId] = useState('');
+  const [pendingBookingId, setPendingBookingId] = useState<string>(
+    initialDraft?.pendingBookingId || ''
+  );
+  const [pendingBookingData, setPendingBookingData] = useState<any>(null);
+  const [paymentActionLoading, setPaymentActionLoading] = useState<'paystack' | 'later' | null>(null);
+  const [verifiedPaymentRef, setVerifiedPaymentRef] = useState<string>('');
+  const [chatTarget, setChatTarget] = useState<ChatContextTarget | null>(null);
   const [createdWhatsAppUrls, setCreatedWhatsAppUrls] = useState<{
     clientWhatsAppUrl: string;
     agentWhatsAppUrl: string;
     conciergeWhatsAppUrl: string;
   } | null>(null);
+
+  // Preload Paystack script when user reaches Step 3 or 4 so checkout popup opens instantaneously
+  useEffect(() => {
+    if (currentStep >= 3) {
+      void loadPaystackInlineScript();
+    }
+  }, [currentStep]);
+
+  // Verify Paystack redirect callback (?reference=... or ?trxref=...) automatically on return
+  useEffect(() => {
+    const hashRef = searchParams.get('reference') || searchParams.get('trxref');
+    const windowQuery = new URLSearchParams(window.location.search);
+    const rootRef = windowQuery.get('reference') || windowQuery.get('trxref');
+    const returnedRef = (hashRef || rootRef || '').trim();
+    const returnedBookingId =
+      searchParams.get('bookingId') || windowQuery.get('bookingId') || pendingBookingId;
+
+    if (!returnedRef || authLoading || !user || verifiedPaymentRef === returnedRef) return;
+
+    let active = true;
+    setPaymentActionLoading('paystack');
+    void verifyBookingPaystack({
+      reference: returnedRef,
+      bookingId: returnedBookingId || undefined,
+    }).then((verifyRes) => {
+      if (!active) return;
+      setPaymentActionLoading(null);
+      if (verifyRes.success) {
+        if (id) clearBookingDraft(id);
+        clearActiveBookingServiceId();
+        setVerifiedPaymentRef(returnedRef);
+        const finalBid = verifyRes.bookingId || returnedBookingId || '';
+        if (finalBid) {
+          setPendingBookingId(finalBid);
+          setConfirmedBookingId(finalBid.slice(0, 8).toUpperCase());
+        } else {
+          setConfirmedBookingId(returnedRef.slice(0, 10).toUpperCase());
+        }
+        setIsSuccess(true);
+        showSnackbar('Payment verified via Paystack! Appointment locked in escrow.', 'success');
+      } else if (verifyRes.error) {
+        setCurrentStep(4);
+        setErrorMessage(verifyRes.error);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [searchParams, authLoading, user, pendingBookingId, id, verifiedPaymentRef, showSnackbar, setErrorMessage]);
 
   // Mark this service as the active in-progress booking so clicking Services in Navbar resumes here
   useEffect(() => {
@@ -550,6 +617,7 @@ const Booking: React.FC = () => {
       notes,
       detectedAddressLabel,
       coords,
+      pendingBookingId: pendingBookingId || undefined,
       updatedAt: Date.now()
     });
   }, [
@@ -568,7 +636,8 @@ const Booking: React.FC = () => {
     phone,
     notes,
     detectedAddressLabel,
-    coords
+    coords,
+    pendingBookingId
   ]);
 
   // Fetch service on load
@@ -1092,14 +1161,12 @@ const Booking: React.FC = () => {
     return '';
   }, [locationMode, coords, googleMapQueryPin, gateNote, detectedAddressLabel, streetLine, area, stateName]);
 
-  const handleConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!service) return;
+  const validateStep3BeforePayment = (): boolean => {
+    if (!service) return false;
 
     if (availability?.isEmergencyOff || dayOffWarning) {
       setErrorMessage('Specialist is unavailable for the selected schedule. Please choose another day.');
-      return;
+      return false;
     }
 
     const isGpsValid =
@@ -1109,31 +1176,47 @@ const Booking: React.FC = () => {
       isValidNgPhone11(phone);
 
     if (!isGpsValid && !manualAddressValidation.isValid) {
-      setErrorMessage('Please confirm your doorstep location in Step 2 before booking.');
+      setErrorMessage('Please confirm your doorstep location in Step 2 before proceeding to payment.');
       setCurrentStep(2);
-      return;
+      return false;
     }
 
-    setIsLoading(true);
-    setErrorMessage('');
-
     if (!user) {
-      setIsLoading(false);
       showSnackbar('Please sign in or create a customer account to finalize your booking.', 'info');
       navigate(prepareAuthRedirect(`/book/${service.id}`));
-      return;
+      return false;
     }
 
     if (role === UserRole.AGENT) {
-      setIsLoading(false);
       setErrorMessage('Specialist accounts cannot book appointments. Please sign in with a client account.');
-      return;
+      return false;
     }
 
-    const customerId = user.id;
-    const agentId = service.agentId;
+    return true;
+  };
+
+  const handleContinueToPaymentStep = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateStep3BeforePayment()) return;
+    setErrorMessage('');
+    setCurrentStep(4);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  /** Creates the booking record once (idempotent across Paystack popup retries in Step 4). */
+  const ensureReservationCreated = async (): Promise<{ bookingId: string; bookingRow: any; fullAddress: string } | null> => {
+    if (!service || !user) return null;
+
     const fullAddress =
       resolvedAddressSummary || `${streetLine.trim()}, ${area.trim()}, ${stateLabel(stateName)}`;
+
+    if (pendingBookingId) {
+      return {
+        bookingId: pendingBookingId,
+        bookingRow: pendingBookingData || { id: pendingBookingId },
+        fullAddress,
+      };
+    }
 
     const noteParts: string[] = [];
     const effectiveLandmark = locationMode === 'gps_confirm' ? gateNote.trim() : landmark.trim();
@@ -1144,57 +1227,157 @@ const Booking: React.FC = () => {
     const customerNotesCompiled = noteParts.join(' | ');
 
     const result = await createBooking({
-      customerId,
-      agentId,
+      customerId: user.id,
+      agentId: service.agentId,
       serviceId: service.id,
       date,
       time,
       address: fullAddress,
       customerNotes: customerNotesCompiled,
-      totalAmount
+      totalAmount,
     });
 
+    if (!result.success || !result.data?.id) {
+      setErrorMessage(
+        humanizeError(result.error, 'Failed to reserve appointment slot. Please retry.')
+      );
+      return null;
+    }
+
+    setPendingBookingId(result.data.id);
+    setPendingBookingData(result.data);
+    return {
+      bookingId: result.data.id,
+      bookingRow: result.data,
+      fullAddress,
+    };
+  };
+
+  const finalizeBookingNotificationsAndSuccess = async (
+    bookingId: string,
+    bookingRow: any,
+    fullAddress: string,
+    paymentRef?: string
+  ) => {
+    if (!service || !user) return;
+
+    clearBookingDraft(service.id);
+    clearActiveBookingServiceId();
+
+    const refId = bookingId ? bookingId.slice(0, 8).toUpperCase() : 'EB-NEW';
+    setConfirmedBookingId(refId);
+    if (paymentRef) setVerifiedPaymentRef(paymentRef);
+
+    const whatsappLinks = await dispatchBookingCreatedAlert({
+      booking: bookingRow,
+      serviceName: service.name,
+      agentName: service.agentName || 'Specialist',
+      agentPhone: (service as { agentPhone?: string }).agentPhone,
+      customerName: currentUser?.name || 'Valued Client',
+      customerPhone: phone.trim() || currentUser?.phone,
+      date,
+      time,
+      address: fullAddress,
+      totalAmount,
+    });
+    setCreatedWhatsAppUrls(whatsappLinks);
+
+    void sendBookingCreatedEmails({
+      bookingId,
+      customerId: user.id,
+      customerEmail: currentUser?.email || user?.email,
+      customerName: currentUser?.name || 'Valued Client',
+      agentId: service.agentId,
+      agentName: service.agentName || 'Specialist',
+      serviceName: service.name,
+      date,
+      time,
+      address: fullAddress,
+      totalAmount,
+    });
+
+    setIsSuccess(true);
+    showSnackbar(
+      paymentRef
+        ? 'Payment verified via Paystack and appointment confirmed!'
+        : 'Appointment reserved! You can complete payment from your dashboard once confirmed.',
+      'success'
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePayNowWithPaystack = async () => {
+    if (!validateStep3BeforePayment() || !service) return;
+
+    setPaymentActionLoading('paystack');
+    setIsLoading(true);
+    setErrorMessage('');
+
+    const reserved = await ensureReservationCreated();
+    if (!reserved) {
+      setPaymentActionLoading(null);
+      setIsLoading(false);
+      return;
+    }
+
+    const callbackUrl = `${window.location.origin}/#/book/${service.id}?bookingId=${reserved.bookingId}`;
+    const outcome = await launchBookingPaystackCheckout({
+      bookingId: reserved.bookingId,
+      callbackUrl,
+    });
+
+    if (outcome.outcome === 'paid') {
+      await finalizeBookingNotificationsAndSuccess(
+        reserved.bookingId,
+        reserved.bookingRow,
+        reserved.fullAddress,
+        outcome.reference
+      );
+      setPaymentActionLoading(null);
+      setIsLoading(false);
+      return;
+    }
+
+    if (outcome.outcome === 'redirecting') {
+      // Browser is navigating to Paystack hosted checkout; keep spinner active
+      return;
+    }
+
+    setPaymentActionLoading(null);
     setIsLoading(false);
 
-    if (result.success) {
-      clearBookingDraft(service.id);
-      clearActiveBookingServiceId();
-
-      const refId = result.data?.id ? result.data.id.slice(0, 8).toUpperCase() : 'EB-NEW';
-      setConfirmedBookingId(refId);
-
-      const whatsappLinks = await dispatchBookingCreatedAlert({
-        booking: result.data,
-        serviceName: service.name,
-        agentName: service.agentName || 'Specialist',
-        agentPhone: (service as { agentPhone?: string }).agentPhone,
-        customerName: currentUser?.name || 'Valued Client',
-        customerPhone: phone.trim() || currentUser?.phone,
-        date,
-        time,
-        address: fullAddress,
-        totalAmount
-      });
-      setCreatedWhatsAppUrls(whatsappLinks);
-      void sendBookingCreatedEmails({
-        bookingId: result.data?.id,
-        customerId,
-        customerEmail: currentUser?.email || user?.email,
-        customerName: currentUser?.name || 'Valued Client',
-        agentId,
-        agentName: service.agentName || 'Specialist',
-        serviceName: service.name,
-        date,
-        time,
-        address: fullAddress,
-        totalAmount
-      });
-      setIsSuccess(true);
-      showSnackbar('Appointment booked successfully!', 'success');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      setErrorMessage(humanizeError(result.error, 'Failed to complete appointment booking. Please retry.'));
+    if (outcome.outcome === 'cancelled') {
+      showSnackbar(
+        'Paystack checkout closed. You can retry payment or choose Pay After Specialist Confirms.',
+        'info'
+      );
+      return;
     }
+
+    setErrorMessage(outcome.message);
+  };
+
+  const handleReserveAndPayLater = async () => {
+    if (!validateStep3BeforePayment()) return;
+
+    setPaymentActionLoading('later');
+    setIsLoading(true);
+    setErrorMessage('');
+
+    const reserved = await ensureReservationCreated();
+    if (!reserved) {
+      setPaymentActionLoading(null);
+      setIsLoading(false);
+      return;
+    }
+
+    await finalizeBookingNotificationsAndSuccess(
+      reserved.bookingId,
+      reserved.bookingRow,
+      reserved.fullAddress
+    );
+    setPaymentActionLoading(null);
+    setIsLoading(false);
   };
 
   // Specialist Restriction Screen
@@ -2096,19 +2279,112 @@ const Booking: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={handleConfirm}
+                      onClick={handleContinueToPaymentStep}
                       disabled={isLoading}
                       className="w-full py-4 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 flex items-center justify-center gap-2 shadow-lg"
                     >
-                      {isLoading ? (
-                        <div className="w-5 h-5 border-2 border-current/30 border-t-current rounded-full animate-spin" />
-                      ) : (
-                        <>
-                          <CheckCircle className="w-4 h-4" />
-                          <span>Confirm Appointment · ₦{totalAmount.toLocaleString()}</span>
-                        </>
-                      )}
+                      <span>Continue to Payment · ₦{totalAmount.toLocaleString()}</span>
+                      <ChevronRight className="w-4 h-4" />
                     </button>
+                  </motion.section>
+                )}
+
+                {/* STEP 4: PAYSTACK ESCROW PAYMENT OR PAY LATER */}
+                {currentStep === 4 && (
+                  <motion.section
+                    key="step-4"
+                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                    transition={IOS_SPRING}
+                    className="p-5 sm:p-7 rounded-[2rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] space-y-5"
+                  >
+                    {/* Line-item summary */}
+                    <div className="p-4 rounded-2xl bg-[#F6F5F1] dark:bg-[#1E1E26] space-y-2.5 text-sm">
+                      <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                        <span>{service.name}</span>
+                        <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                          ₦{service.price.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                        <span>Specialist doorstep transit &amp; kit</span>
+                        <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                          ₦{TRAVEL_FEE.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="pt-2.5 border-t border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between font-bold text-base text-[#191817] dark:text-white">
+                        <span>Total due (NGN)</span>
+                        <span className="text-lg text-brand-interactive tabular-nums">
+                          ₦{totalAmount.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Escrow reassurance */}
+                    <div className="p-3.5 rounded-2xl bg-emerald-500/[0.08] border border-emerald-500/20 flex items-start gap-3">
+                      <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="text-xs leading-relaxed text-[#2F3B35] dark:text-emerald-200">
+                        <strong className="font-bold block text-[#191817] dark:text-white">
+                          Everything Beauty Escrow Protection
+                        </strong>
+                        Your payment is processed securely by Paystack (Card, Bank Transfer, USSD, or OPay) and held in escrow until your session is completed. Full refund if your specialist declines or cancels.
+                      </div>
+                    </div>
+
+                    {/* Primary CTA: Pay Now with Paystack */}
+                    <div className="space-y-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void handlePayNowWithPaystack()}
+                        disabled={isLoading}
+                        className="w-full min-h-[54px] py-4 px-5 rounded-2xl bg-gradient-to-r from-[#6C35A6] to-[#4F237E] hover:from-[#773CB5] hover:to-[#5A288F] text-white font-bold text-sm active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2.5 shadow-[0_12px_28px_-6px_rgba(108,53,166,0.48)]"
+                      >
+                        {paymentActionLoading === 'paystack' ? (
+                          <>
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <span>Connecting to Paystack...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="w-4 h-4 shrink-0" />
+                            <span>Pay Now with Paystack · ₦{totalAmount.toLocaleString()}</span>
+                          </>
+                        )}
+                      </button>
+
+                      {/* Secondary Choice: Reserve & Pay Later in Dashboard after Specialist Confirms */}
+                      <button
+                        type="button"
+                        onClick={() => void handleReserveAndPayLater()}
+                        disabled={isLoading}
+                        className="w-full min-h-[48px] py-3.5 px-5 rounded-2xl bg-[#EFEFEA] dark:bg-[#22222A] hover:bg-[#E5E4DE] dark:hover:bg-[#2A2A34] text-[#191817] dark:text-white font-bold text-xs sm:text-sm active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {paymentActionLoading === 'later' ? (
+                          <>
+                            <div className="w-4 h-4 border-2 border-current/30 border-t-current rounded-full animate-spin" />
+                            <span>Reserving Appointment...</span>
+                          </>
+                        ) : (
+                          <span>Pay Later After Specialist Confirms</span>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[#6E6C68] dark:text-[#8E8C99]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                        <span>256-bit TLS encrypted via Paystack</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(3)}
+                        disabled={isLoading}
+                        className="font-semibold text-brand-interactive hover:underline cursor-pointer"
+                      >
+                        Review Details
+                      </button>
+                    </div>
                   </motion.section>
                 )}
               </AnimatePresence>
@@ -2131,20 +2407,74 @@ const Booking: React.FC = () => {
               <CheckCircle className="w-10 h-10" />
             </motion.div>
 
-            <span className="px-3 py-1 rounded-full bg-[#EFEFEA] dark:bg-[#1B1B22] text-xs font-bold text-[#6E6C68] dark:text-[#A09EAE] mb-3">
-              Reference #{confirmedBookingId}
-            </span>
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
+              <span className="px-3 py-1 rounded-full bg-[#EFEFEA] dark:bg-[#1B1B22] text-xs font-bold text-[#6E6C68] dark:text-[#A09EAE]">
+                Reference #{confirmedBookingId}
+              </span>
+              {verifiedPaymentRef ? (
+                <span className="px-3 py-1 rounded-full bg-emerald-500/15 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Paid in Escrow
+                </span>
+              ) : (
+                <span className="px-3 py-1 rounded-full bg-amber-500/15 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  Pay Later in Dashboard
+                </span>
+              )}
+            </div>
 
             <h2 className="text-3xl font-bold mb-2 text-[#191817] dark:text-white">
-              Appointment <span className="text-[#9E9B95] font-medium">confirmed</span>
+              Appointment <span className="text-[#9E9B95] font-medium">{verifiedPaymentRef ? 'paid & booked' : 'reserved'}</span>
             </h2>
 
             <p className="text-sm text-[#6E6C68] dark:text-[#9694A2] leading-relaxed mb-8">
               Your session with <strong className="text-[#191817] dark:text-white">{service.agentName}</strong> is scheduled for{' '}
               <strong className="text-[#191817] dark:text-white">{formatLongDate(date)} at {time}</strong>.
+              {!verifiedPaymentRef && ' Once your specialist confirms availability, complete Paystack payment from your dashboard.'}
             </p>
 
             <div className="w-full space-y-3">
+              {user && service.agentId && user.id !== service.agentId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setChatTarget({
+                      agentId: service.agentId,
+                      agentName: service.agentName || 'Specialist',
+                      agentAvatar: service.agentImage,
+                      serviceId: service.id,
+                      serviceName: service.name,
+                      servicePrice: totalAmount,
+                      customerId: user.id,
+                      customerName: currentUser?.name || 'Client',
+                      customerAvatar: currentUser?.avatar,
+                      booking: pendingBookingId
+                        ? {
+                            id: pendingBookingId,
+                            serviceId: service.id,
+                            serviceName: service.name,
+                            serviceImage: service.image,
+                            customerId: user.id,
+                            customerName: currentUser?.name || 'Client',
+                            agentId: service.agentId,
+                            agentName: service.agentName || 'Specialist',
+                            agentAvatar: service.agentImage,
+                            date,
+                            time,
+                            price: totalAmount,
+                            status: 'PENDING' as any,
+                            paymentStatus: verifiedPaymentRef ? 'paid' : 'unpaid',
+                            address: resolvedAddressSummary || `${streetLine}, ${area}`,
+                          }
+                        : undefined,
+                    })
+                  }
+                  className="w-full py-4 px-5 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-2xl font-bold text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Message {service.agentName} in App</span>
+                </button>
+              )}
+
               {createdWhatsAppUrls && (
                 <a
                   href={createdWhatsAppUrls.clientWhatsAppUrl}
@@ -2333,6 +2663,16 @@ const Booking: React.FC = () => {
           );
         })()}
       </AnimatePresence>
+
+      {/* Unified Permanent Chat Drawer (usable immediately after booking) */}
+      <BookingChatDrawer
+        target={chatTarget}
+        isOpen={Boolean(chatTarget)}
+        onClose={() => setChatTarget(null)}
+        currentUserId={user?.id || currentUser?.id || ''}
+        currentUserName={currentUser?.name || 'Client'}
+        currentUserRole="CUSTOMER"
+      />
     </div>
   );
 };

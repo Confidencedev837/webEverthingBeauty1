@@ -20,7 +20,14 @@ import { useSnackbar } from '../components/Snackbar';
 import { buildPublicShareUrl } from '../constants';
 import { notifyServiceLiked } from '../services/emailService';
 import BookingModal from '../components/BookingModal';
-import { setLastServiceId, clearLastServiceId, prepareAuthRedirect, getBookingDraft } from '../services/navigationState';
+import BookingChatDrawer from '../components/BookingChatDrawer';
+import {
+  setLastServiceId,
+  clearLastServiceId,
+  markPendingScrollRestore,
+  prepareAuthRedirect,
+  getBookingDraft,
+} from '../services/navigationState';
 
 const ServiceDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -33,6 +40,7 @@ const ServiceDetail: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isBookingOpen, setIsBookingOpen] = useState(false);
+  const [isInquiryChatOpen, setIsInquiryChatOpen] = useState(false);
   const [isLiked, setIsLiked] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
   const [likesCount, setLikesCount] = useState(0);
@@ -48,6 +56,8 @@ const ServiceDetail: React.FC = () => {
   const [videoCurrentTime, setVideoCurrentTime] = useState('0:00');
   const [videoDuration, setVideoDuration] = useState('0:00');
   const [isMuted, setIsMuted] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [controlsActivity, setControlsActivity] = useState(0);
 
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [newRating, setNewRating] = useState(5);
@@ -230,6 +240,33 @@ const ServiceDetail: React.FC = () => {
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  const showVideoControls = () => {
+    setControlsVisible(true);
+    setControlsActivity((count) => count + 1);
+  };
+
+  // Controls are always visible while paused; during playback they fade out after a short idle time
+  const areControlsShown = !isPlaying || controlsVisible;
+
+  useEffect(() => {
+    if (!isPlaying || !controlsVisible) return;
+    const hideTimer = window.setTimeout(() => setControlsVisible(false), 2500);
+    return () => window.clearTimeout(hideTimer);
+  }, [isPlaying, controlsVisible, controlsActivity]);
+
+  useEffect(() => {
+    if (!isPlaying) setControlsVisible(true);
+  }, [isPlaying]);
+
+  const handleVideoTap = () => {
+    if (!isPlaying) return;
+    if (controlsVisible) {
+      setControlsVisible(false);
+    } else {
+      showVideoControls();
+    }
   };
 
   const togglePlay = () => {
@@ -421,7 +458,10 @@ const ServiceDetail: React.FC = () => {
             </button>
             <Link
               to="/services?all=true"
-              onClick={() => clearLastServiceId()}
+              onClick={() => {
+                clearLastServiceId();
+                markPendingScrollRestore('/services');
+              }}
               className="px-6 py-2.5 bg-brand-surface dark:bg-[#252525] rounded-xl text-xs font-bold text-[#6C757D]"
             >
               All Services
@@ -447,7 +487,10 @@ const ServiceDetail: React.FC = () => {
         <nav className="flex items-center gap-3 text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-6 sm:mb-8">
           <Link
             to="/services?all=true"
-            onClick={() => clearLastServiceId()}
+            onClick={() => {
+              clearLastServiceId();
+              markPendingScrollRestore('/services');
+            }}
             className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 dark:bg-[#1A1A1A]/90 border border-[#E6DCF2] dark:border-[#2C2438] text-sm font-bold text-[#1A1A1A] dark:text-white hover:border-brand-interactive/50 hover:text-brand-interactive shadow-sm backdrop-blur-md active:scale-95 transition-all inline-flex items-center gap-2 shrink-0"
           >
             <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
@@ -523,72 +566,92 @@ const ServiceDetail: React.FC = () => {
                           onTimeUpdate={handleTimeUpdate}
                           onEnded={() => setIsPlaying(false)}
                           onError={() => setVideoError(true)}
-                          onClick={togglePlay}
+                          onClick={handleVideoTap}
                         />
 
-                        {/* Center Glassmorphic Play/Pause Trigger */}
+                        {/* Bottom fade so the light controls stay readable without a boxed panel */}
+                        <div
+                          aria-hidden="true"
+                          className={`absolute inset-x-0 bottom-0 h-2/5 z-20 pointer-events-none bg-gradient-to-t from-black/55 to-transparent transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0'}`}
+                        />
+
+                        {/* Small round play/pause, shown only while controls are visible */}
                         <button
                           type="button"
-                          onClick={togglePlay}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePlay();
+                            showVideoControls();
+                          }}
                           aria-label={isPlaying ? 'Pause video' : 'Play video'}
-                          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-16 h-16 sm:w-20 sm:h-20 rounded-3xl backdrop-blur-2xl bg-black/40 hover:bg-black/60 border border-white/30 text-white flex items-center justify-center shadow-2xl hover:scale-110 active:scale-95 transition-all duration-300 ${isPlaying ? 'opacity-0 hover:opacity-100' : 'opacity-100'
-                            }`}
+                          tabIndex={areControlsShown ? 0 : -1}
+                          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-14 h-14 rounded-full backdrop-blur-md bg-black/35 hover:bg-black/50 border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${areControlsShown ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
                         >
                           {isPlaying ? (
-                            <Pause className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
+                            <Pause className="w-6 h-6 fill-current" />
                           ) : (
-                            <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
+                            <Play className="w-6 h-6 fill-current ml-0.5" />
                           )}
                         </button>
 
-                        {/* Bottom Floating Glassmorphic Player Controls (Positioned comfortably above hero action buttons) */}
+                        {/* Bottom controls: no box, just a scrubber with small icons (fades out during playback) */}
                         <div
                           className="absolute bottom-36 sm:bottom-40 left-4 right-4 sm:left-6 sm:right-6 z-30 pointer-events-auto"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="backdrop-blur-2xl bg-black/65 hover:bg-black/80 border border-white/25 rounded-2xl p-2.5 sm:p-3 shadow-2xl flex items-center space-x-3 text-white transition-all">
-                            {/* Play / Pause Toggle */}
-                            <button
-                              type="button"
-                              onClick={togglePlay}
-                              className="p-1.5 sm:p-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white transition-all active:scale-95"
-                            >
-                              {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                            </button>
-
-                            {/* Scrub Bar */}
-                            <div
-                              className="flex-grow h-2 bg-white/20 hover:h-2.5 rounded-full overflow-hidden cursor-pointer relative transition-all"
-                              onClick={handleSeek}
-                            >
-                              <div
-                                className="h-full bg-gradient-to-r from-brand-accent to-brand-interactive rounded-full transition-all"
-                                style={{ width: `${videoProgress}%` }}
-                              />
-                            </div>
-
-                            {/* Time Display */}
-                            <span className="text-[11px] sm:text-xs font-mono font-bold text-white/90 whitespace-nowrap">
-                              {videoCurrentTime} / {videoDuration || '0:00'}
+                          <div className="flex items-center gap-3 text-white">
+                            <span className={`text-[11px] font-semibold tabular-nums text-white/90 drop-shadow transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0'}`}>
+                              {videoCurrentTime}
                             </span>
 
-                            {/* Mute/Unmute */}
-                            <button
-                              type="button"
-                              onClick={toggleMute}
-                              className="p-1.5 sm:p-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white transition-all active:scale-95"
+                            {/* Scrub bar: tall invisible hit area, thin visible line that stays on screen */}
+                            <div
+                              role="slider"
+                              aria-label="Seek video"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={Math.round(videoProgress)}
+                              className="flex-grow py-3 cursor-pointer"
+                              onClick={(e) => {
+                                handleSeek(e);
+                                showVideoControls();
+                              }}
                             >
-                              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                            </button>
+                              <div className={`w-full rounded-full bg-white/30 overflow-hidden transition-all duration-300 ${areControlsShown ? 'h-1.5' : 'h-[3px]'}`}>
+                                <div
+                                  className="h-full bg-white rounded-full"
+                                  style={{ width: `${videoProgress}%` }}
+                                />
+                              </div>
+                            </div>
 
-                            {/* Fullscreen */}
-                            <button
-                              type="button"
-                              onClick={toggleFullscreen}
-                              className="p-1.5 sm:p-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white transition-all active:scale-95"
-                            >
-                              <Maximize className="w-4 h-4" />
-                            </button>
+                            <span className={`text-[11px] font-semibold tabular-nums text-white/90 drop-shadow transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0'}`}>
+                              {videoDuration || '0:00'}
+                            </span>
+
+                            <div className={`flex items-center -mr-2 transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  toggleMute();
+                                  showVideoControls();
+                                }}
+                                aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                                tabIndex={areControlsShown ? 0 : -1}
+                                className="w-11 h-11 flex items-center justify-center rounded-full text-white hover:bg-white/15 active:scale-90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                              >
+                                {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={toggleFullscreen}
+                                aria-label="Full screen"
+                                tabIndex={areControlsShown ? 0 : -1}
+                                className="w-11 h-11 flex items-center justify-center rounded-full text-white hover:bg-white/15 active:scale-90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                              >
+                                <Maximize className="w-5 h-5" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -832,6 +895,61 @@ const ServiceDetail: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {/* Specialist Row with Direct Pre-Booking / Unified Chat Trigger */}
+              {service.agentId && (
+                <div className="mb-8 p-3.5 sm:p-4 rounded-2xl bg-brand-surface/75 dark:bg-white/[0.04] border border-[#E6DFEE] dark:border-white/[0.08] flex items-center justify-between gap-3">
+                  <Link
+                    to={`/agent/${service.agentId}`}
+                    className="flex items-center gap-3 min-w-0 group/spec"
+                  >
+                    <div className="w-11 h-11 rounded-full aspect-square p-[2px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shrink-0">
+                      <div className="w-full h-full rounded-full aspect-square bg-white dark:bg-[#141414] overflow-hidden flex items-center justify-center">
+                        {service.agentImage ? (
+                          <img
+                            src={service.agentImage}
+                            alt={service.agentName}
+                            className="w-full h-full rounded-full aspect-square object-cover"
+                          />
+                        ) : (
+                          <User className="w-5 h-5 text-brand-interactive" />
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm sm:text-base font-bold text-[#1A1A1A] dark:text-white truncate group-hover/spec:text-brand-interactive transition-colors">
+                        {service.agentName || 'Verified Specialist'}
+                      </p>
+                      <p className="text-xs text-[#6C757D] dark:text-[#A0A0A0] truncate">
+                        {[service.agentSpecialty || service.category, service.agentLocation]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                  </Link>
+
+                  {(!user || user.id !== service.agentId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!user) {
+                          showSnackbar('Please sign in to message this specialist.', 'info');
+                          navigate(prepareAuthRedirect(`/services/${service.id}`));
+                          return;
+                        }
+                        if (role === UserRole.AGENT && user.id === service.agentId) {
+                          return;
+                        }
+                        setIsInquiryChatOpen(true);
+                      }}
+                      className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-[#1C1C22] hover:bg-brand-interactive hover:text-white text-[#1A1A1A] dark:text-white border border-[#E2D8EE] dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer shadow-sm"
+                    >
+                      <MessageSquare className="w-4 h-4 text-brand-interactive group-hover:text-current shrink-0" />
+                      <span>Message Specialist</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Description - Glassmorphic like Client Reviews */}
               {service.description && (
@@ -1163,6 +1281,29 @@ const ServiceDetail: React.FC = () => {
         service={service}
         isOpen={isBookingOpen}
         onClose={() => setIsBookingOpen(false)}
+      />
+
+      <BookingChatDrawer
+        target={
+          isInquiryChatOpen && user
+            ? {
+                agentId: service.agentId,
+                agentName: service.agentName || 'Specialist',
+                agentAvatar: service.agentImage,
+                serviceId: service.id,
+                serviceName: service.name,
+                servicePrice: service.price,
+                customerId: user.id,
+                customerName: currentUser?.name || 'Client',
+                customerAvatar: currentUser?.avatar,
+              }
+            : null
+        }
+        isOpen={isInquiryChatOpen}
+        onClose={() => setIsInquiryChatOpen(false)}
+        currentUserId={user?.id || currentUser?.id || ''}
+        currentUserName={currentUser?.name || 'Client'}
+        currentUserRole={role === UserRole.ADMIN ? 'ADMIN' : 'CUSTOMER'}
       />
     </div>
   );

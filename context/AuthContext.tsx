@@ -54,6 +54,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     avatar: profile?.avatar_url || '',
     phone: profile?.phone || '',
     address: profile?.location || '',
+    bio: profile?.bio || '',
+    serviceType: profile?.service_type || '',
     verificationStatus: mapVerificationStatus(profile?.verification_status)
   } : null;
 

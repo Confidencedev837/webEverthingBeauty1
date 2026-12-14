@@ -1,17 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { ShieldCheck, Users, Calendar, BarChart, Settings, LogOut, CheckCircle, XCircle, FileText, Search, ArrowRight, RefreshCw, AlertCircle, User } from 'lucide-react';
-import { VerificationStatus, Agent } from '../types';
-import { getAgents, updateAgentVerification } from '../services/supabaseService';
+import { ShieldCheck, Users, Calendar, BarChart, Settings, LogOut, CheckCircle, XCircle, FileText, Search, ArrowRight, RefreshCw, AlertCircle, User, MessageSquare } from 'lucide-react';
+import { VerificationStatus, Agent, ChatThreadSummary, ChatContextTarget } from '../types';
+import { getAgents, updateAgentVerification, getChatThreadsForUser } from '../services/supabaseService';
 import { sendAgentVerificationEmail } from '../services/emailService';
+import BookingChatDrawer from '../components/BookingChatDrawer';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
 const AdminDashboard: React.FC = () => {
-  const { signOut } = useAuth();
+  const { user, currentUser, signOut } = useAuth();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'verification' | 'users' | 'analytics'>('verification');
+  const [activeTab, setActiveTab] = useState<'verification' | 'users' | 'audit' | 'analytics'>('verification');
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [auditThreads, setAuditThreads] = useState<ChatThreadSummary[]>([]);
+  const [selectedAuditTarget, setSelectedAuditTarget] = useState<ChatContextTarget | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -19,11 +22,17 @@ const AdminDashboard: React.FC = () => {
   const loadAgents = async () => {
     setLoading(true);
     setError(null);
-    const res = await getAgents();
+    const [res, threadsRes] = await Promise.all([
+      getAgents(),
+      user?.id ? getChatThreadsForUser(user.id, 'admin') : Promise.resolve({ data: [], tableAvailable: true })
+    ]);
     if (res.error) {
       setError(res.error);
     } else {
       setAgents(res.data);
+    }
+    if (threadsRes.data) {
+      setAuditThreads(threadsRes.data);
     }
     setLoading(false);
   };
@@ -95,6 +104,13 @@ const AdminDashboard: React.FC = () => {
           >
             <Users className="w-6 h-6" />
             <span className="text-sm">All Specialists ({agents.length})</span>
+          </button>
+          <button 
+            onClick={() => setActiveTab('audit')} 
+            className={`w-full flex items-center space-x-5 p-5 rounded-2xl font-bold transition-all ${activeTab === 'audit' ? 'bg-brand-interactive shadow-lg shadow-brand-interactive/30' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
+          >
+            <MessageSquare className="w-6 h-6" />
+            <span className="text-sm">Chat &amp; Escrow Audit ({auditThreads.length})</span>
           </button>
           <button 
             onClick={() => setActiveTab('analytics')} 
@@ -246,9 +262,9 @@ const AdminDashboard: React.FC = () => {
                 <div>
                   <div className="flex items-center space-x-4 mb-6">
                     {agent.image ? (
-                      <img src={agent.image} className="w-16 h-16 rounded-2xl object-cover" alt="" />
+                      <img src={agent.image} className="w-16 h-16 rounded-full aspect-square object-cover" alt={agent.name} />
                     ) : (
-                      <div className="w-16 h-16 rounded-2xl bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold">
+                      <div className="w-16 h-16 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold">
                         <User className="w-8 h-8" />
                       </div>
                     )}
@@ -288,6 +304,73 @@ const AdminDashboard: React.FC = () => {
           </div>
         )}
 
+        {activeTab === 'audit' && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl bg-brand-interactive/10 border border-brand-interactive/20 text-xs text-[#1A1A1A] dark:text-white">
+              Immutable chat transcripts and Paystack escrow payment statuses for dispute resolution. Messages cannot be edited or deleted by clients or specialists.
+            </div>
+            {auditThreads.length > 0 ? (
+              auditThreads.map((thread) => (
+                <button
+                  key={thread.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedAuditTarget({
+                      threadId: thread.id,
+                      customerId: thread.customerId,
+                      customerName: thread.customerName,
+                      customerAvatar: thread.customerAvatar,
+                      agentId: thread.agentId,
+                      agentName: thread.agentName,
+                      agentAvatar: thread.agentAvatar,
+                      serviceId: thread.lastServiceId,
+                      serviceName: thread.lastServiceName,
+                    })
+                  }
+                  className="w-full p-6 rounded-3xl bg-brand-background dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 shadow-md flex items-center justify-between gap-4 text-left cursor-pointer transition-all"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-base text-[#1A1A1A] dark:text-white">
+                        {thread.customerName} &harr; {thread.agentName}
+                      </span>
+                      {thread.lastBookingStatus && (
+                        <span className="text-[11px] px-2.5 py-0.5 rounded-lg bg-brand-interactive/10 text-brand-interactive font-bold">
+                          {thread.lastBookingStatus}
+                        </span>
+                      )}
+                      {thread.lastBookingPaymentStatus === 'paid' && (
+                        <span className="text-[11px] px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold">
+                          Paid in Escrow
+                        </span>
+                      )}
+                    </div>
+                    {thread.lastServiceName && (
+                      <p className="text-xs font-semibold text-brand-interactive">
+                        Service: {thread.lastServiceName}
+                      </p>
+                    )}
+                    <p className="text-xs text-[#6C757D] truncate max-w-2xl">
+                      Latest: {thread.lastMessagePreview}
+                    </p>
+                  </div>
+                  <span className="shrink-0 px-4 py-2 rounded-xl bg-brand-interactive text-white text-xs font-bold">
+                    Inspect Evidence
+                  </span>
+                </button>
+              ))
+            ) : (
+              <div className="bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] p-14 text-center border border-[#E9ECEF] dark:border-[#2D2D2D]">
+                <MessageSquare className="w-12 h-12 text-brand-interactive/50 mx-auto mb-3" />
+                <h3 className="text-xl font-serif font-bold mb-1">No Recorded Chat Threads Yet</h3>
+                <p className="text-sm text-[#6C757D]">
+                  Conversations between clients and specialists will appear here automatically for audit review.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {activeTab === 'analytics' && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
             <div className="p-10 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl">
@@ -305,6 +388,16 @@ const AdminDashboard: React.FC = () => {
           </div>
         )}
       </main>
+
+      <BookingChatDrawer
+        target={selectedAuditTarget}
+        isOpen={Boolean(selectedAuditTarget)}
+        onClose={() => setSelectedAuditTarget(null)}
+        currentUserId={user?.id || currentUser?.id || ''}
+        currentUserName={currentUser?.name || 'Admin'}
+        currentUserRole="ADMIN"
+        readOnly
+      />
     </div>
   );
 };

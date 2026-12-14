@@ -20,7 +20,10 @@
 
 1. **Zero Emojis Anywhere**: Never place emojis in UI copy, buttons, placeholders, toasts, emails, console logs, code comments, documentation, or Git commit messages. Use `lucide-react` SVG icons only.
 2. **Never Use `Sparkles`**: `<Sparkles />` and 4-pointed AI-star motifs are strictly forbidden across the entire app. Everything Beauty is a refined human-to-human luxury marketplace, never an AI novelty template.
-3. **Typography Taste**:
+3. **Circular Avatars & Custom Dangerous-Action Modals**:
+   - **Never** use squircles (`rounded-xl` / `rounded-2xl`) for profile pictures or avatar rings — always use `rounded-full aspect-square`.
+   - **Always** guard dangerous/destructive actions (cancelling bookings, signing out, deleting services/items) with a custom rounded confirmation popup asking `"Are you sure you want to <action>?"` with **`Go Back`** on the **left** and a colored rounded **`Yes` / `Yes, <Action>`** button on the **right** (never browser `window.confirm()`).
+4. **Typography Taste**:
    - **Never** use unnecessary `uppercase` / all-caps on headlines, subheadings, or eyebrow labels. Use natural sentence case or lowercase paired with upright `font-editorial` (`Playfair Display`, **never italic**) or `font-display-tall` (`Cormorant Garamond` upright).
    - **Never** place pulsing dots or decorative dots next to headings or eyebrow labels.
    - **Always** use **Title Case** on buttons and primary CTAs (e.g., `Explore Services`, `Book Now`, `Browse Verified Specialists`).
@@ -184,6 +187,8 @@ Loading, empty, error, and offline states. Tests for the critical paths (login s
 - Clean and restrained. Generous whitespace, one accent color, strong typographic hierarchy, few borders, soft elevation. Every element earns its place.
 - **NO EMOJIS** anywhere: not in UI, copy, placeholders, buttons, toasts, console logs, code comments, commit messages, or docs. Use icons instead.
 - **NEVER USE THE SPARKLES ICON**: The `Sparkles` icon (`<Sparkles />` or any AI-style 4-pointed sparkle star icon) is strictly and permanently forbidden across all apps. Do not use novelty or AI-generated magic wand/sparkle motifs.
+- **STRICTLY CIRCULAR PROFILE AVATARS & RINGS**: Never use squircles (`rounded-xl`, `rounded-2xl`, etc.) for profile pictures or profile picture rings. All user and specialist avatars and outer rings must be 100% circular (`rounded-full aspect-square`).
+- **CUSTOM CONFIRMATION POPUP FOR DANGEROUS ACTIONS**: Every dangerous, destructive, or irreversible action (cancelling a booking, deleting a record, signing out, rejecting/removing items, discarding critical changes) must open a custom confirmation popup modal — never native `window.confirm()`. The modal must have rounded corners (`rounded-2xl` / `rounded-3xl`), phrase the heading clearly as `"Are you sure you want to <action>?"`, place **`Go Back`** on the **left** (neutral secondary button with rounded corners), and place **`Yes` / `Yes, <Action>`** on the **right** with purposeful semantic color fill (e.g. rose/red for destructive actions, brand accent for major confirmations) and rounded corners (`rounded-xl`).
 - Icons: one consistent set only (Lucide or Phosphor), SVG, a single stroke weight and size scale, aligned to the text baseline, with accessible labels. Never mix icon sets, never use emoji as icons, never use image icons.
 - Tokens first: define color, type scale, spacing (4/8 grid), radii, shadows, motion durations and easings in one place. Never hardcode values in components. Support light and dark.
 - Avoid the generic look: no default purple-on-white gradients, no uniform card grids, no centered-everything layouts, no clip-art, no lorem ipsum.

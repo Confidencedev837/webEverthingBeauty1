@@ -31,6 +31,25 @@ function parseLagosDateTime(dateStr?: string | null, timeStr?: string | null): D
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+const VIDEO_EXT_RE = /\.(mp4|mov|webm|m4v|ogg)(\?|#|$)/i;
+
+/** Extracts the first safe static image URL from services.image_url (string or string[]), skipping video URLs. */
+function pickStaticServiceImage(raw: unknown): string | undefined {
+  const candidates: string[] = Array.isArray(raw)
+    ? raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    : typeof raw === "string" && raw.trim().length > 0
+      ? [raw.trim()]
+      : [];
+
+  for (const url of candidates) {
+    const clean = url.trim();
+    if (/^https?:\/\//i.test(clean) && !VIDEO_EXT_RE.test(clean)) {
+      return clean;
+    }
+  }
+  return undefined;
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -63,9 +82,9 @@ serve(async (req: Request) => {
         status,
         reminder_24h_sent_at,
         reminder_2h_sent_at,
-        services:service_id ( name ),
+        services:service_id ( name, image_url, category ),
         customer:customer_id ( full_name, email ),
-        agent:agent_id ( full_name )
+        agent:agent_id ( full_name, avatar_url )
       `)
       .in("status", ["confirmed", "pending"]);
 
@@ -86,9 +105,19 @@ serve(async (req: Request) => {
       if (!scheduled) continue;
 
       const diffHours = (scheduled.getTime() - nowMs) / (1000 * 60 * 60);
-      const serviceName = (Array.isArray(b.services) ? b.services[0]?.name : b.services?.name) || "Beauty Service";
-      const customerName = (Array.isArray(b.customer) ? b.customer[0]?.full_name : b.customer?.full_name) || "Client";
-      const agentName = (Array.isArray(b.agent) ? b.agent[0]?.full_name : b.agent?.full_name) || "Specialist";
+      const serviceRow = Array.isArray(b.services) ? b.services[0] : b.services;
+      const customerRow = Array.isArray(b.customer) ? b.customer[0] : b.customer;
+      const agentRow = Array.isArray(b.agent) ? b.agent[0] : b.agent;
+
+      const serviceName = serviceRow?.name || "Beauty Service";
+      const serviceCategory = serviceRow?.category || undefined;
+      const serviceImage = pickStaticServiceImage(serviceRow?.image_url);
+      const customerName = customerRow?.full_name || "Client";
+      const agentName = agentRow?.full_name || "Specialist";
+      const agentAvatar =
+        typeof agentRow?.avatar_url === "string" && /^https?:\/\//i.test(agentRow.avatar_url.trim())
+          ? agentRow.avatar_url.trim()
+          : undefined;
 
       if (!b.reminder_24h_sent_at && diffHours >= 22 && diffHours <= 26) {
         const res = await fetch(sendEmailUrl, {
@@ -101,9 +130,13 @@ serve(async (req: Request) => {
             recipientUserId: b.customer_id,
             template: "BOOKING_REMINDER",
             data: {
+              bookingId: b.id,
               customerName,
               agentName,
+              agentAvatar,
               serviceName,
+              serviceCategory,
+              serviceImage,
               date: b.date,
               time: b.time,
               address: b.address,
@@ -131,9 +164,13 @@ serve(async (req: Request) => {
             recipientUserId: b.customer_id,
             template: "BOOKING_REMINDER",
             data: {
+              bookingId: b.id,
               customerName,
               agentName,
+              agentAvatar,
               serviceName,
+              serviceCategory,
+              serviceImage,
               date: b.date,
               time: b.time,
               address: b.address,

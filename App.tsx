@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
-import { HashRouter as Router, Routes, Route, Link } from 'react-router-dom';
+import { flushSync } from 'react-dom';
+import { HashRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { ThemeMode } from './types';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
@@ -14,6 +15,7 @@ import Contact from './pages/Contact';
 import Legal from './pages/Legal';
 import FAQ from './pages/FAQ';
 import CustomerDashboard from './pages/CustomerDashboard';
+import CustomerProfile from './pages/CustomerProfile';
 import AgentDashboard from './pages/AgentDashboard';
 import AdminDashboard from './pages/AdminDashboard';
 import ResetPassword from './pages/ResetPassword';
@@ -28,6 +30,19 @@ import ScrollProgressBar from './components/ScrollProgressBar';
 import ScrollToTopButton from './components/ScrollToTopButton';
 import { Analytics } from '@vercel/analytics/react';
 import { supabase } from './lib/supabase';
+import { runThemeTransition, resolveIsDark, ThemeTransitionOrigin } from './services/themeTransition';
+
+/**
+ * Hides the marketing footer on workspace-style screens (specialist profile, dashboards, agent tools)
+ * where it only adds clutter. `/agents` (the public directory) keeps the footer.
+ */
+const FOOTER_HIDDEN_PREFIXES: readonly string[] = ['/agent/', '/agents/', '/customer/', '/admin/'];
+
+const FooterGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { pathname } = useLocation();
+  const isHidden = FOOTER_HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return isHidden ? null : <>{children}</>;
+};
 
 const App: React.FC = () => {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
@@ -91,12 +106,19 @@ const App: React.FC = () => {
     }
   }, []);
 
-  const toggleTheme = () => {
-    setThemeMode(prev => {
-      if (prev === ThemeMode.LIGHT) return ThemeMode.DARK;
-      if (prev === ThemeMode.DARK) return ThemeMode.SYSTEM;
-      return ThemeMode.LIGHT;
-    });
+  const getNextThemeMode = (current: ThemeMode): ThemeMode => {
+    if (current === ThemeMode.LIGHT) return ThemeMode.DARK;
+    if (current === ThemeMode.DARK) return ThemeMode.SYSTEM;
+    return ThemeMode.LIGHT;
+  };
+
+  const toggleTheme = (origin?: ThemeTransitionOrigin) => {
+    const nextMode = getNextThemeMode(themeMode);
+    runThemeTransition(() => {
+      // Commit state and the root class synchronously so the browser captures the new theme.
+      flushSync(() => setThemeMode(nextMode));
+      document.documentElement.classList.toggle('dark', resolveIsDark(nextMode));
+    }, origin);
   };
 
   return (
@@ -128,6 +150,7 @@ const App: React.FC = () => {
 
                     {/* New Dashboard & Service Creation Routes */}
                     <Route path="/customer/dashboard" element={<CustomerDashboard />} />
+                    <Route path="/customer/profile" element={<CustomerProfile />} />
                     <Route path="/agent/dashboard" element={<AgentDashboard />} />
                     <Route path="/agent/create-service" element={<CreateService />} />
                     <Route path="/create-service" element={<CreateService />} />
@@ -139,6 +162,7 @@ const App: React.FC = () => {
                 </ErrorBoundary>
               </main>
 
+              <FooterGate>
               <footer className="py-12 sm:py-16 md:py-20 lg:py-24 bg-brand-surface dark:bg-[#111] border-t border-[#E9ECEF] dark:border-[#2D2D2D] relative z-30">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                   {/* Main Footer Flex Container */}
@@ -211,6 +235,7 @@ const App: React.FC = () => {
                   </div>
                 </div>
               </footer>
+              </FooterGate>
               <ScrollToTopButton />
               <Analytics />
             </div>

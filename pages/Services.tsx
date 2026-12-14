@@ -1,9 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, SlidersHorizontal, MapPin, ChevronLeft, ChevronRight, ArrowUp, RefreshCw, AlertCircle, X, Compass, Tag, Heart, Bookmark } from 'lucide-react';
 import { Service, Agent } from '../types';
-import { getServices, getAgents, getFavoriteServiceIds, getLikedServiceIds } from '../services/supabaseService';
+import { getServices, getAgents, getFavoriteServiceIds, getLikedServiceIds, getCached } from '../services/supabaseService';
 import { searchServicesIntelligently } from '../services/intelligentSearch';
 import { useAuth } from '../context/AuthContext';
 import ServiceCard from '../components/ServiceCard';
@@ -23,14 +23,17 @@ const Services: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const [searchParams] = useSearchParams();
   const isViewAllExplicit = searchParams.get('all') === 'true' || searchParams.get('view') === 'all';
 
   const savedFilters = useMemo(() => getServicesFilterState(), []);
+  const initialCachedServices = useMemo(() => getCached<Service[]>('services:all'), []);
+  const initialCachedAgents = useMemo(() => getCached<Agent[]>('agents:all'), []);
 
-  const [services, setServices] = useState<Service[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [services, setServices] = useState<Service[]>(() => initialCachedServices || []);
+  const [agents, setAgents] = useState<Agent[]>(() => initialCachedAgents || []);
+  const [loading, setLoading] = useState<boolean>(() => !initialCachedServices);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(savedFilters?.search || '');
   const [selectedCategory, setSelectedCategory] = useState(savedFilters?.category || 'All');
@@ -46,6 +49,11 @@ const Services: React.FC = () => {
 
   useEffect(() => {
     const hasHighlight = location.search.includes('highlight') || location.hash.includes('service-');
+    if (navigationType === 'POP') {
+      // Browser Back / mobile swipe-back should stay on the Services catalog and restore scroll
+      clearLastServiceId();
+      return;
+    }
     if (!isViewAllExplicit && !hasHighlight) {
       const activeBookingId = getActiveBookingServiceId();
       if (activeBookingId) {
@@ -61,7 +69,7 @@ const Services: React.FC = () => {
       clearActiveBookingServiceId();
       clearLastServiceId();
     }
-  }, [isViewAllExplicit, location.search, location.hash, navigate]);
+  }, [isViewAllExplicit, location.search, location.hash, navigate, navigationType]);
 
   // Persist filter state across unmounts
   useEffect(() => {
@@ -257,8 +265,16 @@ const Services: React.FC = () => {
         {/* Filters & Search */}
         <section className="mb-6 sm:mb-8 md:mb-12 bg-brand-surface dark:bg-[#0D0D0D] pb-4">
           {/* Centered Intelligent Search Bar with live autocomplete & instant preview */}
-          <div className="mb-6 sm:mb-8 px-3 sm:px-4">
+          {/* z-40 keeps the whole search block (and its autocomplete dropdown) above the filters and cards below */}
+          <div className="relative isolate z-40 mb-6 sm:mb-8 px-3 sm:px-4">
+            {/* Soft brand-colored shapes behind the glass so the refraction has something to bend */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+              <span className="absolute -top-6 left-[10%] w-40 h-40 rounded-full bg-brand-interactive/25 blur-2xl" />
+              <span className="absolute -bottom-8 right-[8%] w-44 h-44 rounded-full bg-[#F43F5E]/20 blur-2xl" />
+              <span className="absolute top-1/2 left-[42%] -translate-y-1/2 w-14 h-14 rounded-full border-2 border-brand-accent/60" />
+            </div>
             <IntelligentSearchBar
+              variant="glass"
               value={search}
               onChange={(val) => {
                 setSearch(val);

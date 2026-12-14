@@ -24,6 +24,16 @@ export enum BookingStatus {
   CANCELLED = 'CANCELLED'
 }
 
+export type BookingPaymentStatus =
+  | 'unpaid'
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'refund_pending'
+  | 'refunded';
+
+export type BookingPayoutStatus = 'unpaid' | 'processing' | 'paid';
+
 export interface User {
   id: string;
   name: string;
@@ -33,6 +43,8 @@ export interface User {
   verificationStatus?: VerificationStatus;
   phone?: string;
   address?: string;
+  bio?: string;
+  serviceType?: string;
 }
 
 export interface ServiceGalleryItem {
@@ -59,6 +71,7 @@ export interface Service {
   agentLocation?: string;
   gallery?: ServiceGalleryItem[];
   likesCount?: number;
+  favoritesCount?: number;
   isLiked?: boolean;
   isFavorite?: boolean;
 }
@@ -103,6 +116,14 @@ export interface Booking {
   time: string;
   price: number;
   status: BookingStatus;
+  paymentStatus?: BookingPaymentStatus;
+  paymentReference?: string;
+  amountPaidKobo?: number;
+  paidAt?: string;
+  completedAt?: string;
+  payoutStatus?: BookingPayoutStatus;
+  payoutReference?: string;
+  refundReference?: string;
   address: string;
   notes?: string;
   createdAt?: string;
@@ -143,12 +164,65 @@ export interface AgentBankDetails {
   updatedAt?: string;
 }
 
+export interface PayoutWithdrawalRecord {
+  id: string;
+  reference: string;
+  amountKobo: number;
+  bankName: string;
+  accountNumberMasked: string;
+  accountName: string;
+  bookingCount: number;
+  status: 'processing' | 'success' | 'failed' | 'reversed';
+  failureReason?: string;
+  createdAt: string;
+}
+
 export interface BookingMessage {
   id: string;
-  bookingId: string;
+  threadId?: string;
+  bookingId?: string;
+  serviceId?: string;
   senderId: string;
   senderName?: string;
   senderRole: 'CUSTOMER' | 'AGENT' | 'ADMIN';
+  messageType?: 'user' | 'system';
   message: string;
+  clientMessageId?: string;
+  readAt?: string | null;
   createdAt: string;
+  deliveryState?: 'sending' | 'sent' | 'failed';
+}
+
+export interface ChatThreadSummary {
+  id: string;
+  customerId: string;
+  customerName: string;
+  customerAvatar?: string;
+  agentId: string;
+  agentName: string;
+  agentAvatar?: string;
+  agentSpecialty?: string;
+  lastServiceId?: string;
+  lastServiceName?: string;
+  lastBookingId?: string;
+  lastBookingStatus?: BookingStatus;
+  lastBookingPaymentStatus?: BookingPaymentStatus;
+  lastMessagePreview: string;
+  lastMessageSenderId?: string;
+  lastMessageAt: string;
+  unreadCount: number;
+}
+
+export interface ChatContextTarget {
+  booking?: Booking | null;
+  threadId?: string;
+  customerId?: string;
+  customerName?: string;
+  customerAvatar?: string;
+  agentId: string;
+  agentName: string;
+  agentAvatar?: string;
+  serviceId?: string;
+  serviceName?: string;
+  servicePrice?: number;
 }

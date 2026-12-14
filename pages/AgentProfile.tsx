@@ -34,7 +34,7 @@ import {
   VolumeX,
   CheckCircle2
 } from 'lucide-react';
-import { Agent, Service, VerificationStatus } from '../types';
+import { Agent, Service, VerificationStatus, UserRole } from '../types';
 import { smoothScrollTo } from '../components/SmoothScroll';
 import { formatPhoneNumberForWhatsApp } from '../services/whatsappService';
 import {
@@ -56,8 +56,9 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import BookingModal from '../components/BookingModal';
+import BookingChatDrawer from '../components/BookingChatDrawer';
 import LottieEmptyState from '../components/LottieEmptyState';
-import { setLastAgentId, clearLastAgentId, prepareAuthRedirect } from '../services/navigationState';
+import { setLastAgentId, clearLastAgentId, markPendingScrollRestore, prepareAuthRedirect } from '../services/navigationState';
 import { canonicalizeCategory, getPublicAppOrigin } from '../constants';
 import { notifyProfileViewed, notifyServiceLiked } from '../services/emailService';
 
@@ -976,6 +977,21 @@ const AgentProfile: React.FC = () => {
   const likedServices = allServices.filter((s) => likedIds.includes(s.id));
   const isAgentFollowed = agent ? myFollowingIds.includes(agent.id) : false;
   const isOwnProfile = !!user && !!agent && user.id === agent.id;
+  const [isInquiryChatOpen, setIsInquiryChatOpen] = useState(false);
+
+  const handleOpenSpecialistChat = () => {
+    if (!agent) return;
+    if (!user) {
+      showSnackbar?.('Please sign in to message this specialist.', 'info');
+      navigate(prepareAuthRedirect(`/agent/${agent.id}`));
+      return;
+    }
+    if (user.id === agent.id) {
+      navigate('/agent/dashboard');
+      return;
+    }
+    setIsInquiryChatOpen(true);
+  };
 
   const cleanHandle = agent?.name
     ? '@' + agent.name.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 16)
@@ -1023,7 +1039,10 @@ const AgentProfile: React.FC = () => {
             </button>
             <Link
               to="/agents?all=true"
-              onClick={() => clearLastAgentId()}
+              onClick={() => {
+                clearLastAgentId();
+                markPendingScrollRestore('/agents');
+              }}
               className="px-5 py-2.5 bg-brand-surface dark:bg-[#252525] rounded-xl text-xs md:text-sm font-bold text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D]"
             >
               All Specialists
@@ -1046,6 +1065,7 @@ const AgentProfile: React.FC = () => {
         <button
           onClick={() => {
             clearLastAgentId();
+            markPendingScrollRestore('/agents');
             navigate('/agents?all=true');
           }}
           aria-label="Back to all specialists"
@@ -1100,7 +1120,10 @@ const AgentProfile: React.FC = () => {
           <div className="hidden md:flex items-center gap-3 text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-6">
             <Link
               to="/agents?all=true"
-              onClick={() => clearLastAgentId()}
+              onClick={() => {
+                clearLastAgentId();
+                markPendingScrollRestore('/agents');
+              }}
               className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 dark:bg-[#1A1A1A]/90 border border-[#E6DCF2] dark:border-[#2C2438] text-sm font-bold text-[#1A1A1A] dark:text-white hover:border-brand-interactive/50 hover:text-brand-interactive shadow-sm backdrop-blur-md active:scale-95 transition-all inline-flex items-center gap-2"
             >
               <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
@@ -1191,23 +1214,15 @@ const AgentProfile: React.FC = () => {
                     <span>Book Now</span>
                   </button>
 
-                  {/* Message / Call button */}
-                  {agent.phone ? (
-                    <a
-                      href={`tel:${agent.phone}`}
-                      className="tactile-3d h-11 px-4 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive hover:text-brand-interactive shadow-sm"
-                      title="Call specialist"
-                    >
-                      <Phone className="w-4 h-4" />
-                      <span>Contact</span>
-                    </a>
-                  ) : (
+                  {/* Protected In-App Permanent Chat Button */}
+                  {!isOwnProfile && (
                     <button
-                      onClick={() => showSnackbar?.(`Message sent to ${agent.name}`, 'info')}
+                      type="button"
+                      onClick={handleOpenSpecialistChat}
                       className="tactile-3d h-11 px-4 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive hover:text-brand-interactive shadow-sm cursor-pointer"
-                      title="Send message"
+                      title={`Message ${agent.name}`}
                     >
-                      <MessageCircle className="w-4 h-4" />
+                      <MessageCircle className="w-4 h-4 text-brand-interactive" />
                       <span>Message</span>
                     </button>
                   )}
@@ -1484,22 +1499,16 @@ const AgentProfile: React.FC = () => {
                 <span>Book Now</span>
               </button>
 
-              {/* Contact / Phone with physical 3D tactile feedback */}
-              {agent.phone ? (
-                <a
-                  href={`tel:${agent.phone}`}
-                  className="tactile-3d w-12 h-12 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center justify-center shrink-0 hover:border-brand-interactive hover:text-brand-interactive shadow-sm"
-                  title="Call specialist"
-                >
-                  <Phone className="w-4 h-4" />
-                </a>
-              ) : (
+              {/* Protected In-App Permanent Chat Button (Phone) */}
+              {!isOwnProfile && (
                 <button
-                  onClick={() => showSnackbar?.(`Message sent to ${agent.name}`, 'info')}
+                  type="button"
+                  onClick={handleOpenSpecialistChat}
                   className="tactile-3d w-12 h-12 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center justify-center shrink-0 hover:border-brand-interactive hover:text-brand-interactive shadow-sm cursor-pointer"
-                  title="Send message"
+                  title={`Message ${agent.name}`}
+                  aria-label={`Message ${agent.name}`}
                 >
-                  <MessageCircle className="w-4 h-4" />
+                  <MessageCircle className="w-4 h-4 text-brand-interactive" />
                 </button>
               )}
             </div>
@@ -2102,6 +2111,32 @@ const AgentProfile: React.FC = () => {
           service={selectedServiceForBooking}
           isOpen={true}
           onClose={() => setSelectedServiceForBooking(null)}
+        />
+      )}
+
+      {/* 8. UNIFIED PERMANENT IN-APP CHAT DRAWER */}
+      {agent && (
+        <BookingChatDrawer
+          target={
+            isInquiryChatOpen && user
+              ? {
+                  agentId: agent.id,
+                  agentName: agent.name,
+                  agentAvatar: agent.image,
+                  serviceId: services[0]?.id,
+                  serviceName: services[0]?.name,
+                  servicePrice: services[0]?.price,
+                  customerId: user.id,
+                  customerName: currentUser?.name || 'Client',
+                  customerAvatar: currentUser?.avatar,
+                }
+              : null
+          }
+          isOpen={isInquiryChatOpen}
+          onClose={() => setIsInquiryChatOpen(false)}
+          currentUserId={user?.id || currentUser?.id || ''}
+          currentUserName={currentUser?.name || 'Client'}
+          currentUserRole={currentUser?.role === UserRole.ADMIN ? 'ADMIN' : 'CUSTOMER'}
         />
       )}
     </div>

@@ -158,12 +158,68 @@ export async function sendBookingStatusEmail(params: {
   });
 }
 
+/** Notifies the specialist by email when a customer cancels an active booking. */
+export async function notifySpecialistBookingCancelled(params: {
+  bookingId: string;
+  agentId: string;
+  agentName: string;
+  customerName: string;
+  serviceName: string;
+  date: string;
+  time: string;
+}): Promise<void> {
+  if (!params.agentId) return;
+  await dispatchEmailEdge({
+    recipientUserId: params.agentId,
+    template: 'BOOKING_STATUS_UPDATE',
+    data: {
+      bookingId: params.bookingId,
+      status: BookingStatus.CANCELLED,
+      customerName: params.customerName,
+      agentName: params.agentName,
+      serviceName: params.serviceName,
+      date: params.date,
+      time: params.time,
+    },
+  });
+}
+
+/** Notifies the specialist by email when a customer reschedules a booking to a new date/time. */
+export async function notifySpecialistBookingRescheduled(params: {
+  bookingId: string;
+  agentId: string;
+  agentName: string;
+  customerName: string;
+  serviceName: string;
+  newDate: string;
+  newTime: string;
+}): Promise<void> {
+  if (!params.agentId) return;
+  await dispatchEmailEdge({
+    recipientUserId: params.agentId,
+    template: 'BOOKING_STATUS_UPDATE',
+    data: {
+      bookingId: params.bookingId,
+      status: BookingStatus.PENDING,
+      customerName: params.customerName,
+      agentName: params.agentName,
+      serviceName: `${params.serviceName} (Rescheduled)`,
+      date: params.newDate,
+      time: params.newTime,
+    },
+  });
+}
+
 export async function sendBookingReminderEmail(params: {
+  bookingId?: string;
   customerId?: string;
   customerEmail?: string | null;
   customerName: string;
   agentName: string;
+  agentAvatar?: string;
   serviceName: string;
+  serviceCategory?: string;
+  serviceImage?: string;
   date: string;
   time: string;
   address: string;
@@ -174,9 +230,13 @@ export async function sendBookingReminderEmail(params: {
     recipientUserId: params.customerId,
     template: 'BOOKING_REMINDER',
     data: {
+      bookingId: params.bookingId,
       customerName: params.customerName,
       agentName: params.agentName,
+      agentAvatar: params.agentAvatar,
       serviceName: params.serviceName,
+      serviceCategory: params.serviceCategory,
+      serviceImage: params.serviceImage,
       date: params.date,
       time: params.time,
       address: params.address,

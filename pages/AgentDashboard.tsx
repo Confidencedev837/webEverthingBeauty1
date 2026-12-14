@@ -64,7 +64,10 @@ import {
   Booking,
   Review,
   AgentAvailability,
-  AgentBankDetails
+  AgentBankDetails,
+  ChatThreadSummary,
+  ChatContextTarget,
+  PayoutWithdrawalRecord
 } from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -77,8 +80,16 @@ import {
   getAgentBankDetails,
   updateAgentBankDetails,
   getReviewsForAgent,
+  getChatThreadsForUser,
+  getAgentWithdrawals,
+  parseBookingChat,
   AgentBankSecurityStatus
 } from '../services/supabaseService';
+import {
+  requestAgentWithdrawal,
+  unlockBookingRefundOnDecline
+} from '../services/paymentService';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import CreateServiceModal from '../components/agent/CreateServiceModal';
 import ServiceShareModal from '../components/agent/ServiceShareModal';
@@ -100,14 +111,15 @@ const DAYS_OF_WEEK = [
 ];
 
 const NIGERIAN_BANKS = [
+  'PalmPay',
+  'OPay Digital Services',
+  'Moniepoint Microfinance Bank',
+  'Kuda Bank',
   'Access Bank',
   'Guaranty Trust Bank (GTBank)',
   'Zenith Bank',
   'First Bank of Nigeria',
   'United Bank for Africa (UBA)',
-  'Kuda Bank',
-  'Moniepoint Microfinance Bank',
-  'OPay Digital Services',
   'Stanbic IBTC Bank',
   'Fidelity Bank',
   'First City Monument Bank (FCMB)',
@@ -117,6 +129,19 @@ const NIGERIAN_BANKS = [
   'Polaris Bank',
   'Providus Bank'
 ];
+
+const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+
+function formatUnlockRemaining(completedAt?: string, nowMs: number = Date.now()): string {
+  if (!completedAt) return '2h hold';
+  const unlockAt = new Date(completedAt).getTime() + TWO_HOURS_MS;
+  const diffMs = unlockAt - nowMs;
+  if (diffMs <= 0) return 'Unlocked';
+  const totalMins = Math.ceil(diffMs / 60000);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return hrs > 0 ? `${hrs}h ${mins}m left` : `${mins}m left`;
+}
 
 const springTransition = {
   type: 'spring' as const,
@@ -208,10 +233,11 @@ const AgentDashboard: React.FC = () => {
   const { showSnackbar } = useSnackbar();
 
   // Navigation tab
-  const [view, setView] = useState<'overview' | 'bookings' | 'availability' | 'services' | 'payouts' | 'reviews' | 'profile'>(() => {
+  const [view, setView] = useState<'overview' | 'bookings' | 'messages' | 'availability' | 'services' | 'payouts' | 'reviews' | 'profile'>(() => {
     const tabParam = searchParams.get('tab');
     if (tabParam === 'profile') return 'profile';
     if (tabParam === 'bookings') return 'bookings';
+    if (tabParam === 'messages') return 'messages';
     if (tabParam === 'availability') return 'availability';
     if (tabParam === 'payouts') return 'payouts';
     if (tabParam === 'services') return 'services';
@@ -292,6 +318,8 @@ const AgentDashboard: React.FC = () => {
 
   // Chat Drawer state
   const [activeChatBooking, setActiveChatBooking] = useState<Booking | null>(null);
+  const [activeChatTarget, setActiveChatTarget] = useState<ChatContextTarget | null>(null);
+  const [chatThreads, setChatThreads] = useState<ChatThreadSummary[]>([]);
 
   // Core Data State (100% live Supabase)
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -325,6 +353,15 @@ const AgentDashboard: React.FC = () => {
   });
   const [savingBank, setSavingBank] = useState(false);
   const [bankError, setBankError] = useState<string | null>(null);
+  const [withdrawals, setWithdrawals] = useState<PayoutWithdrawalRecord[]>([]);
+  const [isWithdrawConfirmOpen, setIsWithdrawConfirmOpen] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const agentId = user?.id;
@@ -332,7 +369,7 @@ const AgentDashboard: React.FC = () => {
   // Sync tab from query param if changed
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam && ['overview', 'bookings', 'availability', 'services', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
+    if (tabParam && ['overview', 'bookings', 'messages', 'availability', 'services', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
       setView(tabParam as any);
     }
   }, [searchParams]);
@@ -343,9 +380,10 @@ const AgentDashboard: React.FC = () => {
 
     try {
       // 1. FAST CORE DATA (Only this agent's bookings and services)
-      const [bookingsRes, myServicesRes] = await Promise.all([
+      const [bookingsRes, myServicesRes, threadsRes] = await Promise.all([
         getBookingsForUser(agentId, 'agent', false),
-        getServicesByAgentId(agentId, false)
+        getServicesByAgentId(agentId, false),
+        getChatThreadsForUser(agentId, 'agent')
       ]);
 
       if (bookingsRes.data) {
@@ -354,15 +392,19 @@ const AgentDashboard: React.FC = () => {
       if (myServicesRes.data) {
         setServices(myServicesRes.data);
       }
+      if (threadsRes.data) {
+        setChatThreads(threadsRes.data);
+      }
 
       // Immediately lift loading screen so overview and KPIs appear in milliseconds!
       setLoading(false);
 
       // 2. SECONDARY PREFERENCES & SECURITY IN BACKGROUND (Non-blocking)
-      const [availData, bankSec, agentReviews] = await Promise.all([
+      const [availData, bankSec, agentReviews, agentWithdrawals] = await Promise.all([
         getAgentAvailability(agentId),
         getAgentBankDetails(agentId, user?.created_at),
-        getReviewsForAgent(agentId)
+        getReviewsForAgent(agentId),
+        getAgentWithdrawals(agentId)
       ]);
 
       setAvailability(availData);
@@ -371,6 +413,7 @@ const AgentDashboard: React.FC = () => {
         setBankForm(bankSec.details);
       }
       setReviews(agentReviews);
+      setWithdrawals(agentWithdrawals);
     } catch (err) {
       console.error('Error loading agent dashboard data:', err);
     } finally {
@@ -384,15 +427,64 @@ const AgentDashboard: React.FC = () => {
     } else if (user) {
       loadData();
     }
+
+    const onChatUpdated = () => {
+      if (user?.id) {
+        getChatThreadsForUser(user.id, 'agent').then((res) => {
+          if (res.data) setChatThreads(res.data);
+        });
+      }
+    };
+    window.addEventListener('eb:chat-updated', onChatUpdated);
+    return () => window.removeEventListener('eb:chat-updated', onChatUpdated);
   }, [user, authLoading]);
+
+  const unreadChatTotal = useMemo(
+    () => chatThreads.reduce((sum, t) => sum + (t.unreadCount || 0), 0),
+    [chatThreads]
+  );
 
   // Status transitions
   const handleStatusChange = async (bookingId: string, newStatus: BookingStatus) => {
     const targetBooking = bookings.find(b => b.id === bookingId);
+    const nowIso = new Date().toISOString();
     const ok = await updateBookingStatus(bookingId, newStatus);
     if (ok) {
-      setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b));
-      showSnackbar(`Appointment status updated to ${newStatus}`, 'success');
+      // If specialist declined a PAID booking, immediately unlock the client's instant escrow refund
+      const wasPaidDecline =
+        newStatus === BookingStatus.CANCELLED && targetBooking?.paymentStatus === 'paid';
+      if (wasPaidDecline) {
+        void unlockBookingRefundOnDecline(bookingId);
+      }
+
+      setBookings(prev =>
+        prev.map(b =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: newStatus,
+                completedAt: newStatus === BookingStatus.COMPLETED ? nowIso : b.completedAt,
+                paymentStatus: wasPaidDecline ? 'refund_pending' : b.paymentStatus,
+              }
+            : b
+        )
+      );
+
+      if (newStatus === BookingStatus.COMPLETED) {
+        showSnackbar(
+          targetBooking?.paymentStatus === 'paid'
+            ? 'Session completed! Your escrow payout unlocks for withdrawal in 2 hours.'
+            : 'Session marked completed.',
+          'success'
+        );
+      } else if (wasPaidDecline) {
+        showSnackbar(
+          'Booking declined. Client escrow payment has been unlocked for instant bank refund.',
+          'info'
+        );
+      } else {
+        showSnackbar(`Appointment status updated to ${newStatus}`, 'success');
+      }
 
       // Dispatch real-time WhatsApp alert to client
       if (targetBooking) {
@@ -494,6 +586,61 @@ const AgentDashboard: React.FC = () => {
   const completedBookings = bookings.filter(b => b.status === BookingStatus.COMPLETED);
   const totalRevenue = completedBookings.reduce((sum, b) => sum + (b.price || 0), 0);
 
+  // 2-hour post-completion manual withdrawal buckets (never automatic on completion)
+  const payoutBuckets = useMemo(() => {
+    let availableNgn = 0;
+    let availableCount = 0;
+    let coolingNgn = 0;
+    const coolingItems: Array<{ id: string; serviceName: string; price: number; remaining: string }> = [];
+    let paidOutNgn = 0;
+
+    for (const b of completedBookings) {
+      if (b.paymentStatus !== 'paid') continue;
+      const amtNgn =
+        typeof b.amountPaidKobo === 'number' && b.amountPaidKobo > 0
+          ? Math.round(b.amountPaidKobo / 100)
+          : b.price || 0;
+
+      if (b.payoutStatus === 'paid' || b.payoutStatus === 'processing') {
+        paidOutNgn += amtNgn;
+        continue;
+      }
+
+      const completedMs = b.completedAt ? new Date(b.completedAt).getTime() : 0;
+      if (completedMs > 0 && nowTick - completedMs >= TWO_HOURS_MS) {
+        availableNgn += amtNgn;
+        availableCount += 1;
+      } else if (completedMs > 0) {
+        coolingNgn += amtNgn;
+        coolingItems.push({
+          id: b.id,
+          serviceName: b.serviceName,
+          price: amtNgn,
+          remaining: formatUnlockRemaining(b.completedAt, nowTick),
+        });
+      }
+    }
+
+    return { availableNgn, availableCount, coolingNgn, coolingItems, paidOutNgn };
+  }, [completedBookings, nowTick]);
+
+  const handleConfirmWithdrawal = async () => {
+    setWithdrawing(true);
+    const res = await requestAgentWithdrawal();
+    setWithdrawing(false);
+    setIsWithdrawConfirmOpen(false);
+
+    if (res.success) {
+      showSnackbar(
+        `Withdrawal of ₦${(res.amountNgn || payoutBuckets.availableNgn).toLocaleString()} sent to ${res.bankName || bankForm.bankName} (${res.maskedAccount || ''})!`,
+        'success'
+      );
+      void loadData();
+    } else {
+      showSnackbar(res.error || 'Could not process withdrawal right now.', 'error');
+    }
+  };
+
   const averageRating = services.length > 0
     ? (services.reduce((sum, s) => sum + (s.rating || 0), 0) / services.length).toFixed(1)
     : '0.0';
@@ -580,6 +727,20 @@ const AgentDashboard: React.FC = () => {
                 onClick={() => { setView('bookings'); setIsMobileMenuOpen(false); }}
               />
               <SidebarItem
+                icon={<MessageSquare />}
+                label="Client Messages"
+                badge={
+                  unreadChatTotal > 0
+                    ? `${unreadChatTotal} new`
+                    : chatThreads.length > 0
+                      ? `${chatThreads.length}`
+                      : undefined
+                }
+                badgeColor={unreadChatTotal > 0 ? 'bg-rose-500 text-white' : undefined}
+                active={view === 'messages'}
+                onClick={() => { setView('messages'); setIsMobileMenuOpen(false); }}
+              />
+              <SidebarItem
                 icon={<Clock />}
                 label="Working Hours & Days"
                 active={view === 'availability'}
@@ -642,6 +803,7 @@ const AgentDashboard: React.FC = () => {
                   />
                 )}
                 {view === 'bookings' && 'Appointments Pipeline'}
+                {view === 'messages' && 'Client Inquiries & Booking Chats'}
                 {view === 'availability' && 'Working Hours & Schedule'}
                 {view === 'services' && 'Services Catalog'}
                 {view === 'payouts' && 'Bank Payouts & Security'}
@@ -883,6 +1045,123 @@ const AgentDashboard: React.FC = () => {
                 </div>
               )}
 
+              {/* TAB 2B: PERMANENT CLIENT MESSAGES INBOX (PRE-BOOKING INQUIRIES & BOOKINGS) */}
+              {view === 'messages' && (
+                <div className="max-w-4xl space-y-4">
+                  <div className="p-4 rounded-2xl bg-brand-interactive/[0.07] border border-brand-interactive/15 flex items-start gap-3">
+                    <ShieldCheck className="w-5 h-5 text-brand-interactive shrink-0 mt-0.5" />
+                    <p className="text-xs text-[#4A4458] dark:text-[#C5BFD4] leading-relaxed">
+                      Every pre-booking client question and appointment conversation is stored permanently on Everything Beauty as official booking evidence. Reply promptly to turn inquiries into paid bookings.
+                    </p>
+                  </div>
+
+                  {chatThreads.length > 0 ? (
+                    <div className="space-y-3">
+                      {chatThreads.map((thread) => {
+                        const linkedBooking = thread.lastBookingId
+                          ? bookings.find((b) => b.id === thread.lastBookingId)
+                          : undefined;
+
+                        return (
+                          <button
+                            key={thread.id}
+                            type="button"
+                            onClick={() =>
+                              setActiveChatTarget({
+                                threadId: thread.id,
+                                booking: linkedBooking || null,
+                                customerId: thread.customerId,
+                                customerName: thread.customerName,
+                                customerAvatar: thread.customerAvatar,
+                                agentId: thread.agentId,
+                                agentName: thread.agentName,
+                                agentAvatar: thread.agentAvatar,
+                                serviceId: thread.lastServiceId,
+                                serviceName: thread.lastServiceName,
+                              })
+                            }
+                            className="w-full p-4 sm:p-5 rounded-3xl bg-brand-background dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/45 shadow-sm flex items-center justify-between gap-4 text-left transition-all cursor-pointer"
+                          >
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              {thread.customerAvatar ? (
+                                <img
+                                  src={thread.customerAvatar}
+                                  alt={thread.customerName}
+                                  className="w-12 h-12 rounded-full aspect-square object-cover shrink-0 border border-brand-interactive/20"
+                                />
+                              ) : (
+                                <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive font-bold text-base flex items-center justify-center shrink-0">
+                                  {thread.customerName.charAt(0).toUpperCase()}
+                                </div>
+                              )}
+
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-sm sm:text-base text-[#1A1A1A] dark:text-white truncate">
+                                    {thread.customerName}
+                                  </span>
+                                  {thread.lastBookingStatus ? (
+                                    <span className="text-[11px] px-2 py-0.5 rounded-lg bg-brand-interactive/10 text-brand-interactive font-bold">
+                                      {thread.lastBookingStatus}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] px-2 py-0.5 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold">
+                                      Pre-booking inquiry
+                                    </span>
+                                  )}
+                                  {thread.lastBookingPaymentStatus === 'paid' && (
+                                    <span className="text-[11px] px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-semibold">
+                                      Paid in Escrow
+                                    </span>
+                                  )}
+                                  {thread.unreadCount > 0 && (
+                                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold">
+                                      {thread.unreadCount} unread
+                                    </span>
+                                  )}
+                                </div>
+
+                                {thread.lastServiceName && (
+                                  <p className="text-xs font-semibold text-brand-interactive truncate mt-0.5">
+                                    {thread.lastServiceName}
+                                  </p>
+                                )}
+                                <p className="text-xs text-[#6C757D] dark:text-[#A0AEC0] truncate mt-0.5 max-w-xl">
+                                  {thread.lastMessagePreview}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0 space-y-1">
+                              <span className="text-[11px] text-[#6C757D] block">
+                                {new Date(thread.lastMessageAt).toLocaleDateString('en-NG', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </span>
+                              <span className="text-xs font-bold text-brand-interactive inline-flex items-center gap-1">
+                                <span>Reply</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-12 sm:p-16 text-center text-[#6C757D] bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
+                      <MessageSquare className="w-10 h-10 text-brand-interactive/50 mx-auto mb-3" />
+                      <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">
+                        No Client Messages Yet
+                      </h4>
+                      <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
+                        When prospective or booked clients message you from your profile or service listings, their conversations appear here permanently.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* TAB 3: AVAILABILITY & WORKING HOURS */}
               {view === 'availability' && (
                 <div className="max-w-3xl space-y-8">
@@ -1029,6 +1308,44 @@ const AgentDashboard: React.FC = () => {
                       </motion.button>
                     </div>
                   </form>
+
+                  {/* Recent Withdrawal Ledger */}
+                  {withdrawals.length > 0 && (
+                    <div className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-4">
+                      <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">
+                        Recent Withdrawals
+                      </h3>
+                      <div className="divide-y divide-[#E9ECEF] dark:divide-[#2D2D2D]">
+                        {withdrawals.map((w) => (
+                          <div key={w.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                            <div>
+                              <p className="font-bold text-sm text-[#1A1A1A] dark:text-white tabular-nums">
+                                ₦{Math.round(w.amountKobo / 100).toLocaleString()}
+                              </p>
+                              <p className="text-[#6C757D]">
+                                {w.bankName} ({w.accountNumberMasked}) ·{' '}
+                                {new Date(w.createdAt).toLocaleDateString('en-NG', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2.5 py-1 rounded-lg font-bold ${
+                                w.status === 'success'
+                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                  : w.status === 'failed' || w.status === 'reversed'
+                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {w.status === 'success' ? 'Sent' : w.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1134,9 +1451,88 @@ const AgentDashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* TAB 5: PAYOUTS & BANK SETUP WITH 20-DAY RULE */}
+              {/* TAB 5: PAYOUTS & BANK SETUP WITH 2-HOUR COMPLETION HOLD & 20-DAY RULE */}
               {view === 'payouts' && (
                 <div className="max-w-2xl space-y-8">
+                  {/* Manual Withdrawal Balance Card (Unlocks 2 Hours After Service Completion) */}
+                  <div className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <span className="text-xs font-bold text-brand-interactive block mb-1">
+                          Available to withdraw (2h+ post-completion)
+                        </span>
+                        <div className="text-3xl sm:text-4xl font-serif font-black text-[#1A1A1A] dark:text-white tabular-nums">
+                          ₦{payoutBuckets.availableNgn.toLocaleString()}
+                        </div>
+                        <p className="text-xs text-[#6C757D] mt-1">
+                          {payoutBuckets.availableCount}{' '}
+                          {payoutBuckets.availableCount === 1 ? 'completed session' : 'completed sessions'} ready for payout
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={
+                          payoutBuckets.availableNgn <= 0 ||
+                          bankStatus.isLocked ||
+                          bankForm.accountNumber.trim().length !== 10 ||
+                          withdrawing
+                        }
+                        onClick={() => setIsWithdrawConfirmOpen(true)}
+                        className="min-h-[48px] px-6 py-3.5 rounded-2xl bg-gradient-to-r from-[#6C35A6] to-[#4E217D] hover:from-[#783CB7] hover:to-[#59268E] text-white text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/25 active:scale-95 disabled:opacity-40 transition-all cursor-pointer shrink-0"
+                      >
+                        Withdraw to Bank
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-4 border-t border-[#E9ECEF] dark:border-[#2D2D2D]">
+                      <div className="p-4 rounded-2xl bg-amber-500/[0.08] border border-amber-500/20">
+                        <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
+                          In 2-hour completion hold
+                        </span>
+                        <div className="text-xl font-black text-amber-700 dark:text-amber-300 tabular-nums mt-1">
+                          ₦{payoutBuckets.coolingNgn.toLocaleString()}
+                        </div>
+                        <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80 mt-1">
+                          Unlocks automatically 2 hours after marking completed
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-emerald-500/[0.08] border border-emerald-500/20">
+                        <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 block">
+                          Withdrawn to bank
+                        </span>
+                        <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-1">
+                          ₦{payoutBuckets.paidOutNgn.toLocaleString()}
+                        </div>
+                        <p className="text-[11px] text-emerald-800/80 dark:text-emerald-200/80 mt-1">
+                          Disbursed via NIBSS NIP bank transfer
+                        </p>
+                      </div>
+                    </div>
+
+                    {payoutBuckets.coolingItems.length > 0 && (
+                      <div className="space-y-2 pt-2">
+                        <p className="text-xs font-bold text-[#1A1A1A] dark:text-white">
+                          Sessions currently in 2-hour window
+                        </p>
+                        {payoutBuckets.coolingItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="px-3.5 py-2.5 rounded-xl bg-brand-surface dark:bg-white/[0.04] flex items-center justify-between text-xs"
+                          >
+                            <span className="font-semibold text-[#1A1A1A] dark:text-white truncate">
+                              {item.serviceName} · ₦{item.price.toLocaleString()}
+                            </span>
+                            <span className="font-bold text-amber-600 dark:text-amber-400 shrink-0 ml-3 tabular-nums">
+                              {item.remaining}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   {/* 20-Day Security Status Banner */}
                   {bankStatus.isLocked ? (
                     <div className="p-6 sm:p-8 bg-amber-500/10 border-2 border-amber-500/30 rounded-[2.5rem] shadow-xl relative overflow-hidden">
@@ -1299,6 +1695,44 @@ const AgentDashboard: React.FC = () => {
                       </motion.button>
                     </div>
                   </form>
+
+                  {/* Recent Withdrawal Ledger */}
+                  {withdrawals.length > 0 && (
+                    <div className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-4">
+                      <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">
+                        Recent Withdrawals
+                      </h3>
+                      <div className="divide-y divide-[#E9ECEF] dark:divide-[#2D2D2D]">
+                        {withdrawals.map((w) => (
+                          <div key={w.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                            <div>
+                              <p className="font-bold text-sm text-[#1A1A1A] dark:text-white tabular-nums">
+                                ₦{Math.round(w.amountKobo / 100).toLocaleString()}
+                              </p>
+                              <p className="text-[#6C757D]">
+                                {w.bankName} ({w.accountNumberMasked}) ·{' '}
+                                {new Date(w.createdAt).toLocaleDateString('en-NG', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2.5 py-1 rounded-lg font-bold ${
+                                w.status === 'success'
+                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                  : w.status === 'failed' || w.status === 'reversed'
+                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {w.status === 'success' ? 'Sent' : w.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1320,9 +1754,9 @@ const AgentDashboard: React.FC = () => {
                             <div className="flex items-center justify-between mb-3">
                               <div className="flex items-center space-x-3">
                                 {r.userAvatar ? (
-                                  <img src={r.userAvatar} className="w-10 h-10 rounded-2xl object-cover" alt="" />
+                                  <img src={r.userAvatar} className="w-10 h-10 rounded-full aspect-square object-cover" alt={r.userName} />
                                 ) : (
-                                  <div className="w-10 h-10 rounded-2xl bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-xs">
+                                  <div className="w-10 h-10 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-xs">
                                     {r.userName.charAt(0)}
                                   </div>
                                 )}
@@ -1409,11 +1843,30 @@ const AgentDashboard: React.FC = () => {
           onClose={() => setIsShareModalOpen(false)}
         />
 
-        {/* DRAWER: In-App Monitored Chat */}
+        {/* MODAL 4: Custom Confirmation Popup for Withdrawal */}
+        <ConfirmActionModal
+          isOpen={isWithdrawConfirmOpen}
+          question={`Are you sure you want to withdraw ₦${payoutBuckets.availableNgn.toLocaleString()} to your bank account?`}
+          description={`Funds will be sent via NIBSS transfer to ${bankForm.bankName} (${
+            bankForm.accountNumber ? `******${bankForm.accountNumber.slice(-4)}` : 'your saved NUBAN'
+          }).`}
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Withdraw"
+          tone="brand"
+          isLoading={withdrawing}
+          onClose={() => setIsWithdrawConfirmOpen(false)}
+          onConfirm={() => void handleConfirmWithdrawal()}
+        />
+
+        {/* DRAWER: In-App Monitored Permanent Chat */}
         <BookingChatDrawer
           booking={activeChatBooking}
-          isOpen={!!activeChatBooking}
-          onClose={() => setActiveChatBooking(null)}
+          target={activeChatTarget}
+          isOpen={Boolean(activeChatBooking || activeChatTarget)}
+          onClose={() => {
+            setActiveChatBooking(null);
+            setActiveChatTarget(null);
+          }}
           currentUserId={agentId || ''}
           currentUserName={currentUser?.name || 'Specialist'}
           currentUserRole="AGENT"
@@ -1787,7 +2240,7 @@ function extractDispatchNavigation(rawNotes?: string, rawAddress?: string): {
   maskedArea: string;
   directionsUrl: string | null;
 } {
-  const notes = rawNotes || '';
+  const { userNotes: notes } = parseBookingChat(rawNotes || '');
   const gpsMatch = notes.match(/GPS Pin:\s*\(\s*([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)(?:[^)]*)\)/i);
   const coords = gpsMatch
     ? { lat: Number(gpsMatch[1]), lng: Number(gpsMatch[2]) }
@@ -1846,9 +2299,9 @@ const BookingCard: React.FC<{
       className="bg-brand-background dark:bg-[#1A1A1A] p-5 sm:p-6 rounded-[2rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-lg flex flex-col md:flex-row items-center gap-5 group hover:border-brand-interactive/30 transition-all"
     >
       {booking.customerAvatar ? (
-        <img src={booking.customerAvatar} className="w-14 h-14 rounded-2xl object-cover shrink-0 shadow-sm" alt="" />
+        <img src={booking.customerAvatar} className="w-14 h-14 rounded-full aspect-square object-cover shrink-0 shadow-sm" alt={booking.customerName} />
       ) : (
-        <div className="w-14 h-14 rounded-2xl bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-lg shrink-0">
+        <div className="w-14 h-14 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-lg shrink-0">
           <User className="w-7 h-7" />
         </div>
       )}
@@ -1856,10 +2309,20 @@ const BookingCard: React.FC<{
       <div className="flex-grow text-center md:text-left space-y-2">
         <div className="flex flex-col md:flex-row md:items-center gap-2">
           <h4 className="font-bold text-base sm:text-lg text-[#1A1A1A] dark:text-white">{booking.customerName}</h4>
-          <div className="flex items-center justify-center md:justify-start gap-2">
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
             <span className="text-[10px] bg-gray-100 dark:bg-white/10 px-2.5 py-0.5 rounded-lg text-gray-500 font-bold">
               #{booking.id.slice(0, 8)}
             </span>
+            {booking.paymentStatus === 'paid' ? (
+              <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold">
+                <ShieldCheck className="w-3 h-3" />
+                <span>Paid in Escrow</span>
+              </span>
+            ) : booking.status !== BookingStatus.CANCELLED ? (
+              <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
+                <span>Awaiting Client Payment</span>
+              </span>
+            ) : null}
             {canViewExactDetails && booking.customerPhone && (
               <a
                 href={`tel:${booking.customerPhone}`}

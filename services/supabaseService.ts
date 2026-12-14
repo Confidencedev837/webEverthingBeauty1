@@ -6,11 +6,15 @@ import {
   Booking,
   Review,
   BookingStatus,
+  BookingPaymentStatus,
+  BookingPayoutStatus,
   VerificationStatus,
   ServiceGalleryItem,
   AgentAvailability,
   AgentBankDetails,
-  BookingMessage
+  BookingMessage,
+  ChatThreadSummary,
+  PayoutWithdrawalRecord
 } from '../types';
 
 export function isVideoUrl(url: string | null | undefined): boolean {
@@ -30,6 +34,40 @@ export function mapBookingStatus(status: string | null | undefined): BookingStat
     case 'pending':
     default:
       return BookingStatus.PENDING;
+  }
+}
+
+export function mapPaymentStatus(
+  status: string | null | undefined,
+  paymentReference?: string | null
+): BookingPaymentStatus {
+  switch (status?.toLowerCase()) {
+    case 'paid':
+    case 'success':
+      return 'paid';
+    case 'refund_pending':
+      return 'refund_pending';
+    case 'refunded':
+      return 'refunded';
+    case 'failed':
+      return 'failed';
+    case 'pending':
+      return paymentReference ? 'pending' : 'unpaid';
+    case 'unpaid':
+    default:
+      return 'unpaid';
+  }
+}
+
+export function mapPayoutStatus(status: string | null | undefined): BookingPayoutStatus {
+  switch (status?.toLowerCase()) {
+    case 'paid':
+      return 'paid';
+    case 'processing':
+      return 'processing';
+    case 'unpaid':
+    default:
+      return 'unpaid';
   }
 }
 
@@ -783,48 +821,60 @@ export async function getBookingsForUser(userId: string, role: 'customer' | 'age
     }
 
     return await withInFlight(CACHE_KEY, async () => {
-      let query = supabase
-        .from('bookings')
-        .select(`
-          id,
-          customer_id,
-          service_id,
-          agent_id,
-          date,
-          time,
-          status,
-          address,
-          total_amount,
-          customer_notes,
-          created_at,
-          services:service_id (
+      const buildBookingsQuery = (includeExtendedPaymentCols: boolean) => {
+        const paymentCols = includeExtendedPaymentCols
+          ? 'payment_status, payment_reference, amount_paid_kobo, paid_at, completed_at, payout_status, payout_reference, refund_reference,'
+          : 'payment_status,';
+        let q = supabase
+          .from('bookings')
+          .select(`
             id,
-            name,
-            price,
-            image_url
-          ),
-          customer:customer_id (
-            id,
-            full_name,
-            avatar_url,
-            phone
-          ),
-          agent:agent_id (
-            id,
-            full_name,
-            avatar_url,
-            phone
-          )
-        `)
-        .order('created_at', { ascending: false });
+            customer_id,
+            service_id,
+            agent_id,
+            date,
+            time,
+            status,
+            ${paymentCols}
+            address,
+            total_amount,
+            customer_notes,
+            created_at,
+            services:service_id (
+              id,
+              name,
+              price,
+              image_url
+            ),
+            customer:customer_id (
+              id,
+              full_name,
+              avatar_url,
+              phone
+            ),
+            agent:agent_id (
+              id,
+              full_name,
+              avatar_url,
+              phone
+            )
+          `)
+          .order('created_at', { ascending: false });
 
-      if (role === 'customer') {
-        query = query.eq('customer_id', userId);
-      } else if (role === 'agent') {
-        query = query.eq('agent_id', userId);
+        if (role === 'customer') {
+          q = q.eq('customer_id', userId);
+        } else if (role === 'agent') {
+          q = q.eq('agent_id', userId);
+        }
+        return q;
+      };
+
+      let { data, error } = await buildBookingsQuery(true);
+      if (error && /payment_reference|amount_paid_kobo|paid_at|completed_at|payout_status|column/i.test(error.message)) {
+        const retry = await buildBookingsQuery(false);
+        data = retry.data;
+        error = retry.error;
       }
-
-      const { data, error } = await query;
 
       if (error) {
         console.error('Database query error [bookings]:', error.message);
@@ -860,6 +910,14 @@ export async function getBookingsForUser(userId: string, role: 'customer' | 'age
           time: b.time || '',
           price: Number(b.total_amount || s?.price || 0),
           status: mapBookingStatus(b.status),
+          paymentStatus: mapPaymentStatus(b.payment_status, b.payment_reference),
+          paymentReference: b.payment_reference || undefined,
+          amountPaidKobo: typeof b.amount_paid_kobo === 'number' ? b.amount_paid_kobo : undefined,
+          paidAt: b.paid_at || undefined,
+          completedAt: b.completed_at || undefined,
+          payoutStatus: mapPayoutStatus(b.payout_status),
+          payoutReference: b.payout_reference || undefined,
+          refundReference: b.refund_reference || undefined,
           address: b.address || '',
           notes: b.customer_notes || '',
           createdAt: b.created_at
@@ -886,6 +944,16 @@ export async function createBooking(payload: {
   totalAmount: number;
 }): Promise<{ success: boolean; data?: any; error?: string }> {
   try {
+    if (payload.agentId && payload.date && payload.time) {
+      const takenSlots = await getBookedSlots(payload.agentId, payload.date);
+      if (takenSlots.includes(payload.time)) {
+        return {
+          success: false,
+          error: 'That arrival slot was just reserved. Please pick another open time.'
+        };
+      }
+    }
+
     const { data, error } = await supabase
       .from('bookings')
       .insert({
@@ -896,9 +964,9 @@ export async function createBooking(payload: {
         time: payload.time,
         address: payload.address,
         customer_notes: payload.customerNotes || '',
-        total_amount: payload.totalAmount,
+        total_amount: Math.round(Number(payload.totalAmount) || 0),
         status: 'pending',
-        payment_status: 'pending',
+        payment_status: 'unpaid',
         currency: 'NGN'
       })
       .select()
@@ -907,6 +975,16 @@ export async function createBooking(payload: {
     if (error) {
       console.error('createBooking error:', error.message);
       return { success: false, error: error.message };
+    }
+
+    // Link booking into the permanent unified Customer <-> Specialist chat thread
+    if (data?.id && payload.customerId && payload.agentId && payload.customerId !== payload.agentId) {
+      void ensureChatThread({
+        customerId: payload.customerId,
+        agentId: payload.agentId,
+        serviceId: payload.serviceId,
+        bookingId: data.id
+      });
     }
 
     // Invalidate bookings & metrics caches
@@ -923,10 +1001,27 @@ export async function createBooking(payload: {
 export async function updateBookingStatus(bookingId: string, status: BookingStatus): Promise<boolean> {
   try {
     const dbStatus = status.toLowerCase();
-    const { error } = await supabase
+    const nowIso = new Date().toISOString();
+    const updatePayload: Record<string, any> = {
+      status: dbStatus,
+      updated_at: nowIso
+    };
+    if (status === BookingStatus.COMPLETED) {
+      updatePayload.completed_at = nowIso;
+    }
+
+    let { error } = await supabase
       .from('bookings')
-      .update({ status: dbStatus, updated_at: new Date().toISOString() })
+      .update(updatePayload)
       .eq('id', bookingId);
+
+    if (error && status === BookingStatus.COMPLETED && /completed_at|column/i.test(error.message)) {
+      const retry = await supabase
+        .from('bookings')
+        .update({ status: dbStatus, updated_at: nowIso })
+        .eq('id', bookingId);
+      error = retry.error;
+    }
 
     if (error) {
       console.error('updateBookingStatus error:', error.message);
@@ -940,6 +1035,95 @@ export async function updateBookingStatus(bookingId: string, status: BookingStat
   } catch (err) {
     console.error('updateBookingStatus exception:', err);
     return false;
+  }
+}
+
+export async function getAgentWithdrawals(agentId: string): Promise<PayoutWithdrawalRecord[]> {
+  if (!agentId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('payout_withdrawals')
+      .select(`
+        id,
+        reference,
+        amount_kobo,
+        bank_name,
+        account_number_masked,
+        account_name,
+        booking_ids,
+        status,
+        failure_reason,
+        created_at
+      `)
+      .eq('agent_id', agentId)
+      .order('created_at', { ascending: false })
+      .limit(25);
+
+    if (error || !data) return [];
+
+    return data.map((row: any) => ({
+      id: row.id,
+      reference: row.reference,
+      amountKobo: Number(row.amount_kobo || 0),
+      bankName: row.bank_name || '',
+      accountNumberMasked: row.account_number_masked || '',
+      accountName: row.account_name || '',
+      bookingCount: Array.isArray(row.booking_ids) ? row.booking_ids.length : 0,
+      status:
+        row.status === 'success' || row.status === 'failed' || row.status === 'reversed'
+          ? row.status
+          : 'processing',
+      failureReason: row.failure_reason || undefined,
+      createdAt: row.created_at
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Reschedules an active booking's date and time ONLY.
+ * The booked address is never modified here to protect specialist physical safety.
+ * Resets status to `pending` so the specialist explicitly re-confirms the new slot.
+ */
+export async function rescheduleBooking(params: {
+  bookingId: string;
+  customerId: string;
+  agentId: string;
+  newDate: string;
+  newTime: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const bookedSlots = await getBookedSlots(params.agentId, params.newDate);
+    if (bookedSlots.includes(params.newTime)) {
+      return {
+        success: false,
+        error: 'That time slot was just taken. Please pick another open time.',
+      };
+    }
+
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        date: params.newDate,
+        time: params.newTime,
+        status: 'pending',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.bookingId)
+      .eq('customer_id', params.customerId);
+
+    if (error) {
+      console.error('rescheduleBooking error:', error.message);
+      return { success: false, error: 'Could not reschedule right now. Please try again.' };
+    }
+
+    invalidateCache('bookings:');
+    invalidateCache('agent:');
+    return { success: true };
+  } catch (err: unknown) {
+    console.error('rescheduleBooking exception:', err);
+    return { success: false, error: 'Could not reschedule right now. Please try again.' };
   }
 }
 
@@ -1512,7 +1696,9 @@ export async function getFavoriteServiceIds(userId: string, forceRefresh = false
 export async function setServiceFavorite(userId: string, serviceId: string, favorite: boolean): Promise<{ success: boolean; error?: string }> {
   try {
     updateLocalSet(`eb_favorites_${userId}`, serviceId, favorite);
+    updateLocalSet('eb_favorites_all', serviceId, favorite);
     invalidateCache(`favorites:${userId}`);
+    invalidateCache(`service_favorites_count:${serviceId}`);
 
     if (favorite) {
       const { error } = await supabase.from('favorites').insert({ customer_id: userId, service_id: serviceId });
@@ -1529,6 +1715,29 @@ export async function setServiceFavorite(userId: string, serviceId: string, favo
   } catch (err: any) {
     return { success: false, error: err?.message || 'Favorite action failed' };
   }
+}
+
+export async function getServiceFavoriteCount(serviceId: string, forceRefresh = false): Promise<number> {
+  const CACHE_KEY = `service_favorites_count:${serviceId}`;
+  if (!forceRefresh) {
+    const cached = getCached<number>(CACHE_KEY);
+    if (typeof cached === 'number') return cached;
+  }
+
+  return withInFlight(CACHE_KEY, async () => {
+    try {
+      const { count, error } = await supabase.from('favorites').select('service_id', { count: 'exact', head: true }).eq('service_id', serviceId);
+      let total = (!error && typeof count === 'number') ? count : 0;
+      const allLocalFavorites = getLocalSet('eb_favorites_all');
+      if (allLocalFavorites.includes(serviceId) && total === 0) {
+        total = 1;
+      }
+      setCached(CACHE_KEY, total, 30000);
+      return total;
+    } catch {
+      return 0;
+    }
+  });
 }
 
 export async function getFavoriteServices(userId: string): Promise<Service[]> {
@@ -1879,11 +2088,36 @@ export async function deleteService(serviceId: string): Promise<{ success: boole
 }
 
 // ==========================================
-// IN-APP MONITORED BOOKING CHAT SYSTEM
+// PERMANENT UNIFIED CHAT & EVIDENCE LEDGER
+// (Pre-Booking Inquiry + Post-Booking Chat in public.chat_threads & public.chat_messages)
 // ==========================================
 
 const CHAT_PREFIX = '<!--EB_CHAT:';
 const CHAT_SUFFIX = ':EB_CHAT-->';
+
+function isMissingRelationError(message?: string): boolean {
+  if (!message) return false;
+  return /relation .* does not exist|could not find the table|schema cache/i.test(message);
+}
+
+function mapChatMessageRow(row: any): BookingMessage {
+  return {
+    id: String(row.id),
+    threadId: row.thread_id || undefined,
+    bookingId: row.booking_id || undefined,
+    serviceId: row.service_id || undefined,
+    senderId: String(row.sender_id),
+    senderName: row.sender_name || undefined,
+    senderRole:
+      row.sender_role === 'AGENT' || row.sender_role === 'ADMIN' ? row.sender_role : 'CUSTOMER',
+    messageType: row.message_type === 'system' ? 'system' : 'user',
+    message: String(row.message || ''),
+    clientMessageId: row.client_message_id || undefined,
+    readAt: row.read_at || null,
+    createdAt: row.created_at || new Date().toISOString(),
+    deliveryState: 'sent'
+  };
+}
 
 export function parseBookingChat(notes?: string | null): { userNotes: string; messages: BookingMessage[] } {
   if (!notes) return { userNotes: '', messages: [] };
@@ -1906,20 +2140,536 @@ export function parseBookingChat(notes?: string | null): { userNotes: string; me
   }
 }
 
-export async function getBookingMessages(bookingId: string): Promise<BookingMessage[]> {
+/**
+ * Resolves or creates the single lifetime permanent thread between a customer and a specialist.
+ * Links the latest serviceId / bookingId context without losing prior pre-booking inquiry history.
+ */
+export async function ensureChatThread(params: {
+  customerId: string;
+  agentId: string;
+  serviceId?: string;
+  bookingId?: string;
+}): Promise<{ threadId: string | null; tableAvailable: boolean; error?: string }> {
+  const { customerId, agentId, serviceId, bookingId } = params;
+  if (!customerId || !agentId || customerId === agentId) {
+    return { threadId: null, tableAvailable: true, error: 'Distinct customer and specialist required.' };
+  }
+
   try {
-    const { data, error } = await supabase
-      .from('bookings')
-      .select('customer_notes')
-      .eq('id', bookingId)
+    const { data: existing, error: selectErr } = await supabase
+      .from('chat_threads')
+      .select('id, last_service_id, last_booking_id')
+      .eq('customer_id', customerId)
+      .eq('agent_id', agentId)
       .maybeSingle();
 
-    if (error || !data) return [];
-    return parseBookingChat(data.customer_notes).messages;
+    if (selectErr) {
+      if (isMissingRelationError(selectErr.message)) {
+        return { threadId: null, tableAvailable: false };
+      }
+      return { threadId: null, tableAvailable: true, error: selectErr.message };
+    }
+
+    if (existing?.id) {
+      const contextUpdates: Record<string, string> = {};
+      if (serviceId && serviceId !== existing.last_service_id) {
+        contextUpdates.last_service_id = serviceId;
+      }
+      if (bookingId && bookingId !== existing.last_booking_id) {
+        contextUpdates.last_booking_id = bookingId;
+      }
+      if (Object.keys(contextUpdates).length > 0) {
+        await supabase
+          .from('chat_threads')
+          .update({ ...contextUpdates, updated_at: new Date().toISOString() })
+          .eq('id', existing.id);
+      }
+      return { threadId: existing.id, tableAvailable: true };
+    }
+
+    const { data: inserted, error: insertErr } = await supabase
+      .from('chat_threads')
+      .insert({
+        customer_id: customerId,
+        agent_id: agentId,
+        last_service_id: serviceId || null,
+        last_booking_id: bookingId || null
+      })
+      .select('id')
+      .single();
+
+    if (insertErr) {
+      if (isMissingRelationError(insertErr.message)) {
+        return { threadId: null, tableAvailable: false };
+      }
+      // Handle race condition where both tabs created the thread simultaneously
+      const { data: retryRow } = await supabase
+        .from('chat_threads')
+        .select('id')
+        .eq('customer_id', customerId)
+        .eq('agent_id', agentId)
+        .maybeSingle();
+      if (retryRow?.id) {
+        return { threadId: retryRow.id, tableAvailable: true };
+      }
+      return { threadId: null, tableAvailable: true, error: insertErr.message };
+    }
+
+    return { threadId: inserted?.id || null, tableAvailable: true };
+  } catch (err: unknown) {
+    return {
+      threadId: null,
+      tableAvailable: true,
+      error: err instanceof Error ? err.message : 'Could not open chat thread.'
+    };
+  }
+}
+
+export async function markChatThreadRead(threadId: string): Promise<void> {
+  if (!threadId) return;
+  try {
+    await supabase.rpc('mark_chat_thread_read', { p_thread_id: threadId });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eb:chat-updated', { detail: { threadId } }));
+    }
+  } catch {
+    // Non-fatal if RPC is not yet deployed
+  }
+}
+
+/**
+ * Loads the complete permanent conversation for a thread (pre-booking + all booking messages),
+ * transparently merging any legacy notes-embedded messages so zero prior evidence is ever invisible.
+ */
+export async function getUnifiedChatMessages(params: {
+  threadId?: string;
+  bookingId?: string;
+  customerId?: string;
+  agentId?: string;
+  serviceId?: string;
+}): Promise<{ threadId: string | null; messages: BookingMessage[]; persistedInTable: boolean }> {
+  let resolvedThreadId = params.threadId || null;
+  let customerId = params.customerId || '';
+  let agentId = params.agentId || '';
+  let legacyMessages: BookingMessage[] = [];
+
+  if (params.bookingId) {
+    const { data: bRow } = await supabase
+      .from('bookings')
+      .select('customer_id, agent_id, service_id, customer_notes')
+      .eq('id', params.bookingId)
+      .maybeSingle();
+
+    if (bRow) {
+      customerId = customerId || bRow.customer_id || '';
+      agentId = agentId || bRow.agent_id || '';
+      legacyMessages = parseBookingChat(bRow.customer_notes).messages;
+    }
+  }
+
+  let tableAvailable = true;
+  if (!resolvedThreadId && customerId && agentId && customerId !== agentId) {
+    const ensured = await ensureChatThread({
+      customerId,
+      agentId,
+      serviceId: params.serviceId,
+      bookingId: params.bookingId
+    });
+    resolvedThreadId = ensured.threadId;
+    tableAvailable = ensured.tableAvailable;
+  }
+
+  if (!tableAvailable || !resolvedThreadId) {
+    return {
+      threadId: null,
+      messages: legacyMessages,
+      persistedInTable: false
+    };
+  }
+
+  const { data: rows, error } = await supabase
+    .from('chat_messages')
+    .select(`
+      id,
+      thread_id,
+      booking_id,
+      service_id,
+      sender_id,
+      sender_role,
+      sender_name,
+      message_type,
+      message,
+      client_message_id,
+      read_at,
+      created_at
+    `)
+    .eq('thread_id', resolvedThreadId)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    if (isMissingRelationError(error.message)) {
+      return { threadId: null, messages: legacyMessages, persistedInTable: false };
+    }
+    console.error('getUnifiedChatMessages error:', error.message);
+    return { threadId: resolvedThreadId, messages: legacyMessages, persistedInTable: true };
+  }
+
+  const tableMessages = (rows || []).map(mapChatMessageRow);
+  if (legacyMessages.length === 0) {
+    return { threadId: resolvedThreadId, messages: tableMessages, persistedInTable: true };
+  }
+
+  // Deduplicate any legacy notes messages that were already backfilled into chat_messages
+  const backfilledIds = new Set(
+    tableMessages
+      .map((m) => m.clientMessageId)
+      .filter((v): v is string => Boolean(v))
+  );
+  const unmigratedLegacy = legacyMessages.filter((lm) => !backfilledIds.has(`legacy_${lm.id}`));
+  const combined = [...unmigratedLegacy, ...tableMessages].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
+  return { threadId: resolvedThreadId, messages: combined, persistedInTable: true };
+}
+
+/**
+ * Appends an immutable message to `public.chat_messages` with idempotency (`clientMessageId`).
+ * Falls back to legacy booking notes ONLY if the SQL migration has not been executed yet AND a bookingId exists.
+ */
+export async function sendUnifiedChatMessage(params: {
+  threadId?: string | null;
+  bookingId?: string;
+  serviceId?: string;
+  customerId: string;
+  agentId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'CUSTOMER' | 'AGENT' | 'ADMIN';
+  text: string;
+  clientMessageId?: string;
+}): Promise<{
+  success: boolean;
+  threadId: string | null;
+  message?: BookingMessage;
+  messages?: BookingMessage[];
+  error?: string;
+}> {
+  const cleanText = params.text.trim();
+  if (!cleanText) {
+    return { success: false, threadId: params.threadId || null, error: 'Message cannot be empty.' };
+  }
+  if (cleanText.length > 2000) {
+    return {
+      success: false,
+      threadId: params.threadId || null,
+      error: 'Message is too long (maximum 2,000 characters).'
+    };
+  }
+
+  const clientMsgId =
+    params.clientMessageId || `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+  let resolvedThreadId = params.threadId || null;
+  let tableAvailable = true;
+
+  if (!resolvedThreadId) {
+    const ensured = await ensureChatThread({
+      customerId: params.customerId,
+      agentId: params.agentId,
+      serviceId: params.serviceId,
+      bookingId: params.bookingId
+    });
+    resolvedThreadId = ensured.threadId;
+    tableAvailable = ensured.tableAvailable;
+    if (ensured.error && tableAvailable) {
+      return { success: false, threadId: null, error: ensured.error };
+    }
+  }
+
+  if (tableAvailable && resolvedThreadId) {
+    const { data: inserted, error: insertErr } = await supabase
+      .from('chat_messages')
+      .insert({
+        thread_id: resolvedThreadId,
+        booking_id: params.bookingId || null,
+        service_id: params.serviceId || null,
+        sender_id: params.senderId,
+        sender_role: params.senderRole,
+        sender_name: params.senderName || (params.senderRole === 'AGENT' ? 'Specialist' : 'Client'),
+        message_type: 'user',
+        message: cleanText,
+        client_message_id: clientMsgId
+      })
+      .select('*')
+      .maybeSingle();
+
+    if (insertErr) {
+      if (isMissingRelationError(insertErr.message)) {
+        tableAvailable = false;
+      } else if (/duplicate key|unique/i.test(insertErr.message)) {
+        // Idempotent retry hit an already-stored message — fetch and return success!
+        const { data: existing } = await supabase
+          .from('chat_messages')
+          .select('*')
+          .eq('sender_id', params.senderId)
+          .eq('client_message_id', clientMsgId)
+          .maybeSingle();
+
+        if (existing) {
+          return {
+            success: true,
+            threadId: resolvedThreadId,
+            message: mapChatMessageRow(existing)
+          };
+        }
+      } else {
+        return {
+          success: false,
+          threadId: resolvedThreadId,
+          error: insertErr.message
+        };
+      }
+    } else if (inserted) {
+      // Fire-and-forget 12-second server-side unread check: emails recipient immediately if not read within 12s
+      if (inserted.id) {
+        void supabase.functions
+          .invoke('notify-unread-chat', { body: { messageId: inserted.id } })
+          .catch(() => {});
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('eb:chat-updated', { detail: { threadId: resolvedThreadId } }));
+      }
+      return {
+        success: true,
+        threadId: resolvedThreadId,
+        message: mapChatMessageRow(inserted)
+      };
+    }
+  }
+
+  // Graceful fallback for un-migrated DB when chatting on an existing booking
+  if (!tableAvailable && params.bookingId) {
+    const fallback = await sendLegacyBookingNoteMessage(
+      params.bookingId,
+      params.senderId,
+      params.senderName,
+      params.senderRole,
+      cleanText
+    );
+    return {
+      success: fallback.success,
+      threadId: null,
+      messages: fallback.messages,
+      error: fallback.error
+    };
+  }
+
+  return {
+    success: false,
+    threadId: null,
+    error: 'Chat database table is not initialized yet. Please apply the latest Supabase migration.'
+  };
+}
+
+/** Subscribes to real-time INSERT and UPDATE (read receipt) events on `public.chat_messages` for a thread. */
+export function subscribeToChatThread(
+  threadId: string,
+  onMessageEvent: (msg: BookingMessage, eventType: 'INSERT' | 'UPDATE') => void
+): () => void {
+  if (!threadId) return () => {};
+
+  const channel = supabase
+    .channel(`eb_chat_thread_${threadId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'chat_messages',
+        filter: `thread_id=eq.${threadId}`
+      },
+      (payload) => {
+        if (payload.new) {
+          onMessageEvent(mapChatMessageRow(payload.new), 'INSERT');
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'chat_messages',
+        filter: `thread_id=eq.${threadId}`
+      },
+      (payload) => {
+        if (payload.new) {
+          onMessageEvent(mapChatMessageRow(payload.new), 'UPDATE');
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void supabase.removeChannel(channel);
+  };
+}
+
+/** Lists all permanent chat threads (both pre-booking inquiries & booking chats) for Customer, Specialist, or Admin audit. */
+export async function getChatThreadsForUser(
+  userId: string,
+  role: 'customer' | 'agent' | 'admin'
+): Promise<{ data: ChatThreadSummary[]; tableAvailable: boolean; error?: string }> {
+  if (!userId) return { data: [], tableAvailable: true };
+
+  try {
+    let query = supabase
+      .from('chat_threads')
+      .select(`
+        id,
+        customer_id,
+        agent_id,
+        last_service_id,
+        last_booking_id,
+        last_message_preview,
+        last_message_sender_id,
+        last_message_at,
+        created_at,
+        customer:customer_id ( id, full_name, avatar_url ),
+        agent:agent_id ( id, full_name, avatar_url, specialization ),
+        service:last_service_id ( id, name ),
+        booking:last_booking_id ( id, status, payment_status, payment_reference )
+      `)
+      .order('last_message_at', { ascending: false })
+      .limit(80);
+
+    if (role === 'customer') {
+      query = query.eq('customer_id', userId);
+    } else if (role === 'agent') {
+      query = query.eq('agent_id', userId);
+    }
+
+    const { data: threads, error } = await query;
+    if (error) {
+      if (isMissingRelationError(error.message)) {
+        return { data: [], tableAvailable: false };
+      }
+      return { data: [], tableAvailable: true, error: error.message };
+    }
+
+    if (!threads || threads.length === 0) {
+      return { data: [], tableAvailable: true };
+    }
+
+    const threadIds = threads.map((t: any) => t.id);
+    const unreadCountMap = new Map<string, number>();
+
+    if (role !== 'admin') {
+      const { data: unreadRows } = await supabase
+        .from('chat_messages')
+        .select('thread_id')
+        .in('thread_id', threadIds)
+        .neq('sender_id', userId)
+        .is('read_at', null);
+
+      for (const u of unreadRows || []) {
+        const tid = String(u.thread_id);
+        unreadCountMap.set(tid, (unreadCountMap.get(tid) || 0) + 1);
+      }
+    }
+
+    const summaries: ChatThreadSummary[] = threads.map((t: any) => {
+      const c = Array.isArray(t.customer) ? t.customer[0] : t.customer;
+      const a = Array.isArray(t.agent) ? t.agent[0] : t.agent;
+      const s = Array.isArray(t.service) ? t.service[0] : t.service;
+      const b = Array.isArray(t.booking) ? t.booking[0] : t.booking;
+
+      return {
+        id: t.id,
+        customerId: t.customer_id,
+        customerName: c?.full_name || 'Client',
+        customerAvatar: c?.avatar_url || '',
+        agentId: t.agent_id,
+        agentName: a?.full_name || 'Specialist',
+        agentAvatar: a?.avatar_url || '',
+        agentSpecialty: a?.specialization || undefined,
+        lastServiceId: t.last_service_id || undefined,
+        lastServiceName: s?.name || undefined,
+        lastBookingId: t.last_booking_id || undefined,
+        lastBookingStatus: b?.status ? mapBookingStatus(b.status) : undefined,
+        lastBookingPaymentStatus: b ? mapPaymentStatus(b.payment_status, b.payment_reference) : undefined,
+        lastMessagePreview: t.last_message_preview || 'Conversation started',
+        lastMessageSenderId: t.last_message_sender_id || undefined,
+        lastMessageAt: t.last_message_at || t.created_at,
+        unreadCount: unreadCountMap.get(t.id) || 0
+      };
+    });
+
+    return { data: summaries, tableAvailable: true };
+  } catch (err: unknown) {
+    return {
+      data: [],
+      tableAvailable: true,
+      error: err instanceof Error ? err.message : 'Failed to load conversations.'
+    };
+  }
+}
+
+export async function getBookingMessages(bookingId: string): Promise<BookingMessage[]> {
+  try {
+    const unified = await getUnifiedChatMessages({ bookingId });
+    return unified.messages;
   } catch (err) {
     console.error('getBookingMessages exception:', err);
     return [];
   }
+}
+
+async function sendLegacyBookingNoteMessage(
+  bookingId: string,
+  senderId: string,
+  senderName: string,
+  senderRole: 'CUSTOMER' | 'AGENT' | 'ADMIN',
+  text: string
+): Promise<{ success: boolean; messages: BookingMessage[]; error?: string }> {
+  const { data: booking, error: fetchErr } = await supabase
+    .from('bookings')
+    .select('customer_notes')
+    .eq('id', bookingId)
+    .single();
+
+  if (fetchErr || !booking) {
+    return { success: false, messages: [], error: 'Booking appointment not found.' };
+  }
+
+  const { userNotes, messages: existingMessages } = parseBookingChat(booking.customer_notes);
+
+  const newMessage: BookingMessage = {
+    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    bookingId,
+    senderId,
+    senderName,
+    senderRole,
+    message: text.trim(),
+    createdAt: new Date().toISOString()
+  };
+
+  const updatedMessages = [...existingMessages, newMessage];
+  const encodedNotes = `${userNotes ? userNotes + '\n\n' : ''}${CHAT_PREFIX}${JSON.stringify(updatedMessages)}${CHAT_SUFFIX}`;
+
+  const { error: updateErr } = await supabase
+    .from('bookings')
+    .update({ customer_notes: encodedNotes })
+    .eq('id', bookingId);
+
+  if (updateErr) {
+    return { success: false, messages: existingMessages, error: updateErr.message };
+  }
+
+  invalidateCache('bookings:');
+  return { success: true, messages: updatedMessages };
 }
 
 export async function sendBookingMessage(
@@ -1932,43 +2682,37 @@ export async function sendBookingMessage(
   try {
     if (!text.trim()) return { success: false, messages: [], error: 'Message cannot be empty.' };
 
-    const { data: booking, error: fetchErr } = await supabase
+    const { data: bRow } = await supabase
       .from('bookings')
-      .select('customer_notes')
+      .select('customer_id, agent_id, service_id')
       .eq('id', bookingId)
-      .single();
+      .maybeSingle();
 
-    if (fetchErr || !booking) {
-      return { success: false, messages: [], error: 'Booking appointment not found.' };
+    if (bRow?.customer_id && bRow?.agent_id && bRow.customer_id !== bRow.agent_id) {
+      const sent = await sendUnifiedChatMessage({
+        bookingId,
+        serviceId: bRow.service_id || undefined,
+        customerId: bRow.customer_id,
+        agentId: bRow.agent_id,
+        senderId,
+        senderName,
+        senderRole,
+        text
+      });
+
+      if (sent.success) {
+        const refreshed = await getUnifiedChatMessages({
+          threadId: sent.threadId || undefined,
+          bookingId,
+          customerId: bRow.customer_id,
+          agentId: bRow.agent_id
+        });
+        return { success: true, messages: refreshed.messages };
+      }
+      return { success: false, messages: [], error: sent.error };
     }
 
-    const { userNotes, messages: existingMessages } = parseBookingChat(booking.customer_notes);
-
-    const newMessage: BookingMessage = {
-      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      bookingId,
-      senderId,
-      senderName,
-      senderRole,
-      message: text.trim(),
-      createdAt: new Date().toISOString()
-    };
-
-    const updatedMessages = [...existingMessages, newMessage];
-    const encodedNotes = `${userNotes ? userNotes + '\n\n' : ''}${CHAT_PREFIX}${JSON.stringify(updatedMessages)}${CHAT_SUFFIX}`;
-
-    const { error: updateErr } = await supabase
-      .from('bookings')
-      .update({ customer_notes: encodedNotes })
-      .eq('id', bookingId);
-
-    if (updateErr) {
-      console.error('sendBookingMessage DB update error:', updateErr.message);
-      return { success: false, messages: existingMessages, error: updateErr.message };
-    }
-
-    invalidateCache('bookings:');
-    return { success: true, messages: updatedMessages };
+    return await sendLegacyBookingNoteMessage(bookingId, senderId, senderName, senderRole, text);
   } catch (err: any) {
     console.error('sendBookingMessage exception:', err);
     return { success: false, messages: [], error: err?.message || 'Failed to send message' };

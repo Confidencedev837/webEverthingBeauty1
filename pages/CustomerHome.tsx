@@ -27,7 +27,8 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { Service, Agent, Booking, BookingStatus } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { getServices, getAgents, getBookingsForUser, isVideoUrl } from '../services/supabaseService';
+import { getServices, getAgents, getBookingsForUser, isVideoUrl, getCached } from '../services/supabaseService';
+import { getCustomerHomeFilterState, setCustomerHomeFilterState } from '../services/navigationState';
 import { searchServicesIntelligently, searchAgentsIntelligently } from '../services/intelligentSearch';
 import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants';
 import ServiceCard from '../components/ServiceCard';
@@ -42,15 +43,27 @@ const QUICK_CATEGORIES = ['All', ...CANONICAL_SERVICE_CATEGORIES];
 
 const CustomerHome: React.FC = () => {
   const { user, currentUser } = useAuth();
-  const [services, setServices] = useState<Service[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [userBookings, setUserBookings] = useState<Booking[]>([]);
-  const [loading, setLoading] = useState(true);
+  const savedHomeFilters = useMemo(() => getCustomerHomeFilterState(), []);
+  const initialCachedServices = useMemo(() => getCached<Service[]>('services:all'), []);
+  const initialCachedAgents = useMemo(() => getCached<Agent[]>('agents:all'), []);
 
-  const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [currentPage, setCurrentPage] = useState(1);
+  const [services, setServices] = useState<Service[]>(() => initialCachedServices || []);
+  const [agents, setAgents] = useState<Agent[]>(() => initialCachedAgents || []);
+  const [userBookings, setUserBookings] = useState<Booking[]>([]);
+  const [loading, setLoading] = useState<boolean>(() => !initialCachedServices && !initialCachedAgents);
+
+  const [search, setSearch] = useState(savedHomeFilters?.search || '');
+  const [selectedCategory, setSelectedCategory] = useState(savedHomeFilters?.category || 'All');
+  const [currentPage, setCurrentPage] = useState(savedHomeFilters?.page || 1);
   const ITEMS_PER_PAGE = 6;
+
+  useEffect(() => {
+    setCustomerHomeFilterState({
+      search,
+      category: selectedCategory,
+      page: currentPage,
+    });
+  }, [search, selectedCategory, currentPage]);
 
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState<Service | null>(null);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);

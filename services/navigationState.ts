@@ -14,7 +14,7 @@ const POST_AUTH_REDIRECT_KEY = 'eb_post_auth_redirect';
 export type BookingLocationMode = 'choose' | 'gps_confirm' | 'manual';
 
 export interface BookingDraftState {
-  currentStep: 1 | 2 | 3;
+  currentStep: 1 | 2 | 3 | 4;
   locationMode: BookingLocationMode;
   date: string;
   hasManuallyPickedDate: boolean;
@@ -28,6 +28,7 @@ export interface BookingDraftState {
   notes: string;
   detectedAddressLabel: string;
   coords: { lat: number; lng: number; accuracy: number } | null;
+  pendingBookingId?: string;
   updatedAt: number;
 }
 
@@ -286,4 +287,96 @@ export function isAuthCallbackUrl(hash?: string, search?: string): boolean {
     combined.includes('type=invite') ||
     /[?&]code=/.test(s)
   );
+}
+
+// ==========================================
+// SCROLL POSITION & CATALOG RETURN MEMORY
+// ==========================================
+
+const SCROLL_POSITIONS_KEY = 'eb_nav_scroll_positions';
+const PENDING_SCROLL_RESTORE_KEY = 'eb_nav_pending_scroll_restore';
+const CUSTOMER_HOME_FILTER_KEY = 'eb_nav_customer_home_filter';
+
+export interface CustomerHomeFilterState {
+  search: string;
+  category: string;
+  page: number;
+}
+
+export function getCustomerHomeFilterState(): CustomerHomeFilterState | null {
+  try {
+    const raw = sessionStorage.getItem(CUSTOMER_HOME_FILTER_KEY);
+    return raw ? (JSON.parse(raw) as CustomerHomeFilterState) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCustomerHomeFilterState(state: CustomerHomeFilterState): void {
+  try {
+    sessionStorage.setItem(CUSTOMER_HOME_FILTER_KEY, JSON.stringify(state));
+  } catch {}
+}
+
+/** Normalize hash/router pathnames so `/services?all=true` and `/services` share one scroll slot. */
+export function normalizeRouteScrollKey(rawPathname: string): string {
+  if (!rawPathname) return '/';
+  const withoutHashPrefix = rawPathname.startsWith('#') ? rawPathname.slice(1) : rawPathname;
+  const basePath = withoutHashPrefix.split('?')[0].split('#')[0].trim() || '/';
+  const withSlash = basePath.startsWith('/') ? basePath : `/${basePath}`;
+  return withSlash.length > 1 && withSlash.endsWith('/') ? withSlash.slice(0, -1) : withSlash;
+}
+
+function readScrollMap(): Record<string, number> {
+  try {
+    const raw = sessionStorage.getItem(SCROLL_POSITIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRouteScrollPosition(pathname: string, scrollY: number): void {
+  if (typeof window === 'undefined' || !Number.isFinite(scrollY) || scrollY < 0) return;
+  const key = normalizeRouteScrollKey(pathname);
+  try {
+    const map = readScrollMap();
+    map[key] = Math.round(scrollY);
+    sessionStorage.setItem(SCROLL_POSITIONS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function getRouteScrollPosition(pathname: string): number | null {
+  const key = normalizeRouteScrollKey(pathname);
+  const map = readScrollMap();
+  const val = map[key];
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : null;
+}
+
+/**
+ * Flag an explicit in-page back link (such as `< Services` or `< All Specialists`,
+ * which executes a PUSH rather than a browser POP) so SmoothScroll restores the saved scroll offset.
+ */
+export function markPendingScrollRestore(targetPathname: string): void {
+  try {
+    sessionStorage.setItem(PENDING_SCROLL_RESTORE_KEY, normalizeRouteScrollKey(targetPathname));
+  } catch {}
+}
+
+export function consumePendingScrollRestore(currentPathname: string): boolean {
+  try {
+    const pending = sessionStorage.getItem(PENDING_SCROLL_RESTORE_KEY);
+    if (!pending) return false;
+    const currentKey = normalizeRouteScrollKey(currentPathname);
+    if (pending === currentKey) {
+      sessionStorage.removeItem(PENDING_SCROLL_RESTORE_KEY);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }

@@ -21,7 +21,27 @@ interface IntelligentSearchBarProps {
   className?: string;
   onFilterToggle?: () => void;
   showFiltersToggle?: boolean;
+  /** 'glass' renders a liquid-glass pill; it needs colorful content behind it to be visible. */
+  variant?: 'default' | 'glass';
 }
+
+/** Hidden SVG filters referenced by `.glass-search` through backdrop-filter: url(#...). */
+const GlassRefractionFilters: React.FC = () => (
+  <svg aria-hidden="true" focusable="false" width="0" height="0" className="absolute pointer-events-none">
+    <defs>
+      <filter id="glass-refraction" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.012 0.03" numOctaves="2" seed="7" result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="2" result="softNoise" />
+        <feDisplacementMap in="SourceGraphic" in2="softNoise" scale="12" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+      <filter id="glass-refraction-focus" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.012 0.03" numOctaves="2" seed="7" result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="2" result="softNoise" />
+        <feDisplacementMap in="SourceGraphic" in2="softNoise" scale="22" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs>
+  </svg>
+);
 
 export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
   value,
@@ -31,8 +51,10 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
   placeholder = 'Search services, specialists, hairstyles, glam, locations...',
   className = '',
   onFilterToggle,
-  showFiltersToggle = false
+  showFiltersToggle = false,
+  variant = 'default'
 }) => {
+  const isGlass = variant === 'glass';
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -99,9 +121,10 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
 
   return (
     <div ref={containerRef} className={`relative max-w-2xl mx-auto w-full z-40 ${className}`}>
+      {isGlass && <GlassRefractionFilters />}
       {/* Search Input Container */}
-      <div className="relative group">
-        <div className="absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center text-[#6C757D] group-focus-within:text-brand-interactive transition-colors">
+      <div className={isGlass ? 'relative group glass-search rounded-[1.25rem] sm:rounded-3xl' : 'relative group'}>
+        <div className="absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center text-[#6C757D] group-focus-within:text-brand-interactive transition-colors z-10">
           <Search className="w-5 h-5" />
         </div>
 
@@ -117,10 +140,14 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
           }}
           onKeyDown={handleKeyDown}
           style={{ paddingLeft: '3.75rem', paddingRight: showFiltersToggle ? '6rem' : '3.5rem' }}
-          className="w-full app-search-input py-4 sm:py-5 text-sm sm:text-base font-medium bg-white dark:bg-[#161616] border border-[#E2E8F0] dark:border-[#2C2C2C] focus:border-brand-interactive rounded-2xl sm:rounded-3xl outline-none focus:ring-4 focus:ring-brand-interactive/15 transition-all duration-300 shadow-[0_8px_30px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.04)] dark:shadow-[0_10px_35px_rgba(0,0,0,0.5),0_2px_8px_rgba(0,0,0,0.3)] focus:shadow-[0_12px_40px_rgba(108,53,166,0.2)] text-[#1A1A1A] dark:text-white placeholder:text-[#8E8E93] dark:placeholder:text-[#7A7A7A]"
+          className={
+            isGlass
+              ? 'relative z-10 w-full app-search-input py-4 sm:py-5 text-sm sm:text-base font-medium bg-transparent border-0 rounded-[inherit] outline-none text-[#1A1A1A] dark:text-white placeholder:text-[#5F6670] dark:placeholder:text-[#A8A8B0]'
+              : 'w-full app-search-input py-4 sm:py-5 text-sm sm:text-base font-medium bg-white dark:bg-[#161616] border border-[#E2E8F0] dark:border-[#2C2C2C] focus:border-brand-interactive rounded-2xl sm:rounded-3xl outline-none focus:ring-4 focus:ring-brand-interactive/15 transition-all duration-300 shadow-[0_8px_30px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.04)] dark:shadow-[0_10px_35px_rgba(0,0,0,0.5),0_2px_8px_rgba(0,0,0,0.3)] focus:shadow-[0_12px_40px_rgba(108,53,166,0.2)] text-[#1A1A1A] dark:text-white placeholder:text-[#8E8E93] dark:placeholder:text-[#7A7A7A]'
+          }
         />
 
-        <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center space-x-2">
+        <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center space-x-2 z-10">
           {value && (
             <button
               onClick={() => {
