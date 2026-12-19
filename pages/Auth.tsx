@@ -130,10 +130,18 @@ const Auth: React.FC = () => {
     const pending = queryRedirect || storedRedirect;
 
     if (normalized === 'admin') {
-      return pending || '/admin/dashboard';
+      const blockedForAdmin = ['/dashboard', '/customer', '/agent/dashboard'];
+      const isBlocked = pending
+        ? blockedForAdmin.some((p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`))
+        : false;
+      return pending && !isBlocked ? pending : '/admin/dashboard';
     }
     if (normalized === 'agent') {
-      if (pending && !pending.startsWith('/book')) {
+      const blockedForAgent = ['/book', '/booking', '/dashboard', '/customer', '/admin'];
+      const isBlocked = pending
+        ? blockedForAgent.some((p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`))
+        : false;
+      if (pending && !isBlocked) {
         return pending;
       }
       return '/agent/dashboard';

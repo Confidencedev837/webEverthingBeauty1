@@ -44,6 +44,7 @@ import {
   Booking,
   Agent,
   Service,
+  UserRole,
   ChatThreadSummary,
   ChatContextTarget,
   PaymentTransactionRecord,
@@ -64,6 +65,7 @@ import {
   getChatThreadsForUser,
   getCustomerReviewedServiceIds,
   getCustomerPaymentTransactions,
+  updateAgentProfile,
 } from '../services/supabaseService';
 import {
   launchBookingPaystackCheckout,
@@ -217,7 +219,7 @@ function resolveInitialRouteState(tabParam: string | null): {
 }
 
 const CustomerDashboard: React.FC = () => {
-  const { user, currentUser, signOut, loading: authLoading } = useAuth();
+  const { user, profile, role, currentUser, signOut, refreshProfile, loading: authLoading } = useAuth();
   const { showSnackbar } = useSnackbar();
   const navigate = useNavigate();
   const location = useLocation();
@@ -266,6 +268,9 @@ const CustomerDashboard: React.FC = () => {
   const [payingBookingId, setPayingBookingId] = useState<string | null>(null);
   const [refundModalBooking, setRefundModalBooking] = useState<Booking | null>(null);
   const [isSupportOpen, setIsSupportOpen] = useState<boolean>(false);
+  const [pinningLocation, setPinningLocation] = useState<boolean>(false);
+  const [pinNotice, setPinNotice] = useState<string>('');
+  const [savedPinLabel, setSavedPinLabel] = useState<string>('');
 
   // Search & filters
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
@@ -385,6 +390,94 @@ const CustomerDashboard: React.FC = () => {
     [user, bookings.length, showSnackbar]
   );
 
+  // Directly pin the user's current doorstep location & save to Supabase without leaving this screen
+  const handlePinLocationInPlace = async () => {
+    if (!user || pinningLocation) return;
+    triggerHaptic(10);
+    setPinNotice('');
+
+    if (!navigator.geolocation) {
+      setPinNotice('Location is not available on this device. You can add your address anytime in Account.');
+      return;
+    }
+
+    setPinningLocation(true);
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 0,
+        });
+      });
+
+      const lat = Number(position.coords.latitude.toFixed(6));
+      const lng = Number(position.coords.longitude.toFixed(6));
+
+      // Guard against VPN/ISP desktop IP routing outside Nigeria
+      const isInNigeria = lat >= 4.0 && lat <= 14.0 && lng >= 2.5 && lng <= 15.0;
+      if (!isInNigeria) {
+        setPinNotice('We detected a location outside Nigeria (common on laptops or VPNs). Please turn off VPN or try from your phone.');
+        return;
+      }
+
+      let resolvedAddress = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      try {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 5500);
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+          { signal: controller.signal }
+        );
+        window.clearTimeout(timer);
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            display_name?: string;
+            address?: Record<string, string | undefined>;
+          };
+          const addr = data.address || {};
+          const parts = [
+            addr.house_number && addr.road
+              ? `${addr.house_number} ${addr.road}`
+              : addr.road || addr.pedestrian,
+            addr.suburb || addr.neighbourhood || addr.quarter || addr.city_district,
+            addr.city || addr.town || addr.state,
+          ].filter(Boolean);
+
+          if (parts.length > 0) {
+            resolvedAddress = parts.join(', ');
+          } else if (data.display_name) {
+            resolvedAddress = data.display_name
+              .replace(/,\s*Nigeria$/i, '')
+              .split(',')
+              .slice(0, 4)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .join(', ');
+          }
+        }
+      } catch {
+        // Keep coordinate pin if reverse lookup is slow or offline
+      }
+
+      const saveRes = await updateAgentProfile(user.id, { location: resolvedAddress });
+      if (!saveRes.success) {
+        setPinNotice('We could not save your location right now. Please try again in a moment.');
+        showSnackbar('Could not save your location right now. Please try again.', 'error');
+        return;
+      }
+
+      setSavedPinLabel(resolvedAddress);
+      await refreshProfile();
+      showSnackbar('Your doorstep location is saved.', 'success');
+    } catch {
+      setPinNotice('Please allow location access on your phone or browser so we can save your exact doorstep spot.');
+    } finally {
+      setPinningLocation(false);
+    }
+  };
+
   useEffect(() => {
     if (!authLoading && !user) {
       navigate(prepareAuthRedirect(`${location.pathname}${location.search}${location.hash}`), {
@@ -392,6 +485,18 @@ const CustomerDashboard: React.FC = () => {
       });
       return;
     }
+
+    // Strict role guard: agents and admins must never land on the customer dashboard
+    const resolvedUserType = String(profile?.user_type || '').toLowerCase();
+    if (!authLoading && user && (resolvedUserType === 'agent' || role === UserRole.AGENT)) {
+      navigate('/agent/dashboard', { replace: true });
+      return;
+    }
+    if (!authLoading && user && (resolvedUserType === 'admin' || role === UserRole.ADMIN)) {
+      navigate('/admin/dashboard', { replace: true });
+      return;
+    }
+
     if (user) {
       void fetchDashboardData(false);
     }
@@ -418,7 +523,7 @@ const CustomerDashboard: React.FC = () => {
       window.removeEventListener('eb:likes-updated', onLikesUpdated);
       window.removeEventListener('eb:chat-updated', onChatUpdated);
     };
-  }, [user, authLoading]);
+  }, [authLoading, user, profile?.user_type, role, navigate]);
 
   // Verify Paystack redirect callback (?reference=... or ?trxref=...) cleanly on return
   useEffect(() => {
@@ -1655,19 +1760,42 @@ const CustomerDashboard: React.FC = () => {
                       {!currentUser?.address && (
                         <div className="pb-6 border-b border-[#E5DCF2] dark:border-white/[0.08] space-y-2.5">
                           <div className="flex items-center gap-2 text-sm font-bold text-[#191521] dark:text-white">
-                            <LocateFixed className="w-4 h-4 text-brand-interactive shrink-0" />
-                            <span>Save your doorstep spot once</span>
+                            {savedPinLabel ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                            ) : (
+                              <LocateFixed className="w-4 h-4 text-brand-interactive shrink-0" />
+                            )}
+                            <span>
+                              {savedPinLabel ? 'Doorstep spot saved' : 'Save your doorstep spot once'}
+                            </span>
                           </div>
                           <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] leading-relaxed">
-                            Pin your address on Google Maps once so every future specialist finds you smoothly.
+                            {savedPinLabel
+                              ? `Saved: ${savedPinLabel}. Every future specialist can now find you smoothly.`
+                              : 'Tap once to detect and save your current location so future specialists find you smoothly.'}
                           </p>
+                          {pinNotice && (
+                            <p className="text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-400 pl-3 py-0.5 leading-relaxed">
+                              {pinNotice}
+                            </p>
+                          )}
                           <button
                             type="button"
-                            onClick={() => navigateSection('account', { openLocator: true })}
-                            className="min-h-[38px] px-4 py-2 rounded-xl bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                            disabled={pinningLocation}
+                            onClick={() => void handlePinLocationInPlace()}
+                            className="min-h-[40px] px-4 py-2 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-65 cursor-pointer"
                           >
-                            <span>Pin My Location</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" />
+                            {pinningLocation ? (
+                              <>
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                <span>Saving Your Spot...</span>
+                              </>
+                            ) : (
+                              <>
+                                <LocateFixed className="w-3.5 h-3.5" />
+                                <span>{savedPinLabel ? 'Update Location' : 'Pin My Location'}</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       )}
