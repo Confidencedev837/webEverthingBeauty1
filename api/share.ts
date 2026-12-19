@@ -349,18 +349,16 @@ export default async function handler(req: any, res: any) {
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
 
-  // For human browsers AND non-matching preview fetchers (like WhatsApp Desktop/Web!),
-  // serve the real Vite SPA shell with all OG tags baked right into <head> — zero redirect hop!
-  if (!isBot) {
-    const shell = await fetchSpaShellHtml();
-    if (shell) {
-      res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
-      res.status(200).send(injectMetaIntoShell(shell, ogBlock));
-      return;
-    }
+  // Serve the exact SAME real Vite SPA shell with dynamic OG tags baked into <head>
+  // to BOTH preview crawlers and human browsers — zero CDN cache-poisoning and zero redirect hops!
+  const shell = await fetchSpaShellHtml();
+  if (shell) {
+    res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
+    res.status(200).send(injectMetaIntoShell(shell, ogBlock));
+    return;
   }
 
-  // Ultra-lean metadata HTML for social preview crawlers (instant parsing, zero JS noise)
+  // Emergency fallback only if /index.html could not be fetched
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -376,6 +374,6 @@ export default async function handler(req: any, res: any) {
 </body>
 </html>`;
 
-  res.setHeader('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
+  res.setHeader('Cache-Control', 'no-store');
   res.status(200).send(html);
 }
