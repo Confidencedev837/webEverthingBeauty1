@@ -69,27 +69,31 @@ const Legal: React.FC = () => {
             text: 'Clients are solely responsible for disclosing all allergies, skin sensitivities, medical conditions, medications, or pregnancy before any service begins, and for inspecting tools and products prior to application. Specialists are solely responsible for sanitation, sterilization, licensing, and safe execution of their craft. While we review Specialist profiles prior to verification, we do not conduct universal criminal background checks or medical audits and make no warranty regarding physical outcomes or personal safety. Either party may refuse or halt a session immediately if unsafe, abusive, or unsanitary conditions arise.'
           },
           {
-            subtitle: '4. Bookings, Cancellations & Anti-Circumvention',
-            text: 'Published service rates are displayed in Nigerian Naira (NGN). Cancellations or rescheduling made at least 4 hours prior to the confirmed appointment time carry no platform penalty unless otherwise stated on the service listing. Late cancellations or no-shows may incur a convenience/dispatch charge or account restriction. Users strictly agree NOT to bypass the Platform or solicit off-platform bookings to evade platform policies or fees; circumvention results in immediate permanent account termination.'
+            subtitle: '4. Escrow Payment Protection, Refunds & Cancellations',
+            text: 'All upfront client payments are held securely in escrow by Everything Beauty until the appointment is completed. If a client cancels within policy or a Specialist declines a paid booking, funds remain held and protected by Everything Beauty and are refunded fairly according to cancellation rules. Specialist earnings from completed appointments unlock for manual withdrawal two (2) hours after the service ends. Published service rates are displayed in Nigerian Naira (NGN). Cancellations or rescheduling made at least 4 hours prior to the confirmed appointment time carry no platform penalty unless otherwise stated on the service listing. Late cancellations or no-shows may incur a convenience/dispatch charge or account restriction. Users strictly agree NOT to bypass the Platform or solicit off-platform bookings to evade platform policies or fees; circumvention results in immediate permanent account termination.'
           },
           {
-            subtitle: '5. Zero-Tolerance Conduct & Platform Discretion',
-            text: 'Harassment, threats, fraud, fake payment alerts, chargeback abuse, non-consensual recording, or impersonation is strictly prohibited. Everything Beauty reserves the absolute right, without prior notice or liability, to suspend, restrict, or permanently terminate any account, remove any listing, or withhold verification at its sole discretion, and to cooperate with Nigerian law enforcement where required.'
+            subtitle: '5. Payout Account Security & 14-Day Update Rule',
+            text: 'To protect Specialist earnings from unauthorized changes or account takeover, newly registered accounts complete an initial 20-day verification hold before adding payout bank details. Once saved, payout bank account details may only be updated once every fourteen (14) days. Requests for urgent verified changes during a cooldown window may be reviewed by Everything Beauty support after identity confirmation.'
           },
           {
-            subtitle: '6. Disclaimer of Warranties',
+            subtitle: '6. Zero-Tolerance Conduct & Platform Discretion',
+            text: 'Harassment, threats, fraud, fake payment alerts, AI-generated or stolen portfolio media, chargeback abuse, non-consensual recording, or impersonation is strictly prohibited. Everything Beauty reserves the absolute right, without prior notice or liability, to suspend, restrict, or permanently terminate any account, remove any listing, or withhold verification at its sole discretion, and to cooperate with Nigerian law enforcement where required.'
+          },
+          {
+            subtitle: '7. Disclaimer of Warranties',
             text: 'The Platform is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied, including merchantability, fitness for a particular purpose, uninterrupted uptime, or satisfaction with any Specialist service.'
           },
           {
-            subtitle: '7. Strict Limitation of Liability (Company & Stakeholders)',
+            subtitle: '8. Strict Limitation of Liability (Company & Stakeholders)',
             text: 'To the fullest extent permitted by applicable Nigerian law, under NO circumstances shall Everything Beauty, nor its founders, directors, officers, employees, shareholders, investors, affiliates, or stakeholders ("Protected Parties"), be liable for any indirect, incidental, special, consequential, or punitive damages, including personal injury, allergic reaction, skin or hair damage, property damage, theft, lost profits, or emotional distress arising out of or relating to the Platform or any in-person service. In all cases, the total aggregate liability of the Protected Parties for any claim shall never exceed the total platform fees actually paid by you to Everything Beauty during the three (3) months preceding the event giving rise to the claim, or NGN 10,000, whichever is less.'
           },
           {
-            subtitle: '8. Indemnification & Hold Harmless',
+            subtitle: '9. Indemnification & Hold Harmless',
             text: 'You agree to defend, indemnify, and hold harmless Everything Beauty and all Protected Parties (founders, directors, officers, shareholders, employees, and stakeholders) from and against any and all claims, lawsuits, liabilities, damages, losses, regulatory penalties, and legal fees arising from: (a) your use or misuse of the Platform; (b) any beauty service booked, rendered, or received; (c) your breach of these Terms; or (d) your violation of any law or third-party right.'
           },
           {
-            subtitle: '9. Governing Law & Binding Arbitration',
+            subtitle: '10. Governing Law & Binding Arbitration',
             text: 'These Terms are governed by the laws of the Federal Republic of Nigeria. Any dispute shall first be submitted in writing to hello@everythingbeauty.app for good-faith resolution within 14 days. Unresolved disputes shall be referred to and finally resolved by binding individual arbitration in Lagos, Nigeria under the Arbitration and Mediation Act 2023. You waive any right to participate in class-action or representative proceedings. If any provision is held unenforceable, all remaining provisions remain in full force.'
           }
         ]
@@ -110,11 +114,15 @@ const Legal: React.FC = () => {
           text: 'You warrant that all profile details, certifications, and portfolio photos/videos represent your own genuine work, and that you hold any permits required for your craft. You agree to maintain strict tool sterilization, fresh product standards, punctuality, and respectful conduct at every Client doorstep or studio session.'
         },
         {
-          subtitle: '3. Pricing Transparency, Fees & Non-Circumvention',
+          subtitle: '3. Escrow Hold, Payouts & 14-Day Bank Account Rule',
+          text: 'Client payments are held securely in escrow until a booking is completed. If a client cancels or you decline a paid booking, the funds remain held and are refunded according to platform policy. Earnings from completed bookings unlock for manual withdrawal 2 hours after the service ends. For security, payout bank account details may only be added after your initial 20-day verification period and can only be updated once every 14 days.'
+        },
+        {
+          subtitle: '4. Pricing Transparency, Fees & Non-Circumvention',
           text: 'You must honor the exact Naira (NGN) rates published on your active service listings without surprise surcharges at the Client doorstep. Everything Beauty may charge disclosed platform service commissions or listing fees. Diverting Platform-introduced Clients off-platform to evade fees or policies is grounds for immediate permanent removal.'
         },
         {
-          subtitle: '4. Full Partner Indemnification',
+          subtitle: '5. Full Partner Indemnification',
           text: 'You assume 100% liability for the services you perform and agree to indemnify and hold harmless Everything Beauty, its founders, directors, officers, shareholders, and stakeholders against any Client claim, bodily injury, allergic reaction, property damage, or regulatory dispute arising from your services, products, or conduct.'
         }
       ]

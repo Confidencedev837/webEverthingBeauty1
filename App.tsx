@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
-import { HashRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { ThemeMode } from './types';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
@@ -36,12 +36,30 @@ import { runThemeTransition, resolveIsDark, ThemeTransitionOrigin } from './serv
  * Hides the marketing footer on workspace-style screens (specialist profile, dashboards, agent tools)
  * where it only adds clutter. `/agents` (the public directory) keeps the footer.
  */
-const FOOTER_HIDDEN_PREFIXES: readonly string[] = ['/agent/', '/agents/', '/customer/', '/admin/'];
+const FOOTER_HIDDEN_PREFIXES: readonly string[] = ['/agent/', '/agents/', '/customer/', '/admin/', '/dashboard'];
+const PUBLIC_MARKETING_ROUTES = new Set([
+  '/',
+  '/auth',
+  '/services',
+  '/agents',
+  '/about',
+  '/faq',
+  '/contact',
+  '/terms',
+  '/privacy',
+  '/partner-agreement',
+  '/reset-password',
+  '/dashboard',
+]);
 
 const FooterGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname } = useLocation();
-  const isHidden = FOOTER_HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-  return isHidden ? null : <>{children}</>;
+  const isKnownStatic = PUBLIC_MARKETING_ROUTES.has(pathname);
+  const isServiceOrBooking = pathname.startsWith('/services/') || pathname.startsWith('/book/') || pathname.startsWith('/booking/');
+  const isHiddenPrefix = FOOTER_HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  // Hide footer on root specialist handle pages (e.g. /lashmagicbykim) too
+  const isRootHandle = !isKnownStatic && !isServiceOrBooking && !isHiddenPrefix && /^\/[^/]+$/.test(pathname);
+  return isHiddenPrefix || isRootHandle ? null : <>{children}</>;
 };
 
 const App: React.FC = () => {
@@ -70,18 +88,17 @@ const App: React.FC = () => {
     }
   }, [themeMode]);
 
+  // Preserve legacy /#/... links, OAuth tokens, and password recovery tokens on BrowserRouter
   useEffect(() => {
     const rawHash = window.location.hash || '';
+    if (!rawHash) return;
 
     if (rawHash.includes('type=recovery')) {
-      if (!rawHash.startsWith('#/reset-password')) {
-        const cleanTokens = rawHash.replace(/^#/, '');
-        window.location.hash = `/reset-password?${cleanTokens}`;
-      }
+      const cleanTokens = rawHash.replace(/^#\/?(reset-password\??)?/, '');
+      window.history.replaceState(null, '', `/reset-password${cleanTokens ? `?${cleanTokens}` : ''}`);
       return;
     }
 
-    // Handle OAuth / email-link callbacks without leaving invalid hash routes in HashRouter
     if (rawHash.includes('access_token=') || rawHash.includes('refresh_token=')) {
       const cleanHash = rawHash.replace(/^#\/?/, '').replace(/^#/, '');
       const searchParams = new URLSearchParams(cleanHash);
@@ -89,20 +106,30 @@ const App: React.FC = () => {
       const refreshToken = searchParams.get('refresh_token');
 
       if (accessToken && refreshToken) {
-        supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken
-        }).finally(() => {
-          window.location.hash = '/auth';
-        });
+        supabase.auth
+          .setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          })
+          .finally(() => {
+            window.history.replaceState(null, '', '/auth');
+          });
       } else {
-        window.location.hash = '/auth';
+        window.history.replaceState(null, '', '/auth');
       }
       return;
     }
 
     if (rawHash.includes('error_description=') || rawHash.includes('error=')) {
-      window.location.hash = '/auth';
+      window.history.replaceState(null, '', '/auth');
+      return;
+    }
+
+    // Legacy HashRouter link (e.g. /#/services/abc -> /services/abc, /#/agent/xyz -> /agent/xyz)
+    if (rawHash.startsWith('#/')) {
+      const legacyPath = rawHash.slice(1);
+      window.history.replaceState(null, '', legacyPath || '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
     }
   }, []);
 
@@ -149,7 +176,8 @@ const App: React.FC = () => {
                     <Route path="/partner-agreement" element={<Legal />} />
 
                     {/* New Dashboard & Service Creation Routes */}
-                    <Route path="/customer/dashboard" element={<CustomerDashboard />} />
+                    <Route path="/dashboard" element={<CustomerDashboard />} />
+                    <Route path="/customer/dashboard" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/customer/profile" element={<CustomerProfile />} />
                     <Route path="/agent/dashboard" element={<AgentDashboard />} />
                     <Route path="/agent/create-service" element={<CreateService />} />
@@ -157,6 +185,8 @@ const App: React.FC = () => {
                     <Route path="/admin/dashboard" element={<AdminDashboard />} />
                     <Route path="/admin/login" element={<Auth />} />
                     <Route path="/reset-password" element={<ResetPassword />} />
+                    {/* Direct root specialist handle (e.g. /lashmagicbykim) — NO /artists/ prefix */}
+                    <Route path="/:id" element={<AgentProfile />} />
                     <Route path="*" element={<NotFound />} />
                   </Routes>
                 </ErrorBoundary>
@@ -187,6 +217,14 @@ const App: React.FC = () => {
                           aria-label="Everything Beauty on Instagram"
                         >
                           <InstagramIcon />
+                        </a>
+                        <a
+                          href="https://www.tiktok.com/@everythingbeauty.app"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Everything Beauty on TikTok"
+                        >
+                          <TikTokIcon />
                         </a>
                         <TwitterIcon />
                         <LinkedInIcon />
@@ -282,6 +320,12 @@ const LinkedInIcon = () => (
 const FacebookIcon = () => (
   <svg className="w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 text-[#1877F2] hover:text-[#0d6edc] transition-all transform hover:scale-110 cursor-pointer" fill="currentColor" viewBox="0 0 24 24">
     <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+  </svg>
+);
+
+const TikTokIcon = () => (
+  <svg className="w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 text-[#1A1A1A] dark:text-white hover:text-brand-interactive dark:hover:text-[#A78BCE] transition-all transform hover:scale-110 cursor-pointer" fill="currentColor" viewBox="0 0 24 24">
+    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
   </svg>
 );
 

@@ -70,7 +70,7 @@ export function buildWhatsAppMessage(
         'Status: PENDING SPECIALIST CONFIRMATION',
         'You will receive an automatic status alert the moment your specialist confirms the slot.',
         '',
-        `Secure In-App Chat: ${APP_LIVE_URL}/#/customer/dashboard`,
+        `Secure In-App Chat: ${APP_LIVE_URL}/dashboard`,
         '',
         `Everything Beauty Marketplace | ${APP_LIVE_URL}`
       ].filter(Boolean).join('\n');
@@ -90,7 +90,7 @@ export function buildWhatsAppMessage(
         currencyFormatted ? `Booking Value: ${currencyFormatted}` : '',
         '',
         'Action Required: Please open your specialist dashboard to review and confirm or reschedule.',
-        `Dashboard: ${APP_LIVE_URL}/#/agent/dashboard`,
+        `Dashboard: ${APP_LIVE_URL}/agent/dashboard`,
         '',
         'Everything Beauty Marketplace | Where Beauty Comes to You'
       ].filter(Boolean).join('\n');
@@ -108,7 +108,7 @@ export function buildWhatsAppMessage(
         `Address: ${data.address}`,
         '',
         'Your specialist is scheduled to arrive at your designated address at the appointed time.',
-        `To message your specialist securely, open in-app chat: ${APP_LIVE_URL}/#/customer/dashboard`,
+        `To message your specialist securely, open in-app chat: ${APP_LIVE_URL}/dashboard`,
         '',
         'Direct Support: Reply to this message to reach Everything Beauty Concierge.',
         '',
@@ -140,7 +140,7 @@ export function buildWhatsAppMessage(
         '',
         'Thank you for booking through Everything Beauty.',
         'Please take 30 seconds to rate your specialist and share your verified review:',
-        `${APP_LIVE_URL}/#/customer/dashboard`,
+        `${APP_LIVE_URL}/dashboard`,
         '',
         `Everything Beauty Marketplace | ${APP_LIVE_URL}`
       ].join('\n');
@@ -154,7 +154,7 @@ export function buildWhatsAppMessage(
         'This appointment has been CANCELLED.',
         '',
         'If this was in error or you wish to reschedule with an alternative verified specialist, please visit:',
-        `${APP_LIVE_URL}/#/services`,
+        `${APP_LIVE_URL}/services`,
         '',
         'Everything Beauty Support | Official WhatsApp Line'
       ].join('\n');

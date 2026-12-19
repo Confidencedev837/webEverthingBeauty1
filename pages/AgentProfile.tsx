@@ -59,7 +59,7 @@ import BookingModal from '../components/BookingModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import LottieEmptyState from '../components/LottieEmptyState';
 import { setLastAgentId, clearLastAgentId, markPendingScrollRestore, prepareAuthRedirect } from '../services/navigationState';
-import { canonicalizeCategory, getPublicAppOrigin } from '../constants';
+import { canonicalizeCategory, getPublicAppOrigin, buildPublicShareUrl } from '../constants';
 import { notifyProfileViewed, notifyServiceLiked } from '../services/emailService';
 
 export function getInitialsSvg(name: string) {
@@ -134,6 +134,12 @@ const FacebookIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' 
   </svg>
 );
 
+const TikTokIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+  </svg>
+);
+
 // Custom Share Modal Component
 export const getAppBaseUrl = getPublicAppOrigin;
 
@@ -147,15 +153,15 @@ interface ShareModalProps {
 const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle }) => {
   const [copied, setCopied] = useState(false);
   const { showSnackbar } = useSnackbar();
-  const shareUrl = `${getAppBaseUrl()}/#/agent/${agent.id}`;
-  const shareText = `Check out ${agent.name} (${agent.specialty}) on Everything Beauty!`;
+  const shareUrl = buildPublicShareUrl(`/agent/${agent.slug || agent.id}`);
+  const shareText = `Book ${agent.name}${agent.specialty ? `, ${agent.specialty} specialist` : ''} on Everything Beauty:`;
 
   if (!isOpen) return null;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(shareUrl);
     setCopied(true);
-    showSnackbar?.('Profile link copied to clipboard', 'success');
+    showSnackbar?.('Profile link copied! Ready to share.', 'success');
     setTimeout(() => setCopied(false), 2500);
   };
 
@@ -167,6 +173,12 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
     navigator.clipboard.writeText(shareUrl);
     showSnackbar?.('Profile link copied! Share it on your Instagram Story or DM', 'success');
     window.open('https://www.instagram.com', '_blank');
+  };
+
+  const handleTikTok = () => {
+    navigator.clipboard.writeText(shareUrl);
+    showSnackbar?.('Profile link copied! Paste it in your TikTok bio or video', 'success');
+    window.open('https://www.tiktok.com', '_blank');
   };
 
   const handleTwitter = () => {
@@ -229,7 +241,7 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
           </div>
 
           {/* Quick Social Channels - Real Branded SVGs and Colors */}
-          <div className="grid grid-cols-4 gap-2 mb-4">
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-4">
             {/* WhatsApp */}
             <button
               onClick={handleWhatsApp}
@@ -239,6 +251,17 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
                 <WhatsAppIcon className="w-5 h-5 fill-current" />
               </div>
               <span className="text-[11px] font-black tracking-tight text-[#1A1A1A] dark:text-white">WhatsApp</span>
+            </button>
+
+            {/* TikTok */}
+            <button
+              onClick={handleTikTok}
+              className="flex flex-col items-center justify-center p-2.5 rounded-2xl bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 border border-[#E9ECEF] dark:border-[#333] text-[#1A1A1A] dark:text-white transition-all group cursor-pointer shadow-sm active:scale-95"
+            >
+              <div className="w-10 h-10 rounded-xl bg-black dark:bg-white text-white dark:text-black flex items-center justify-center mb-1.5 shadow-sm group-hover:scale-110 transition-transform">
+                <TikTokIcon className="w-5 h-5 fill-current" />
+              </div>
+              <span className="text-[11px] font-black tracking-tight text-[#1A1A1A] dark:text-white">TikTok</span>
             </button>
 
             {/* Instagram */}
@@ -374,6 +397,7 @@ interface InstagramServicePostCardProps {
   onToggleLike: (e: React.MouseEvent) => void;
   onToggleFavorite: (e: React.MouseEvent) => void;
   onBookService: (service: Service) => void;
+  onOpenChat: () => void;
   isNudged?: boolean;
 }
 
@@ -386,6 +410,7 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
   onToggleLike,
   onToggleFavorite,
   onBookService,
+  onOpenChat,
   isNudged = false
 }) => {
   const { showSnackbar } = useSnackbar();
@@ -410,20 +435,14 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
 
   const handleShareClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const url = `${getAppBaseUrl()}/#/services/${service.id}`;
+    const url = buildPublicShareUrl(`/services/${service.slug || service.id}`);
     navigator.clipboard.writeText(url);
     showSnackbar?.(`Direct link to "${service.name}" copied!`, 'success');
   };
 
-  const handleWhatsApp = (e: React.MouseEvent) => {
+  const handleOpenInAppChat = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!agent.phone) {
-      showSnackbar?.(`Direct chat with ${agent.name} is currently unavailable.`, 'info');
-      return;
-    }
-    const cleanPhone = formatPhoneNumberForWhatsApp(agent.phone);
-    const msg = `Hello ${agent.name}, I want to book your "${service.name}" service (₦${service.price.toLocaleString()}) via Everything Beauty.`;
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+    onOpenChat();
   };
 
   return (
@@ -559,14 +578,15 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
             />
           </button>
 
-          {/* WhatsApp / Chat */}
+          {/* In-App Chat */}
           <button
             type="button"
-            onClick={handleWhatsApp}
-            className="p-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition-transform text-[#1A1A1A] dark:text-white hover:text-emerald-500 cursor-pointer"
-            title="Chat on WhatsApp about this service"
+            onClick={handleOpenInAppChat}
+            className="p-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition-transform text-[#1A1A1A] dark:text-white hover:text-brand-interactive cursor-pointer"
+            title={`Message ${agent.name}`}
+            aria-label={`Message ${agent.name}`}
           >
-            <WhatsAppIcon className="w-5.5 h-5.5 fill-current" />
+            <MessageCircle className="w-5.5 h-5.5" />
           </button>
 
           {/* Share */}
@@ -655,7 +675,7 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
         {/* Link to Full Specs */}
         <div className="pt-2 border-t border-[#E9ECEF]/50 dark:border-[#222222]/50">
           <Link
-            to={`/services/${service.id}`}
+            to={`/services/${service.slug || service.id}`}
             className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center space-x-1"
           >
             <span>View complete service portfolio & reviews</span>
@@ -793,35 +813,43 @@ const AgentProfile: React.FC = () => {
 
   const loadData = async () => {
     if (!id) return;
-    if (!agent || agent.id !== id) {
+    if (!agent || (agent.id !== id && agent.slug !== id)) {
       setLoading(true);
     }
     setError(null);
 
-    // Only query THIS specialist and their services (no full platform database scans!)
-    const [agentRes, agentServicesRes] = await Promise.all([
-      getAgentById(id),
-      getServicesByAgentId(id)
-    ]);
+    const agentRes = await getAgentById(id);
 
     if (agentRes.error || !agentRes.data) {
       setError(agentRes.error || 'Artist profile not found');
       clearLastAgentId();
       setLoading(false);
-    } else {
-      setAgent(agentRes.data);
-      setServices(agentServicesRes.data || []);
-      setLastAgentId(id);
-      setLoading(false);
-      // Fast non-blocking social counts
-      void loadSocialCounts(agentRes.data.id);
-      void notifyProfileViewed({
-        agentId: agentRes.data.id,
-        agentName: agentRes.data.name,
-        viewerId: user?.id,
-        viewerLocation: profile?.location || undefined
-      });
+      return;
     }
+
+    const loadedAgent = agentRes.data;
+    const realAgentId = loadedAgent.id;
+    setAgent(loadedAgent);
+    setLastAgentId(loadedAgent.slug || realAgentId);
+
+    // Upgrade legacy /agent/<id>, /agents/<slug>, or /<uuid> URL silently to direct root /<slug>
+    const canonicalPath = `/${loadedAgent.slug || realAgentId}`;
+    if (location.pathname !== canonicalPath) {
+      navigate(`${canonicalPath}${location.search}${location.hash}`, { replace: true });
+    }
+
+    const agentServicesRes = await getServicesByAgentId(realAgentId);
+    setServices(agentServicesRes.data || []);
+    setLoading(false);
+
+    // Fast non-blocking social counts
+    void loadSocialCounts(realAgentId);
+    void notifyProfileViewed({
+      agentId: realAgentId,
+      agentName: loadedAgent.name,
+      viewerId: user?.id,
+      viewerLocation: profile?.location || undefined
+    });
   };
 
   // Stale-While-Revalidate: Listen for background fresh updates silently
@@ -858,7 +886,7 @@ const AgentProfile: React.FC = () => {
 
   const handleToggleFollow = async (targetId: string) => {
     if (!user) {
-      const returnPath = agent?.id || id ? `/agent/${agent?.id || id}` : '/agents';
+      const returnPath = agent?.slug || agent?.id || id ? `/${agent?.slug || agent?.id || id}` : '/agents';
       navigate(prepareAuthRedirect(returnPath));
       return;
     }
@@ -893,7 +921,7 @@ const AgentProfile: React.FC = () => {
     e?.preventDefault();
 
     if (!user) {
-      const returnPath = agent?.id || id ? `/agent/${agent?.id || id}` : '/services';
+      const returnPath = agent?.slug || agent?.id || id ? `/${agent?.slug || agent?.id || id}` : '/services';
       navigate(prepareAuthRedirect(returnPath));
       return;
     }
@@ -933,7 +961,7 @@ const AgentProfile: React.FC = () => {
     e?.preventDefault();
 
     if (!user) {
-      const returnPath = agent?.id || id ? `/agent/${agent?.id || id}` : '/services';
+      const returnPath = agent?.slug || agent?.id || id ? `/${agent?.slug || agent?.id || id}` : '/services';
       navigate(prepareAuthRedirect(returnPath));
       return;
     }
@@ -983,7 +1011,7 @@ const AgentProfile: React.FC = () => {
     if (!agent) return;
     if (!user) {
       showSnackbar?.('Please sign in to message this specialist.', 'info');
-      navigate(prepareAuthRedirect(`/agent/${agent.id}`));
+      navigate(prepareAuthRedirect(`/${agent.slug || agent.id}`));
       return;
     }
     if (user.id === agent.id) {
@@ -1009,7 +1037,7 @@ const AgentProfile: React.FC = () => {
               <div className="h-10 bg-gray-200 dark:bg-white/10 rounded-xl w-2/3 animate-pulse" />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-1 md:gap-6 pt-6">
+          <div className="grid grid-cols-3 gap-0 -mx-4 md:mx-0 md:gap-6 pt-6">
             {[...Array(6)].map((_, i) => (
               <div key={i} className="aspect-square bg-gray-200 dark:bg-white/10 rounded-none md:rounded-2xl animate-pulse" />
             ))}
@@ -1746,13 +1774,14 @@ const AgentProfile: React.FC = () => {
                               }
                               navigate(`/book/${s.id}`);
                             }}
+                            onOpenChat={handleOpenSpecialistChat}
                             isNudged={isBookingNudgeActive && idx === 0}
                           />
                         ))}
                       </div>
                     ) : (
                       /* Mode 2: 3-Column Square Grid */
-                      <div className="grid grid-cols-3 gap-1 sm:gap-2 md:gap-6 lg:gap-8">
+                      <div className="grid grid-cols-3 gap-0 -mx-3.5 sm:-mx-4 md:mx-0 md:gap-6 lg:gap-8">
                         {filteredServices.map((service) => {
                           const isVideo = isVideoUrl(service.image);
                           const isLiked = likedIds.includes(service.id);
@@ -1839,7 +1868,7 @@ const AgentProfile: React.FC = () => {
 
                               {/* Price Overlay */}
                               <div className="absolute bottom-1.5 left-1.5 md:bottom-3 md:left-3 px-2 py-0.5 md:px-3 md:py-1 rounded-md md:rounded-xl bg-black/80 backdrop-blur-md text-[10px] md:text-xs font-black text-white shadow-sm pointer-events-none">
-                                ₦{service.price >= 1000 ? `${(service.price / 1000).toFixed(0)}k` : service.price}
+                                ₦{service.price >= 1000000 ? `${(service.price / 1000000).toFixed(1).replace(/\.0$/, '')}M` : service.price >= 1000 ? `${Math.round(service.price / 1000).toLocaleString()}k` : Math.round(service.price).toLocaleString()}
                               </div>
 
                               {/* PC Hover Overlay */}
@@ -1904,7 +1933,7 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
               >
                 {reelItems.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-1 sm:gap-2 md:gap-6 lg:gap-8">
+                  <div className="grid grid-cols-3 gap-0 -mx-3.5 sm:-mx-4 md:mx-0 md:gap-6 lg:gap-8">
                     {reelItems.map((reel) => (
                       <div
                         key={reel.id}
@@ -2049,12 +2078,12 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
               >
                 {likedServices.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-1 sm:gap-2 md:gap-6 lg:gap-8">
+                  <div className="grid grid-cols-3 gap-0 -mx-3.5 sm:-mx-4 md:mx-0 md:gap-6 lg:gap-8">
                     {likedServices.map((service) => (
                       <div
                         key={service.id}
                         className="group relative aspect-square bg-gray-100 dark:bg-[#181818] overflow-hidden md:rounded-2xl md:shadow-md md:border md:border-[#E9ECEF] dark:md:border-[#222222] cursor-pointer"
-                        onClick={() => navigate(`/services/${service.id}`)}
+                        onClick={() => navigate(`/services/${service.slug || service.id}`)}
                       >
                         <img
                           src={service.image || getInitialsSvg(service.name)}
@@ -2120,16 +2149,16 @@ const AgentProfile: React.FC = () => {
           target={
             isInquiryChatOpen && user
               ? {
-                  agentId: agent.id,
-                  agentName: agent.name,
-                  agentAvatar: agent.image,
-                  serviceId: services[0]?.id,
-                  serviceName: services[0]?.name,
-                  servicePrice: services[0]?.price,
-                  customerId: user.id,
-                  customerName: currentUser?.name || 'Client',
-                  customerAvatar: currentUser?.avatar,
-                }
+                agentId: agent.id,
+                agentName: agent.name,
+                agentAvatar: agent.image,
+                serviceId: services[0]?.id,
+                serviceName: services[0]?.name,
+                servicePrice: services[0]?.price,
+                customerId: user.id,
+                customerName: currentUser?.name || 'Client',
+                customerAvatar: currentUser?.avatar,
+              }
               : null
           }
           isOpen={isInquiryChatOpen}

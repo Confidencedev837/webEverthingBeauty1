@@ -27,7 +27,7 @@ function sanitizeCallbackUrl(raw: unknown, bookingId: string, serviceId: string)
       return trimmed;
     }
   }
-  return `${DEFAULT_APP_ORIGIN}/#/book/${serviceId}?bookingId=${bookingId}`;
+  return `${DEFAULT_APP_ORIGIN}/book/${serviceId}?bookingId=${bookingId}`;
 }
 
 serve(async (req: Request) => {
@@ -50,7 +50,7 @@ serve(async (req: Request) => {
 
     if (!supabaseUrl || !serviceRoleKey || !supabaseAnonKey) {
       return new Response(
-        JSON.stringify({ success: false, error: "Server configuration incomplete." }),
+        JSON.stringify({ success: false, error: "Online payment is temporarily unavailable. Please try again shortly." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -69,7 +69,7 @@ serve(async (req: Request) => {
     const authHeader = req.headers.get("Authorization") || "";
     if (!authHeader.startsWith("Bearer ")) {
       return new Response(
-        JSON.stringify({ success: false, error: "Authentication required to start payment." }),
+        JSON.stringify({ success: false, error: "Please sign in to pay for your booking." }),
         { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -122,7 +122,7 @@ serve(async (req: Request) => {
 
     if (bookingErr || !booking) {
       return new Response(
-        JSON.stringify({ success: false, error: "Booking record not found." }),
+        JSON.stringify({ success: false, error: "We could not find that booking. Please refresh and try again." }),
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -249,7 +249,7 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           success: false,
-          error: paystackJson?.message || "Could not start Paystack checkout right now. Please try again.",
+          error: "We could not open Paystack checkout right now. Please try again or choose Pay Later.",
         }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -281,7 +281,7 @@ serve(async (req: Request) => {
     const msg = err instanceof Error ? err.message : "Unexpected payment initialization error";
     console.error("paystack-initialize error:", msg);
     return new Response(
-      JSON.stringify({ success: false, error: "Could not initialize payment. Please try again." }),
+      JSON.stringify({ success: false, error: "We could not start payment right now. Please try again." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

@@ -399,7 +399,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
 
     if (!navigator.geolocation) {
       setLocationNotice(
-        'This browser does not support automatic GPS. Just type your street or estate below to pin it on Google Maps.'
+        'Automatic location is not available on this device. Just type your street or estate below to pin it on Google Maps.'
       );
       return;
     }
@@ -413,7 +413,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
 
       if (!isWithinLaunchNigeria(lat, lng)) {
         setLocationNotice(
-          'Your device internet routed outside our launch cities (common on laptops or Wi-Fi). Pick your city below and type your street or estate to pin it on Google Maps.'
+          'Your detected spot looks outside our launch cities (common on laptops or Wi-Fi). Pick your city below and type your street or estate to pin it on Google Maps.'
         );
         return;
       }
@@ -729,7 +729,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                         <motion.span
                           layoutId="cust-visit-pref-indicator"
                           transition={IOS_SPRING}
-                          className="absolute inset-0 rounded-lg bg-gradient-to-r from-[#6C35A6] to-[#562688] shadow-xs"
+                          className="absolute inset-0 rounded-lg bg-gradient-to-r from-[#6C35A6] to-[#562688] shadow-sm"
                           aria-hidden="true"
                         />
                       )}

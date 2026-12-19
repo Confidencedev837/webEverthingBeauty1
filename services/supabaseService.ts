@@ -14,7 +14,8 @@ import {
   AgentBankDetails,
   BookingMessage,
   ChatThreadSummary,
-  PayoutWithdrawalRecord
+  PayoutWithdrawalRecord,
+  PaymentTransactionRecord
 } from '../types';
 
 export function isVideoUrl(url: string | null | undefined): boolean {
@@ -99,7 +100,7 @@ function getStorageCache<T>(key: string): CacheEntry<T> | null {
     const isCatalog = key.startsWith('services:') || key.startsWith('agents:') || key.startsWith('agent:');
     const primaryStorage = isCatalog ? window.localStorage : window.sessionStorage;
     const secondaryStorage = isCatalog ? window.sessionStorage : window.localStorage;
-    
+
     const raw = primaryStorage?.getItem(STORAGE_PREFIX + key) || secondaryStorage?.getItem(STORAGE_PREFIX + key);
     if (!raw) return null;
     return JSON.parse(raw) as CacheEntry<T>;
@@ -113,7 +114,7 @@ function setStorageCache<T>(key: string, entry: CacheEntry<T>): void {
     if (typeof window === 'undefined') return;
     const serialized = JSON.stringify(entry);
     const isCatalog = key.startsWith('services:') || key.startsWith('agents:') || key.startsWith('agent:');
-    
+
     if (isCatalog && window.localStorage) {
       window.localStorage.setItem(STORAGE_PREFIX + key, serialized);
     }
@@ -176,7 +177,7 @@ export function invalidateCache(prefix?: string): void {
           toDelete.forEach(k => storage.removeItem(k));
         });
       }
-    } catch {}
+    } catch { }
     return;
   }
   for (const key of Array.from(memoryCache.keys())) {
@@ -197,7 +198,7 @@ export function invalidateCache(prefix?: string): void {
         toDelete.forEach(k => storage.removeItem(k));
       });
     }
-  } catch {}
+  } catch { }
 }
 
 async function withInFlight<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
@@ -237,6 +238,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         .from('services')
         .select(`
           id,
+          slug,
           agent_id,
           name,
           description,
@@ -248,6 +250,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
           created_at,
           profiles:agent_id (
             id,
+            slug,
             full_name,
             avatar_url,
             specialization,
@@ -308,6 +311,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
 
       return {
         id: s.id,
+        slug: s.slug || undefined,
         name: s.name || 'Untitled Service',
         category: s.category || 'General',
         price: Number(s.price) || 0,
@@ -318,6 +322,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         durationMins: s.duration_mins || 0,
         features: Array.isArray(s.features) ? s.features : [],
         agentId: s.agent_id || agentProfile?.id || '',
+        agentSlug: agentProfile?.slug || undefined,
         agentName: agentProfile?.full_name || 'Beauty Specialist',
         agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
         agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
@@ -353,43 +358,41 @@ export async function getServiceById(id: string, forceRefresh = false): Promise<
   return withInFlight(CACHE_KEY, () => executeFetchServiceById(id, CACHE_KEY));
 }
 
-async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{ data: Service | null; error?: string }> {
+async function executeFetchServiceById(idOrSlug: string, CACHE_KEY: string): Promise<{ data: Service | null; error?: string }> {
   try {
-    // Parallelize service and review queries
-    const [serviceRes, reviewsRes] = await Promise.all([
-      supabase
-        .from('services')
-        .select(`
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
+    const serviceQuery = supabase
+      .from('services')
+      .select(`
+        id,
+        slug,
+        agent_id,
+        name,
+        description,
+        price,
+        category,
+        image_url,
+        duration_mins,
+        features,
+        created_at,
+        profiles:agent_id (
           id,
-          agent_id,
-          name,
-          description,
-          price,
-          category,
-          image_url,
-          duration_mins,
-          features,
-          created_at,
-          profiles:agent_id (
-            id,
-            full_name,
-            avatar_url,
-            specialization,
-            location,
-            bio,
-            verification_status
-          )
-        `)
-        .eq('id', id)
-        .maybeSingle(),
-      supabase
-        .from('reviews')
-        .select('rating')
-        .eq('service_id', id)
-    ]);
+          slug,
+          full_name,
+          avatar_url,
+          specialization,
+          location,
+          bio,
+          verification_status
+        )
+      `);
+
+    const serviceRes = await (isUuid
+      ? serviceQuery.eq('id', idOrSlug).maybeSingle()
+      : serviceQuery.eq('slug', idOrSlug.toLowerCase()).maybeSingle());
 
     if (serviceRes.error) {
-      console.error('Database query error [service by id]:', serviceRes.error.message);
+      console.error('Database query error [service by id/slug]:', serviceRes.error.message);
       return { data: null, error: serviceRes.error.message };
     }
 
@@ -397,6 +400,11 @@ async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{
     if (!s) {
       return { data: null };
     }
+
+    const reviewsRes = await supabase
+      .from('reviews')
+      .select('rating')
+      .eq('service_id', s.id);
 
     const reviews = reviewsRes.data;
     let rating = 0;
@@ -425,6 +433,7 @@ async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{
 
     const serviceObj: Service = {
       id: s.id,
+      slug: s.slug || undefined,
       name: s.name || 'Untitled Service',
       category: s.category || 'General',
       price: Number(s.price) || 0,
@@ -435,6 +444,7 @@ async function executeFetchServiceById(id: string, CACHE_KEY: string): Promise<{
       durationMins: s.duration_mins || 0,
       features: Array.isArray(s.features) ? s.features : [],
       agentId: s.agent_id || agentProfile?.id || '',
+      agentSlug: agentProfile?.slug || undefined,
       agentName: agentProfile?.full_name || 'Beauty Specialist',
       agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
       agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
@@ -483,7 +493,7 @@ async function executeFetchAgents(CACHE_KEY: string): Promise<{ data: Agent[]; e
     const [agentsRes, servicesRes, reviewsRes] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, full_name, specialization, years_exp, avatar_url, banner_url, bio, location, phone, service_type, gallery, verification_status')
+        .select('id, slug, full_name, specialization, years_exp, avatar_url, banner_url, bio, location, phone, service_type, gallery, verification_status')
         .eq('user_type', 'agent'),
       supabase
         .from('services')
@@ -543,6 +553,7 @@ async function executeFetchAgents(CACHE_KEY: string): Promise<{ data: Agent[]; e
 
       return {
         id: a.id,
+        slug: a.slug || undefined,
         name: a.full_name || 'Beauty Specialist',
         specialty: a.specialization || 'Beauty Professional',
         rating,
@@ -587,39 +598,35 @@ export async function getAgentById(id: string, forceRefresh = false): Promise<{ 
   return withInFlight(CACHE_KEY, () => executeFetchAgentById(id, CACHE_KEY));
 }
 
-async function executeFetchAgentById(id: string, CACHE_KEY: string): Promise<{ data: Agent | null; error?: string }> {
+async function executeFetchAgentById(idOrSlug: string, CACHE_KEY: string): Promise<{ data: Agent | null; error?: string }> {
   try {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
+    const cleanedSlug = idOrSlug.trim().toLowerCase();
 
-    // If UUID, fire profile, services, and completed bookings in PARALLEL simultaneously
     let a: any = null;
     let services: any[] = [];
     let completedCount = 0;
 
     if (isUuid) {
       const [profileRes, servicesRes, completedRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('id', id).maybeSingle(),
-        supabase.from('services').select('id').eq('agent_id', id),
-        supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', id).eq('status', 'completed')
+        supabase.from('profiles').select('*').eq('id', idOrSlug).maybeSingle(),
+        supabase.from('services').select('id').eq('agent_id', idOrSlug),
+        supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', idOrSlug).eq('status', 'completed')
       ]);
 
       if (!profileRes.error && profileRes.data) a = profileRes.data;
       services = servicesRes.data || [];
       completedCount = completedRes.count || 0;
-    }
-
-    // Fallback if not found by UUID
-    if (!a) {
-      const { data } = await supabase
+    } else if (/^[a-z0-9][a-z0-9-]{0,60}$/i.test(cleanedSlug)) {
+      const { data: slugProfile, error: slugErr } = await supabase
         .from('profiles')
         .select('*')
+        .eq('slug', cleanedSlug)
         .eq('user_type', 'agent')
-        .order('created_at', { ascending: false })
-        .limit(1)
         .maybeSingle();
-      a = data;
 
-      if (a) {
+      if (!slugErr && slugProfile) {
+        a = slugProfile;
         const [servicesRes, completedRes] = await Promise.all([
           supabase.from('services').select('id').eq('agent_id', a.id),
           supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', a.id).eq('status', 'completed')
@@ -630,7 +637,7 @@ async function executeFetchAgentById(id: string, CACHE_KEY: string): Promise<{ d
     }
 
     if (!a) {
-      return { data: null, error: 'Specialist profile not found in database' };
+      return { data: null, error: 'We could not find this specialist profile.' };
     }
 
     const serviceIds = services.map((s: any) => s.id);
@@ -660,6 +667,7 @@ async function executeFetchAgentById(id: string, CACHE_KEY: string): Promise<{ d
 
     const agentObj: Agent = {
       id: a.id,
+      slug: a.slug || undefined,
       name: a.full_name || 'Beauty Specialist',
       specialty: a.specialization || 'Beauty Professional',
       rating,
@@ -711,6 +719,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
       .from('services')
       .select(`
         id,
+        slug,
         agent_id,
         name,
         description,
@@ -722,6 +731,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         created_at,
         profiles:agent_id (
           id,
+          slug,
           full_name,
           avatar_url,
           specialization,
@@ -778,6 +788,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
 
       return {
         id: s.id,
+        slug: s.slug || undefined,
         name: s.name || 'Untitled Service',
         category: s.category || 'General',
         price: Number(s.price) || 0,
@@ -788,6 +799,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         durationMins: s.duration_mins || 0,
         features: Array.isArray(s.features) ? s.features : [],
         agentId: s.agent_id || agentProfile?.id || '',
+        agentSlug: agentProfile?.slug || undefined,
         agentName: agentProfile?.full_name || 'Beauty Specialist',
         agentImage: agentProfile?.avatar_url || '',
         agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
@@ -1323,7 +1335,7 @@ export async function updateAgentProfile(
   }
 }
 
-// Uploads a file to the public `media` storage bucket and returns its public URL.
+// Uploads a file to the public `service_media` storage bucket and returns its public URL.
 // Storing base64 data URLs in the profiles row is what broke banner/avatar loading.
 export async function uploadMedia(
   userId: string,
@@ -1333,17 +1345,159 @@ export async function uploadMedia(
   try {
     const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
     const path = `${userId}/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const { error } = await supabase.storage.from('media').upload(path, file, {
+    const { error } = await supabase.storage.from('service_media').upload(path, file, {
       cacheControl: '3600',
       upsert: false,
       contentType: file.type || undefined
     });
     if (error) return { error: error.message };
-    const { data } = supabase.storage.from('media').getPublicUrl(path);
-    return { url: data.publicUrl };
+    const { data } = supabase.storage.from('service_media').getPublicUrl(path);
+    const directOrigin = (import.meta.env.VITE_SUPABASE_URL || 'https://oldcuvmiwnvrtypnxwou.supabase.co').replace(/\/+$/, '');
+    const rawPublicUrl = data.publicUrl || '';
+    const proxyIdx = rawPublicUrl.indexOf('/api/eb/');
+    const normalizedUrl = proxyIdx !== -1
+      ? `${directOrigin}/${rawPublicUrl.slice(proxyIdx + '/api/eb/'.length)}`
+      : rawPublicUrl;
+    return { url: normalizedUrl };
   } catch (err: any) {
     return { error: err?.message || 'Upload failed' };
   }
+}
+
+/**
+ * Extracts bucket + object path from a Supabase Storage public or proxied URL
+ * and permanently removes the files so replaced/deleted media never piles up.
+ */
+export async function deleteMediaFromStorage(urls: string[]): Promise<{ removed: number }> {
+  const byBucket = new Map<string, string[]>();
+
+  for (const rawUrl of urls) {
+    if (!rawUrl || typeof rawUrl !== 'string') continue;
+    const cleaned = rawUrl.split('?')[0].trim();
+    const match = cleaned.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/i);
+    if (!match) continue;
+    const bucket = match[1];
+    if (bucket !== 'media' && bucket !== 'service_media') continue;
+    let objectPath = match[2];
+    try {
+      objectPath = decodeURIComponent(objectPath);
+    } catch {
+      // Keep original path if malformed percent-encoding
+    }
+    if (!objectPath) continue;
+    const existing = byBucket.get(bucket) || [];
+    if (!existing.includes(objectPath)) {
+      existing.push(objectPath);
+      byBucket.set(bucket, existing);
+    }
+  }
+
+  let removed = 0;
+  for (const [bucket, paths] of byBucket.entries()) {
+    if (paths.length === 0) continue;
+    try {
+      const { data, error } = await supabase.storage.from(bucket).remove(paths);
+      if (error) {
+        console.warn(`deleteMediaFromStorage (${bucket}) warning:`, error.message);
+      } else {
+        removed += Array.isArray(data) ? data.length : paths.length;
+      }
+    } catch (err) {
+      console.warn(`deleteMediaFromStorage (${bucket}) exception:`, err);
+    }
+  }
+
+  return { removed };
+}
+
+export interface ServiceAnalyticsRecord {
+  serviceId: string;
+  views: number;
+  likes: number;
+  saves: number;
+}
+
+/**
+ * Increments a service's real view count once per browser session per service.
+ * Returns the updated view count (or null if skipped/unavailable).
+ */
+export async function incrementServiceView(serviceId: string): Promise<number | null> {
+  if (!serviceId) return null;
+  const sessionKey = `eb_viewed_svc_${serviceId}`;
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(sessionKey)) {
+      return null;
+    }
+  } catch {
+    // Continue if storage is restricted
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('increment_service_view', {
+      p_service_id: serviceId,
+    });
+    if (error) return null;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(sessionKey, '1');
+      }
+    } catch {
+      // Ignore storage write failure
+    }
+    return typeof data === 'number' ? data : Number(data || 0);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads real per-service performance counters (views, likes, saves) for a specialist's listings.
+ */
+export async function getAgentServicesAnalytics(
+  serviceIds: string[]
+): Promise<Record<string, ServiceAnalyticsRecord>> {
+  const result: Record<string, ServiceAnalyticsRecord> = {};
+  const uniqueIds = Array.from(new Set(serviceIds.filter(Boolean)));
+  for (const id of uniqueIds) {
+    result[id] = { serviceId: id, views: 0, likes: 0, saves: 0 };
+  }
+  if (uniqueIds.length === 0) return result;
+
+  try {
+    const [viewsRes, likesRes, savesRes] = await Promise.all([
+      supabase.from('services').select('id, views_count').in('id', uniqueIds),
+      supabase.from('service_likes').select('service_id').in('service_id', uniqueIds),
+      supabase.from('favorites').select('service_id').in('service_id', uniqueIds),
+    ]);
+
+    if (Array.isArray(viewsRes.data)) {
+      for (const row of viewsRes.data as Array<{ id: string; views_count?: number | null }>) {
+        if (result[row.id]) {
+          result[row.id].views = Math.max(0, Number(row.views_count || 0));
+        }
+      }
+    }
+
+    if (Array.isArray(likesRes.data)) {
+      for (const row of likesRes.data as Array<{ service_id: string }>) {
+        if (result[row.service_id]) {
+          result[row.service_id].likes += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(savesRes.data)) {
+      for (const row of savesRes.data as Array<{ service_id: string }>) {
+        if (result[row.service_id]) {
+          result[row.service_id].saves += 1;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('getAgentServicesAnalytics warning:', err);
+  }
+
+  return result;
 }
 
 export async function updateAgentVerification(agentId: string, status: 'verified' | 'rejected'): Promise<boolean> {
@@ -1871,8 +2025,10 @@ export async function getBookedSlots(agentId: string, date: string): Promise<str
 }
 
 // ==========================================
-// 20-DAY BANK DETAILS LOCK & SECURITY API
+// BANK DETAILS SECURITY: 20-DAY NEW ACCOUNT HOLD + 14-DAY UPDATE COOLDOWN
 // ==========================================
+
+export const BANK_UPDATE_COOLDOWN_DAYS = 14;
 
 export interface AgentBankSecurityStatus {
   details: AgentBankDetails | null;
@@ -1881,13 +2037,18 @@ export interface AgentBankSecurityStatus {
   daysElapsed: number;
   createdAt: string;
   unlockDate: string;
+  isUpdateCooldownActive: boolean;
+  cooldownDaysRemaining: number;
+  lastBankUpdateAt: string | null;
+  nextUpdateDate: string | null;
+  canEditBankDetails: boolean;
 }
 
 export async function getAgentBankDetails(agentId: string, authCreatedAt?: string): Promise<AgentBankSecurityStatus> {
   try {
     const { data: profile } = await supabase
       .from('profiles')
-      .select('updated_at, push_token')
+      .select('updated_at, push_token, bank_details_updated_at')
       .eq('id', agentId)
       .maybeSingle();
 
@@ -1909,24 +2070,57 @@ export async function getAgentBankDetails(agentId: string, authCreatedAt?: strin
     });
 
     let details: AgentBankDetails | null = null;
+    let metaBankUpdatedAt: string | null = null;
 
-    // Check localStorage cache
-    const local = localStorage.getItem(`eb_agent_bank_${agentId}`);
-    if (local) {
-      try {
-        details = JSON.parse(local);
-      } catch {}
-    }
-
-    // Check profile push_token metadata
-    if (!details && profile?.push_token) {
+    // Check profile push_token metadata first (server source of truth)
+    if (profile?.push_token) {
       try {
         const meta = JSON.parse(profile.push_token);
         if (meta.bankDetails) {
           details = meta.bankDetails;
           localStorage.setItem(`eb_agent_bank_${agentId}`, JSON.stringify(details));
         }
-      } catch {}
+        if (typeof meta.bankUpdatedAt === 'string') {
+          metaBankUpdatedAt = meta.bankUpdatedAt;
+        }
+      } catch {
+        // Ignore non-JSON push tokens
+      }
+    }
+
+    // Fallback to localStorage cache only when DB doesn't have bankDetails yet
+    if (!details) {
+      const local = localStorage.getItem(`eb_agent_bank_${agentId}`);
+      if (local) {
+        try {
+          details = JSON.parse(local);
+        } catch {
+          // Ignore malformed local cache
+        }
+      }
+    }
+
+    // Universal 14-day cooldown between bank account updates
+    const lastBankUpdateAt = (profile as { bank_details_updated_at?: string | null } | null)?.bank_details_updated_at || metaBankUpdatedAt || null;
+    let isUpdateCooldownActive = false;
+    let cooldownDaysRemaining = 0;
+    let nextUpdateDate: string | null = null;
+
+    if (lastBankUpdateAt) {
+      const lastMs = new Date(lastBankUpdateAt).getTime();
+      if (Number.isFinite(lastMs)) {
+        const cooldownMs = BANK_UPDATE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+        const nextMs = lastMs + cooldownMs;
+        if (now.getTime() < nextMs) {
+          isUpdateCooldownActive = true;
+          cooldownDaysRemaining = Math.max(1, Math.ceil((nextMs - now.getTime()) / (24 * 60 * 60 * 1000)));
+          nextUpdateDate = new Date(nextMs).toLocaleDateString('en-NG', {
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric'
+          });
+        }
+      }
     }
 
     return {
@@ -1935,7 +2129,12 @@ export async function getAgentBankDetails(agentId: string, authCreatedAt?: strin
       daysRemaining,
       daysElapsed,
       createdAt: regDateStr,
-      unlockDate
+      unlockDate,
+      isUpdateCooldownActive,
+      cooldownDaysRemaining,
+      lastBankUpdateAt,
+      nextUpdateDate,
+      canEditBankDetails: !isLocked && !isUpdateCooldownActive
     };
   } catch (err) {
     console.error('getAgentBankDetails exception:', err);
@@ -1945,7 +2144,12 @@ export async function getAgentBankDetails(agentId: string, authCreatedAt?: strin
       daysRemaining: 20,
       daysElapsed: 0,
       createdAt: new Date().toISOString(),
-      unlockDate: '20 days after signup'
+      unlockDate: '20 days after signup',
+      isUpdateCooldownActive: false,
+      cooldownDaysRemaining: 0,
+      lastBankUpdateAt: null,
+      nextUpdateDate: null,
+      canEditBankDetails: false
     };
   }
 }
@@ -1960,27 +2164,35 @@ export async function updateAgentBankDetails(
     if (status.isLocked) {
       return {
         success: false,
-        error: `Security Verification Active: Bank payout details can only be registered after your initial 20-day verification period (${status.daysRemaining} days remaining).`
+        error: `New accounts wait 20 days before adding payout bank details (${status.daysRemaining} day${status.daysRemaining === 1 ? '' : 's'} remaining).`
+      };
+    }
+
+    if (status.isUpdateCooldownActive) {
+      return {
+        success: false,
+        error: `For your security, payout bank details can only be updated once every ${BANK_UPDATE_COOLDOWN_DAYS} days. You can update them again on ${status.nextUpdateDate}.`
       };
     }
 
     if (!bankDetails.accountNumber || bankDetails.accountNumber.trim().length !== 10) {
-      return { success: false, error: 'Nigerian NUBAN account number must be exactly 10 digits.' };
+      return { success: false, error: 'Please enter a valid 10-digit bank account number.' };
     }
 
     if (!bankDetails.accountName || bankDetails.accountName.trim().length < 3) {
-      return { success: false, error: 'Please enter a valid Account Holder Name matching your official ID.' };
+      return { success: false, error: 'Please enter the exact name on your bank account.' };
     }
 
-    // Save to local cache
+    const nowIso = new Date().toISOString();
     const payload: AgentBankDetails = {
       ...bankDetails,
+      accountNumber: bankDetails.accountNumber.replace(/\D/g, ''),
+      accountName: bankDetails.accountName.trim(),
       isVerified: true,
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     };
-    localStorage.setItem(`eb_agent_bank_${agentId}`, JSON.stringify(payload));
 
-    // Save into profiles metadata in Supabase
+    // Save into Supabase FIRST so the server-side 14-day cooldown trigger is always enforced
     const { data } = await supabase
       .from('profiles')
       .select('push_token')
@@ -1997,25 +2209,34 @@ export async function updateAgentBankDetails(
     }
 
     meta.bankDetails = payload;
-    meta.bankUpdatedAt = new Date().toISOString();
+    meta.bankUpdatedAt = nowIso;
 
     const { error } = await supabase
       .from('profiles')
       .update({
         push_token: JSON.stringify(meta),
-        updated_at: new Date().toISOString()
+        bank_details_updated_at: nowIso,
+        updated_at: nowIso
       })
       .eq('id', agentId);
 
     if (error) {
-      console.warn('updateAgentBankDetails DB warning:', error.message);
+      console.warn('updateAgentBankDetails DB error:', error.message);
+      return {
+        success: false,
+        error: error.message.includes('14 days')
+          ? error.message
+          : 'Could not save your bank details right now. Please try again in a moment.'
+      };
     }
 
+    // Update local cache only after Supabase confirms success
+    localStorage.setItem(`eb_agent_bank_${agentId}`, JSON.stringify(payload));
     invalidateCache(`agent:${agentId}`);
     return { success: true };
   } catch (err: any) {
     console.error('updateAgentBankDetails exception:', err);
-    return { success: false, error: err?.message || 'Failed to update bank details' };
+    return { success: false, error: 'Could not save your bank details right now. Please try again.' };
   }
 }
 
@@ -2067,6 +2288,24 @@ export async function updateService(
 
 export async function deleteService(serviceId: string): Promise<{ success: boolean; error?: string }> {
   try {
+    // Capture media URLs first so we can remove them from Supabase Storage after row deletion
+    let urlsToClean: string[] = [];
+    try {
+      const { data: existingRow } = await supabase
+        .from('services')
+        .select('image_url')
+        .eq('id', serviceId)
+        .maybeSingle();
+      const rawMedia = existingRow?.image_url;
+      if (Array.isArray(rawMedia)) {
+        urlsToClean = rawMedia.filter((u): u is string => typeof u === 'string' && u.length > 0);
+      } else if (typeof rawMedia === 'string' && rawMedia.trim()) {
+        urlsToClean = [rawMedia.trim()];
+      }
+    } catch {
+      // Non-fatal: still proceed with deleting the service row
+    }
+
     const { error } = await supabase
       .from('services')
       .delete()
@@ -2075,6 +2314,10 @@ export async function deleteService(serviceId: string): Promise<{ success: boole
     if (error) {
       console.error('deleteService error:', error.message);
       return { success: false, error: error.message };
+    }
+
+    if (urlsToClean.length > 0) {
+      void deleteMediaFromStorage(urlsToClean);
     }
 
     invalidateCache('services:');
@@ -2435,7 +2678,7 @@ export async function sendUnifiedChatMessage(params: {
       if (inserted.id) {
         void supabase.functions
           .invoke('notify-unread-chat', { body: { messageId: inserted.id } })
-          .catch(() => {});
+          .catch(() => { });
       }
 
       if (typeof window !== 'undefined') {
@@ -2469,7 +2712,7 @@ export async function sendUnifiedChatMessage(params: {
   return {
     success: false,
     threadId: null,
-    error: 'Chat database table is not initialized yet. Please apply the latest Supabase migration.'
+    error: 'Messaging is temporarily unavailable. Please try again in a moment.'
   };
 }
 
@@ -2478,7 +2721,7 @@ export function subscribeToChatThread(
   threadId: string,
   onMessageEvent: (msg: BookingMessage, eventType: 'INSERT' | 'UPDATE') => void
 ): () => void {
-  if (!threadId) return () => {};
+  if (!threadId) return () => { };
 
   const channel = supabase
     .channel(`eb_chat_thread_${threadId}`)
@@ -2775,6 +3018,78 @@ export async function getReviewsForAgent(agentId: string): Promise<Review[]> {
     });
   } catch (err) {
     console.error('getReviewsForAgent exception:', err);
+    return [];
+  }
+}
+
+/** Fetches the set of service IDs a customer has already reviewed so completed visits show accurate review state. */
+export async function getCustomerReviewedServiceIds(customerId: string): Promise<string[]> {
+  if (!customerId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('reviews')
+      .select('service_id')
+      .eq('customer_id', customerId);
+
+    if (error || !data) return [];
+    return Array.from(
+      new Set(
+        data
+          .map((row: { service_id?: string | null }) => row.service_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Fetches a customer's payment & refund receipt ledger from `public.payment_transactions`. */
+export async function getCustomerPaymentTransactions(
+  customerId: string
+): Promise<PaymentTransactionRecord[]> {
+  if (!customerId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('payment_transactions')
+      .select(`
+        id,
+        booking_id,
+        reference,
+        amount_kobo,
+        currency,
+        status,
+        channel,
+        gateway_response,
+        paid_at,
+        created_at
+      `)
+      .eq('customer_id', customerId)
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error || !data) return [];
+
+    return data.map((row: any) => ({
+      id: String(row.id),
+      bookingId: String(row.booking_id),
+      reference: String(row.reference),
+      amountKobo: Number(row.amount_kobo || 0),
+      currency: String(row.currency || 'NGN'),
+      status:
+        row.status === 'success' ||
+          row.status === 'failed' ||
+          row.status === 'abandoned' ||
+          row.status === 'refund_pending' ||
+          row.status === 'refunded'
+          ? row.status
+          : 'initialized',
+      channel: row.channel || undefined,
+      gatewayResponse: row.gateway_response || undefined,
+      paidAt: row.paid_at || undefined,
+      createdAt: row.created_at
+    }));
+  } catch {
     return [];
   }
 }

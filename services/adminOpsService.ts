@@ -1,0 +1,349 @@
+import { supabase } from '../lib/supabase';
+
+export interface AdminLiveStats {
+  totalCustomers: number;
+  totalSpecialists: number;
+  verifiedSpecialists: number;
+  pendingVerifications: number;
+  totalServices: number;
+  totalReviews: number;
+  averageRating: number;
+  totalBookings: number;
+  pendingBookings: number;
+  confirmedBookings: number;
+  completedBookings: number;
+  cancelledBookings: number;
+  todayBookings: number;
+  grossPaidNgn: number;
+  protectedEscrowNgn: number;
+  releasedPayoutsNgn: number;
+  pendingRefundsNgn: number;
+  refundedNgn: number;
+  openSupportCount: number;
+}
+
+export interface AdminBookingRecord {
+  id: string;
+  shortCode: string;
+  serviceName: string;
+  customerName: string;
+  agentName: string;
+  date: string;
+  time: string;
+  status: string;
+  paymentStatus: string;
+  payoutStatus: string;
+  amountNgn: number;
+  paymentReference?: string;
+  createdAt: string;
+}
+
+export interface AdminActivityItem {
+  id: string;
+  kind: 'booking' | 'payment' | 'signup' | 'service' | 'review' | 'support';
+  title: string;
+  detail: string;
+  timestamp: string;
+  amountNgn?: number;
+}
+
+export interface AdminLiveSnapshot {
+  stats: AdminLiveStats;
+  bookings: AdminBookingRecord[];
+  activity: AdminActivityItem[];
+}
+
+export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
+  const [
+    profilesRes,
+    bookingsRes,
+    servicesRes,
+    reviewsRes,
+    txRes,
+    supportRes,
+  ] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, full_name, user_type, verification_status, created_at')
+      .order('created_at', { ascending: false })
+      .limit(200),
+    supabase
+      .from('bookings')
+      .select(`
+        id,
+        date,
+        time,
+        status,
+        total_amount,
+        amount_paid_kobo,
+        payment_status,
+        payment_reference,
+        payout_status,
+        created_at,
+        service:service_id ( name ),
+        customer:customer_id ( full_name ),
+        agent:agent_id ( full_name )
+      `)
+      .order('created_at', { ascending: false })
+      .limit(200),
+    supabase
+      .from('services')
+      .select('id, name, price, created_at, agent:agent_id ( full_name )')
+      .order('created_at', { ascending: false })
+      .limit(150),
+    supabase
+      .from('reviews')
+      .select('id, rating, comment, created_at, service:service_id ( name )')
+      .order('created_at', { ascending: false })
+      .limit(100),
+    supabase
+      .from('payment_transactions')
+      .select('id, booking_id, reference, amount_kobo, status, channel, created_at, paid_at')
+      .order('created_at', { ascending: false })
+      .limit(150),
+    supabase
+      .from('support_threads')
+      .select('id, user_name, user_role, status, last_message_preview, last_message_at, unread_for_admin')
+      .order('last_message_at', { ascending: false })
+      .limit(100),
+  ]);
+
+  const profiles = profilesRes.data || [];
+  const bookingsRaw = bookingsRes.data || [];
+  const servicesRaw = servicesRes.data || [];
+  const reviewsRaw = reviewsRes.data || [];
+  const txRaw = txRes.data || [];
+  const supportRaw = supportRes.data || [];
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  let totalCustomers = 0;
+  let totalSpecialists = 0;
+  let verifiedSpecialists = 0;
+  let pendingVerifications = 0;
+
+  for (const p of profiles) {
+    const role = String(p.user_type || '').toLowerCase();
+    if (role === 'agent') {
+      totalSpecialists += 1;
+      const ver = String(p.verification_status || '').toLowerCase();
+      if (ver === 'verified') verifiedSpecialists += 1;
+      else if (ver === 'pending') pendingVerifications += 1;
+    } else if (role !== 'admin') {
+      totalCustomers += 1;
+    }
+  }
+
+  let pendingBookings = 0;
+  let confirmedBookings = 0;
+  let completedBookings = 0;
+  let cancelledBookings = 0;
+  let todayBookings = 0;
+  let grossPaidNgn = 0;
+  let protectedEscrowNgn = 0;
+  let releasedPayoutsNgn = 0;
+  let pendingRefundsNgn = 0;
+  let refundedNgn = 0;
+
+  const bookings: AdminBookingRecord[] = bookingsRaw.map((b: any) => {
+    const status = String(b.status || 'pending').toLowerCase();
+    const payStatus = String(b.payment_status || 'unpaid').toLowerCase();
+    const payoutStatus = String(b.payout_status || 'unpaid').toLowerCase();
+    const paidNgn =
+      typeof b.amount_paid_kobo === 'number' && b.amount_paid_kobo > 0
+        ? Math.round(b.amount_paid_kobo / 100)
+        : 0;
+    const displayNgn = paidNgn > 0 ? paidNgn : Math.round(Number(b.total_amount || 0));
+
+    if (status === 'pending') pendingBookings += 1;
+    else if (status === 'confirmed') confirmedBookings += 1;
+    else if (status === 'completed') completedBookings += 1;
+    else if (status === 'cancelled') cancelledBookings += 1;
+
+    if (String(b.date || '') === todayIso) todayBookings += 1;
+
+    if (payStatus === 'paid' && paidNgn > 0) {
+      grossPaidNgn += paidNgn;
+      if (payoutStatus === 'paid' || payoutStatus === 'released') {
+        releasedPayoutsNgn += paidNgn;
+      } else if (status === 'cancelled') {
+        pendingRefundsNgn += paidNgn;
+      } else {
+        protectedEscrowNgn += paidNgn;
+      }
+    } else if (payStatus === 'refund_pending' && paidNgn > 0) {
+      pendingRefundsNgn += paidNgn;
+    } else if (payStatus === 'refunded' && paidNgn > 0) {
+      refundedNgn += paidNgn;
+    }
+
+    const serviceObj = Array.isArray(b.service) ? b.service[0] : b.service;
+    const customerObj = Array.isArray(b.customer) ? b.customer[0] : b.customer;
+    const agentObj = Array.isArray(b.agent) ? b.agent[0] : b.agent;
+
+    return {
+      id: String(b.id),
+      shortCode: `EB-${String(b.id).slice(0, 8).toUpperCase()}`,
+      serviceName: String(serviceObj?.name || 'Beauty Service'),
+      customerName: String(customerObj?.full_name || 'Customer'),
+      agentName: String(agentObj?.full_name || 'Specialist'),
+      date: String(b.date || ''),
+      time: String(b.time || ''),
+      status,
+      paymentStatus: payStatus,
+      payoutStatus,
+      amountNgn: displayNgn,
+      paymentReference: b.payment_reference || undefined,
+      createdAt: String(b.created_at || new Date().toISOString()),
+    };
+  });
+
+  const ratingSum = reviewsRaw.reduce((sum: number, r: any) => sum + Number(r.rating || 0), 0);
+  const averageRating =
+    reviewsRaw.length > 0 ? Number((ratingSum / reviewsRaw.length).toFixed(1)) : 0;
+
+  const openSupportCount = supportRaw.filter(
+    (s: any) => s.status !== 'resolved' || Number(s.unread_for_admin || 0) > 0
+  ).length;
+
+  // Build unified chronological live activity stream
+  const activity: AdminActivityItem[] = [];
+
+  for (const b of bookings.slice(0, 25)) {
+    activity.push({
+      id: `bk-${b.id}`,
+      kind: 'booking',
+      title: `${b.customerName} booked ${b.serviceName}`,
+      detail: `${b.shortCode} · with ${b.agentName} · ${b.status}`,
+      timestamp: b.createdAt,
+      amountNgn: b.amountNgn,
+    });
+  }
+
+  for (const tx of txRaw.slice(0, 25)) {
+    const ngn = Math.round(Number(tx.amount_kobo || 0) / 100);
+    activity.push({
+      id: `tx-${tx.id}`,
+      kind: 'payment',
+      title: `Payment ${String(tx.status || 'updated')} (${tx.channel || 'Paystack'})`,
+      detail: tx.reference ? `Ref: ${tx.reference}` : `EB-${String(tx.booking_id).slice(0, 8).toUpperCase()}`,
+      timestamp: String(tx.paid_at || tx.created_at),
+      amountNgn: ngn,
+    });
+  }
+
+  for (const p of profiles.slice(0, 20)) {
+    const isAgent = String(p.user_type || '').toLowerCase() === 'agent';
+    activity.push({
+      id: `pf-${p.id}`,
+      kind: 'signup',
+      title: `New ${isAgent ? 'specialist' : 'customer'} joined: ${p.full_name || 'Member'}`,
+      detail: isAgent
+        ? `Verification: ${p.verification_status || 'pending'}`
+        : 'Customer account created',
+      timestamp: String(p.created_at || new Date().toISOString()),
+    });
+  }
+
+  for (const s of servicesRaw.slice(0, 15)) {
+    const agentObj = Array.isArray(s.agent) ? s.agent[0] : s.agent;
+    activity.push({
+      id: `sv-${s.id}`,
+      kind: 'service',
+      title: `Service listed: ${s.name}`,
+      detail: `by ${agentObj?.full_name || 'Specialist'}`,
+      timestamp: String(s.created_at || new Date().toISOString()),
+      amountNgn: Math.round(Number(s.price || 0)),
+    });
+  }
+
+  for (const r of reviewsRaw.slice(0, 15)) {
+    const srvObj = Array.isArray(r.service) ? r.service[0] : r.service;
+    activity.push({
+      id: `rv-${r.id}`,
+      kind: 'review',
+      title: `${r.rating}-star review on ${srvObj?.name || 'Service'}`,
+      detail: String(r.comment || 'Left a rating'),
+      timestamp: String(r.created_at || new Date().toISOString()),
+    });
+  }
+
+  for (const st of supportRaw.slice(0, 15)) {
+    activity.push({
+      id: `sp-${st.id}`,
+      kind: 'support',
+      title: `Support message from ${st.user_name} (${st.user_role === 'AGENT' ? 'Specialist' : 'Customer'})`,
+      detail: String(st.last_message_preview || 'Needs review'),
+      timestamp: String(st.last_message_at),
+    });
+  }
+
+  activity.sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+  );
+
+  return {
+    stats: {
+      totalCustomers,
+      totalSpecialists,
+      verifiedSpecialists,
+      pendingVerifications,
+      totalServices: servicesRaw.length,
+      totalReviews: reviewsRaw.length,
+      averageRating,
+      totalBookings: bookings.length,
+      pendingBookings,
+      confirmedBookings,
+      completedBookings,
+      cancelledBookings,
+      todayBookings,
+      grossPaidNgn,
+      protectedEscrowNgn,
+      releasedPayoutsNgn,
+      pendingRefundsNgn,
+      refundedNgn,
+      openSupportCount,
+    },
+    bookings,
+    activity: activity.slice(0, 60),
+  };
+}
+
+export type BroadcastAudience = 'all' | 'agent' | 'customer';
+
+export interface BroadcastRecipient {
+  id: string;
+  email: string;
+  name: string;
+  userType: 'customer' | 'agent';
+}
+
+/**
+ * Fetches verified user email recipients from `profiles` for Admin Broadcasts.
+ */
+export async function fetchAdminBroadcastRecipients(): Promise<BroadcastRecipient[]> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, email, full_name, user_type')
+    .in('user_type', ['customer', 'agent'])
+    .not('email', 'is', null);
+
+  if (error || !Array.isArray(data)) return [];
+
+  const seen = new Set<string>();
+  const recipients: BroadcastRecipient[] = [];
+
+  for (const row of data) {
+    const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
+    if (!email || !email.includes('@') || seen.has(email)) continue;
+    seen.add(email);
+    recipients.push({
+      id: String(row.id),
+      email,
+      name: typeof row.full_name === 'string' && row.full_name.trim() ? row.full_name.trim() : 'there',
+      userType: row.user_type === 'agent' ? 'agent' : 'customer',
+    });
+  }
+
+  return recipients;
+}

@@ -49,16 +49,8 @@ export class ErrorBoundary extends Component<Props, State> {
             </h2>
 
             <p className="text-sm text-[#6C757D] dark:text-[#A0A0A0] mb-6 leading-relaxed">
-              We encountered an unexpected issue while rendering this page. You can refresh or return to explore our services.
+              This page ran into a quick hiccup. Tap reload below or head back home to keep browsing.
             </p>
-
-            {this.state.error && (
-              <div className="mb-6 p-3 bg-brand-surface dark:bg-[#1F1F1F] rounded-xl text-left border border-[#E2E8F0] dark:border-[#2C2C2C] max-h-24 overflow-y-auto">
-                <span className="text-[11px] font-mono text-brand-interactive font-bold block break-words">
-                  {this.state.error.message}
-                </span>
-              </div>
-            )}
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
               <button

@@ -138,7 +138,7 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           success: false,
-          error: "Save a valid 10-digit Nigerian NUBAN account below before requesting a withdrawal.",
+          error: "Save a valid 10-digit Nigerian bank account below before requesting a withdrawal.",
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -248,8 +248,7 @@ serve(async (req: Request) => {
         JSON.stringify({
           success: false,
           error:
-            recipientJson?.message ||
-            "Your bank rejected the NUBAN verification. Double-check your bank name and 10-digit account number.",
+            "Your bank could not verify that account number. Please double-check your bank name and 10-digit account number.",
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -268,9 +267,8 @@ serve(async (req: Request) => {
         currency: "NGN",
         recipient: recipientCode,
         reference,
-        reason: `Everything Beauty specialist payout (${bookingIds.length} completed ${
-          bookingIds.length === 1 ? "session" : "sessions"
-        })`,
+        reason: `Everything Beauty specialist payout (${bookingIds.length} completed ${bookingIds.length === 1 ? "session" : "sessions"
+          })`,
       }),
     });
 

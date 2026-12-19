@@ -26,7 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from './Snackbar';
 import { getOptimizedImageUrl } from '../services/imageOptimizer';
 import { prepareAuthRedirect } from '../services/navigationState';
-import { notifyServiceLiked } from '../services/emailService';
+import { notifyServiceLiked, notifyServiceSaved } from '../services/emailService';
 import { buildPublicShareUrl } from '../constants';
 
 /** Compact counter text for tight mobile action rows: 950 -> "950", 1200 -> "1.2k". */
@@ -62,6 +62,7 @@ interface ServiceCardProps {
   index: number;
   onBook?: (service: Service) => void;
   isHighlighted?: boolean;
+  distanceLabel?: string;
 }
 
 const ServiceCard: React.FC<ServiceCardProps> = ({
@@ -69,6 +70,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
   index,
   onBook,
   isHighlighted = false,
+  distanceLabel,
 }) => {
   const { user, currentUser, role } = useAuth();
   const navigate = useNavigate();
@@ -200,11 +202,17 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
       return;
     }
     if (nextState) {
+      const previewImg =
+        mediaSlides.find((s) => s.type === 'image')?.url ||
+        (service.image && !isVideoUrl(service.image) ? service.image : undefined);
       void notifyServiceLiked({
         agentId: service.agentId,
         agentName: service.agentName || 'Specialist',
         serviceId: service.id,
         serviceName: service.name,
+        serviceImage: previewImg,
+        likesCount: likesCount + 1,
+        savesCount: favoritesCount,
         likerId: user?.id,
         likerLocation: currentUser?.address,
         serviceLocation: service.agentLocation,
@@ -229,6 +237,21 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
       showSnackbar(res.error || 'Could not update favorites', 'error');
       return;
     }
+    if (nextState) {
+      const previewImg =
+        mediaSlides.find((s) => s.type === 'image')?.url ||
+        (service.image && !isVideoUrl(service.image) ? service.image : undefined);
+      void notifyServiceSaved({
+        agentId: service.agentId,
+        agentName: service.agentName || 'Specialist',
+        serviceId: service.id,
+        serviceName: service.name,
+        serviceImage: previewImg,
+        savesCount: favoritesCount + 1,
+        likesCount,
+        saverId: user?.id,
+      });
+    }
     showSnackbar(
       nextState
         ? `Saved "${service.name}" to Favorites!`
@@ -242,10 +265,11 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
     e.stopPropagation();
     triggerHaptic(10);
     setShareBurstKey((k) => k + 1);
-    const shareUrl = buildPublicShareUrl(`/services/${service.id}`);
+    const shareUrl = buildPublicShareUrl(`/services/${service.slug || service.id}`);
+    const pricePart = service.price ? ` (₦${Number(service.price).toLocaleString()})` : '';
     const shareData = {
       title: service.name,
-      text: `Check out ${service.name} by ${service.agentName || 'a verified specialist'} on Everything Beauty`,
+      text: `Take a look at ${service.name} by ${service.agentName || 'a verified specialist'}${pricePart} on Everything Beauty`,
       url: shareUrl,
     };
 
@@ -260,7 +284,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
 
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showSnackbar('Service link copied to clipboard.', 'info');
+      showSnackbar('Link copied! Ready to share.', 'info');
     } catch {
       showSnackbar('Could not copy link right now.', 'error');
     }
@@ -313,15 +337,29 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
   const subtitleParts = [service.category, service.agentLocation].filter(Boolean);
   const hasRating = (service?.rating ?? 0) > 0;
 
+  const handleCardSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (didSwipeRef.current) {
+      didSwipeRef.current = false;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('a, button, input, select, textarea, [data-no-card-nav]')) {
+      return;
+    }
+    navigate(`/services/${service.slug || service.id}`);
+  };
+
   return (
     <motion.div
       id={`service-${service.id}`}
       ref={cardRef}
+      onClick={handleCardSurfaceClick}
       initial={{ opacity: 0, y: 24 }}
       whileInView={{ opacity: 1, y: 0 }}
+      whileTap={prefersReducedMotion ? undefined : { scale: 0.99 }}
       transition={{ delay: Math.min(index * 0.04, 0.24), duration: 0.36 }}
       viewport={{ once: true }}
-      className={`group relative rounded-3xl overflow-hidden border transition-all duration-300 flex flex-col h-full transform-gpu bg-white dark:bg-[#141414] shadow-[0_8px_28px_rgba(50,16,77,0.07)] dark:shadow-[0_10px_30px_rgba(0,0,0,0.5)] hover:shadow-[0_16px_40px_rgba(108,53,166,0.16)] hover:-translate-y-1 ${isHighlighted
+      className={`group relative rounded-3xl overflow-hidden border transition-all duration-300 flex flex-col h-full transform-gpu cursor-pointer bg-white dark:bg-[#141414] shadow-[0_8px_28px_rgba(50,16,77,0.07)] dark:shadow-[0_10px_30px_rgba(0,0,0,0.5)] hover:shadow-[0_16px_40px_rgba(108,53,166,0.16)] hover:-translate-y-1 ${isHighlighted
         ? 'ring-4 ring-brand-interactive border-brand-interactive shadow-[0_0_35px_rgba(108,53,166,0.45)]'
         : 'border-[#EAE4F2] dark:border-[#242424] hover:border-brand-interactive/35 dark:hover:border-brand-interactive/40'
         }`}
@@ -329,7 +367,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
       {/* 1. INSTAGRAM POST HEADER: Specialist Avatar Ring + Name + Category/Location + Rating */}
       <div className="flex items-center justify-between gap-2.5 px-3.5 py-3">
         <Link
-          to={`/agent/${service?.agentId || ''}`}
+          to={`/${service?.agentSlug || service?.agentId || ''}`}
           className="flex items-center gap-2.5 min-w-0 group/agent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-xl"
           title={agentName}
         >
@@ -363,6 +401,11 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
             {subtitleParts.length > 0 && (
               <p className="text-xs font-medium leading-tight mt-0.5 text-[#6C757D] dark:text-[#A0A0A0] truncate">
                 {subtitleParts.join(' \u00b7 ')}
+              </p>
+            )}
+            {distanceLabel && (
+              <p className="text-[11px] font-semibold leading-tight mt-0.5 text-brand-interactive dark:text-brand-accent truncate">
+                {distanceLabel}
               </p>
             )}
           </div>
@@ -426,7 +469,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
         )}
 
         <Link
-          to={`/services/${service.id}`}
+          to={`/services/${service.slug || service.id}`}
           onClick={(e) => {
             if (didSwipeRef.current) {
               e.preventDefault();
@@ -506,35 +549,34 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
           )}
         </Link>
 
-          {/* Subtle bottom-right scrim so stacked white action icons and counts stay legible over bright media */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/55 via-black/15 to-transparent z-10"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-black/35 via-black/10 to-transparent z-10"
-          />
+        {/* Subtle bottom-right scrim so stacked white action icons and counts stay legible over bright media */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/55 via-black/15 to-transparent z-10"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-black/35 via-black/10 to-transparent z-10"
+        />
 
-          {/* 3. TIKTOK-STYLE RIGHT VERTICAL ACTION RAIL OVER SERVICE MEDIA */}
-          <div
-            className="absolute right-2.5 bottom-3 z-20 flex flex-col items-center gap-2.5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Like button + live count */}
-            <motion.button
-              type="button"
-              onClick={handleToggleLike}
-              whileTap={prefersReducedMotion ? undefined : { scale: 0.8 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 20 }}
-              title={isLiked ? 'Unlike service' : 'Like service'}
-              aria-label={`${isLiked ? 'Unlike service' : 'Like service'}, ${likesCount} ${
-                likesCount === 1 ? 'like' : 'likes'
+        {/* 3. TIKTOK-STYLE RIGHT VERTICAL ACTION RAIL OVER SERVICE MEDIA */}
+        <div
+          className="absolute right-2.5 bottom-3 z-20 flex flex-col items-center gap-2.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Like button + live count */}
+          <motion.button
+            type="button"
+            onClick={handleToggleLike}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.8 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 20 }}
+            title={isLiked ? 'Unlike service' : 'Like service'}
+            aria-label={`${isLiked ? 'Unlike service' : 'Like service'}, ${likesCount} ${likesCount === 1 ? 'like' : 'likes'
               }`}
-              aria-pressed={isLiked}
-              className="group/action relative flex flex-col items-center justify-center gap-1 min-w-[44px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-full"
-            >
-              <span className="relative w-11 h-11 rounded-full bg-black/38 backdrop-blur-md border border-white/20 shadow-[0_6px_18px_rgba(0,0,0,0.32)] flex items-center justify-center transition-colors group-hover/action:bg-black/55">
+            aria-pressed={isLiked}
+            className="group/action relative flex flex-col items-center justify-center gap-1 min-w-[44px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-full"
+          >
+            <span className="relative w-11 h-11 rounded-full bg-black/38 backdrop-blur-md border border-white/20 shadow-[0_6px_18px_rgba(0,0,0,0.32)] flex items-center justify-center transition-colors group-hover/action:bg-black/55">
               {!prefersReducedMotion && likeBurstKey > 0 && isLiked && (
                 <motion.span
                   key={`like-ring-${likeBurstKey}`}
@@ -702,7 +744,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
       <div className="flex flex-col flex-grow px-4 pb-3.5 pt-3 gap-3">
         <div className="space-y-1">
           <Link
-            to={`/services/${service.id}`}
+            to={`/services/${service.slug || service.id}`}
             className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
           >
             <h3 className="text-[18px] sm:text-[19.5px] font-serif font-bold leading-snug tracking-tight text-[#1A1A1A] dark:text-white line-clamp-1 group-hover:text-brand-interactive transition-colors">
@@ -763,7 +805,10 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
 
           <button
             type="button"
-            onClick={handleBookClick}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleBookClick();
+            }}
             className="shrink-0 min-h-[44px] px-4 sm:px-5 py-2.5 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-xl sm:rounded-full font-bold text-[13.5px] sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-[0_6px_18px_rgba(108,53,166,0.34)] hover:shadow-[0_10px_24px_rgba(108,53,166,0.48)] transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive focus-visible:ring-offset-2"
           >
             <Calendar className="w-4 h-4 shrink-0" />

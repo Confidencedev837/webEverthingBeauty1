@@ -21,7 +21,7 @@ const NotFound: React.FC = () => {
   const lastServiceId = getLastServiceId();
 
   const servicesPath = lastServiceId ? `/services/${lastServiceId}` : '/services';
-  const agentsPath = lastAgentId ? `/agent/${lastAgentId}` : '/agents';
+  const agentsPath = lastAgentId ? `/${lastAgentId}` : '/agents';
 
   return (
     <div className="min-h-screen bg-brand-background dark:bg-[#0D0D0D] text-[#1A1A1A] dark:text-white flex items-center justify-center px-4 py-20 relative overflow-hidden transition-colors duration-300">
@@ -46,7 +46,7 @@ const NotFound: React.FC = () => {
       >
         <div className="px-4 py-2 rounded-2xl bg-[#1A1A1A] dark:bg-white text-white dark:text-[#1A1A1A] font-black text-xs sm:text-sm tracking-wider uppercase shadow-xl border border-black/10 dark:border-white/20 transform -rotate-12 flex items-center space-x-2">
           <Tag className="w-3.5 h-3.5" />
-          <span>Status: 404</span>
+          <span>Page Not Found</span>
         </div>
       </motion.div>
 

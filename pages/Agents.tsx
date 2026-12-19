@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Star, ShieldCheck, MapPin, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
+import { Search, Star, ShieldCheck, MapPin, LocateFixed, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
 import { Link, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Agent, Service, UserRole } from '../types';
 import { getAgents, getServices, getCached } from '../services/supabaseService';
@@ -8,9 +8,21 @@ import { searchAgentsIntelligently } from '../services/intelligentSearch';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import LoadingState from '../components/LoadingState';
+import NearMeLocationNote from '../components/NearMeLocationNote';
 import IntelligentSearchBar from '../components/IntelligentSearchBar';
+import CategoryDropdown from '../components/CategoryDropdown';
 import BookingModal from '../components/BookingModal';
 import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants';
+import {
+  Coordinates,
+  NEAR_ME_DEFAULT_KM,
+  NEAR_ME_MAX_KM,
+  NEAR_ME_RADIUS_OPTIONS,
+  getDistanceKmToLocation,
+  formatDistanceAndEta,
+  resolveAreaCoordinates,
+  requestOptInUserCoordinates,
+} from '../services/locationDistance';
 import {
   getLastAgentId,
   clearLastAgentId,
@@ -29,7 +41,7 @@ const Agents: React.FC = () => {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const [searchParams] = useSearchParams();
-  const { user, role } = useAuth();
+  const { user, currentUser, role } = useAuth();
   const { showSnackbar } = useSnackbar();
   const isViewAllExplicit = searchParams.get('all') === 'true' || searchParams.get('view') === 'all';
 
@@ -45,7 +57,44 @@ const Agents: React.FC = () => {
   const [search, setSearch] = useState(savedFilters?.search || '');
   const [selectedSpecialty, setSelectedSpecialty] = useState(savedFilters?.specialty || 'All');
   const [sortBy, setSortBy] = useState(savedFilters?.sortBy || 'relevance');
+  const [nearMeActive, setNearMeActive] = useState(false);
+  const [nearMeRadiusKm, setNearMeRadiusKm] = useState<number>(NEAR_ME_DEFAULT_KM);
+  const [locatingNearMe, setLocatingNearMe] = useState(false);
+  const [userCoords, setUserCoords] = useState<Coordinates | null>(null);
   const [visibleCount, setVisibleCount] = useState(savedFilters?.visibleCount || 10);
+
+  const handleToggleNearMe = async () => {
+    if (nearMeActive) {
+      setNearMeActive(false);
+      return;
+    }
+    setLocatingNearMe(true);
+    try {
+      const coords = await requestOptInUserCoordinates();
+      setUserCoords(coords);
+      setNearMeActive(true);
+      showSnackbar(`Showing specialists nearest to you (within ${nearMeRadiusKm} km).`, 'success');
+    } catch (err) {
+      const fallbackCoords = resolveAreaCoordinates(currentUser?.address);
+      if (fallbackCoords) {
+        setUserCoords(fallbackCoords);
+        setNearMeActive(true);
+        showSnackbar(
+          `Showing specialists closest to your saved area (within ${nearMeRadiusKm} km).`,
+          'info'
+        );
+      } else {
+        showSnackbar(
+          err instanceof Error
+            ? err.message
+            : 'We could not pinpoint your area right now.',
+          'error'
+        );
+      }
+    } finally {
+      setLocatingNearMe(false);
+    }
+  };
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState<Service | null>(null);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -59,7 +108,7 @@ const Agents: React.FC = () => {
     if (!isViewAllExplicit) {
       const lastAgentId = getLastAgentId();
       if (lastAgentId) {
-        navigate(`/agent/${lastAgentId}`, { replace: true });
+        navigate(`/${lastAgentId}`, { replace: true });
         return;
       }
     } else {
@@ -135,7 +184,7 @@ const Agents: React.FC = () => {
       }
       navigate(`/book/${agentService.id}`);
     } else {
-      navigate(`/agent/${agent.id}`);
+      navigate(`/${agent.slug || agent.id}`);
     }
   };
 
@@ -166,11 +215,24 @@ const Agents: React.FC = () => {
   }, [agents, search, isSearchActive, selectedSpecialty]);
 
   const sortedAgents = useMemo(() => {
-    const list = [...intelligentResult.matches];
+    let list = [...intelligentResult.matches];
+    if (nearMeActive && userCoords) {
+      list = list.filter((a) => {
+        const dist = getDistanceKmToLocation(userCoords, a.location);
+        return dist !== null && dist <= nearMeRadiusKm;
+      });
+    }
     if (sortBy === 'rating') return list.sort((a, b) => b.rating - a.rating);
     if (sortBy === 'experience') return list.sort((a, b) => b.experience - a.experience);
+    if (nearMeActive && userCoords) {
+      return list.sort((a, b) => {
+        const da = getDistanceKmToLocation(userCoords, a.location) ?? 9999;
+        const db = getDistanceKmToLocation(userCoords, b.location) ?? 9999;
+        return da - db;
+      });
+    }
     return list;
-  }, [intelligentResult.matches, sortBy]);
+  }, [intelligentResult.matches, sortBy, nearMeActive, userCoords, nearMeRadiusKm]);
 
   const paginatedAgents = useMemo(() => {
     return sortedAgents.slice(0, visibleCount);
@@ -230,9 +292,13 @@ const Agents: React.FC = () => {
             transition={{ delay: 0.2 }}
             className="grid grid-cols-2 gap-3 sm:gap-4 md:gap-6 w-full lg:w-auto"
           >
-            <div className="p-4 sm:p-6 md:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-2xl sm:rounded-3xl md:rounded-[2.5rem] shadow-lg sm:shadow-xl border border-transparent hover:border-brand-interactive/20 transition-all text-center">
-              <div className="text-2xl sm:text-3xl md:text-4xl font-serif font-black text-brand-interactive mb-1 sm:mb-2">{agents.length}</div>
-              <div className="text-[9px] sm:text-[10px] font-bold text-[#6C757D]">Active Artists</div>
+            <div className="p-4 sm:p-6 md:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-2xl sm:rounded-3xl md:rounded-[2.5rem] shadow-lg sm:shadow-xl border border-transparent hover:border-brand-interactive/20 transition-all text-center flex flex-col items-center justify-center">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-brand-interactive/10 dark:bg-brand-interactive/15 flex items-center justify-center mb-2">
+                <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6 text-brand-interactive" strokeWidth={1.8} aria-hidden="true" />
+              </div>
+              <div className="text-[11px] sm:text-xs font-semibold text-[#5E566B] dark:text-[#B0A8BE]">
+                Verified Artists
+              </div>
             </div>
             <div className="p-4 sm:p-6 md:p-8 bg-brand-interactive text-white rounded-2xl sm:rounded-3xl md:rounded-[2.5rem] shadow-lg sm:shadow-xl shadow-brand-interactive/20 transition-all text-center">
               <div className="text-2xl sm:text-3xl md:text-4xl font-serif font-black mb-1 sm:mb-2 flex items-center justify-center space-x-1.5">
@@ -300,53 +366,95 @@ const Agents: React.FC = () => {
                 transition={{ duration: 0.2 }}
                 className="space-y-4"
               >
-                {/* Sort & Filter Controls */}
-                <div className="flex items-center justify-between px-1">
-                  <div className="flex items-center space-x-3 bg-brand-background dark:bg-[#1A1A1A] px-4 py-2.5 rounded-2xl shadow-md border border-brand-interactive/20 shadow-[0_4px_12px_rgba(0,0,0,0.05)]">
-                    <div className="bg-brand-interactive/10 p-2 rounded-xl text-brand-interactive">
+                {/* Sort & Prominent Opt-In Near Me Controls */}
+                <div className="flex flex-wrap items-center gap-2.5 px-1">
+                  {role !== UserRole.AGENT && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleNearMe()}
+                        disabled={locatingNearMe}
+                        className={`min-h-[44px] px-5 py-2 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer border shadow-sm ${nearMeActive
+                            ? 'bg-brand-interactive text-white border-brand-interactive shadow-[0_8px_20px_rgba(108,53,166,0.32)]'
+                            : 'bg-brand-interactive/[0.08] dark:bg-[#1E1A28] text-brand-primary dark:text-white border-brand-interactive/30 hover:border-brand-interactive hover:bg-brand-interactive/15'
+                          }`}
+                      >
+                        <LocateFixed className={`w-4 h-4 text-brand-interactive ${nearMeActive ? '!text-white' : ''} ${locatingNearMe ? 'animate-spin' : ''}`} />
+                        <span>
+                          {locatingNearMe
+                            ? 'Finding specialists nearest to you...'
+                            : nearMeActive
+                              ? `Nearest (${nearMeRadiusKm} km)`
+                              : 'Find Nearest to Me'}
+                        </span>
+                        {nearMeActive && <X className="w-3.5 h-3.5 opacity-85" />}
+                      </button>
+
+                      {nearMeActive && (
+                        <div
+                          role="group"
+                          aria-label="Distance range"
+                          className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1A1A1A] border border-brand-interactive/25 shadow-sm"
+                        >
+                          {NEAR_ME_RADIUS_OPTIONS.map((km) => (
+                            <button
+                              key={km}
+                              type="button"
+                              onClick={() => setNearMeRadiusKm(km)}
+                              className={`min-h-[34px] px-3 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${nearMeRadiusKm === km
+                                  ? 'bg-brand-interactive text-white'
+                                  : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive'
+                                }`}
+                            >
+                              {km} km
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {nearMeActive && userCoords && (
+                    <div className="basis-full">
+                      <NearMeLocationNote
+                        coords={userCoords}
+                        radiusKm={nearMeRadiusKm}
+                        resultCount={sortedAgents.length}
+                        noun="specialists"
+                      />
+                    </div>
+                  )}
+
+                  {/* Animated Category Dropdown */}
+                  <CategoryDropdown
+                    categories={specializations}
+                    selected={selectedSpecialty}
+                    label="Specialty"
+                    onSelect={(spec) => {
+                      setSelectedSpecialty(spec);
+                      setVisibleCount(10);
+                    }}
+                  />
+
+                  <div className="flex items-center space-x-3 bg-brand-background dark:bg-[#1A1A1A] px-4 py-2 rounded-full shadow-sm border border-brand-interactive/20">
+                    <div className="bg-brand-interactive/10 p-1.5 rounded-full text-brand-interactive">
                       <MapPin className="w-4 h-4" />
                     </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10px] font-black text-[#6C757D] leading-none mb-0.5">Filter & Sort</span>
+                    <div className="flex flex-col pr-2">
+                      <span className="text-[10px] font-bold text-[#6C757D] dark:text-[#A09BAE] leading-none mb-0.5">Show first</span>
                       <select
                         value={sortBy}
                         onChange={(e) => setSortBy(e.target.value)}
+                        aria-label="Sort specialists"
                         className="bg-transparent text-[#1A1A1A] dark:text-white outline-none cursor-pointer font-bold text-xs sm:text-sm hover:text-brand-interactive transition-colors appearance-none pr-4"
                       >
-                        <option value="relevance">Relevance</option>
-                        <option value="rating">Highest Rated</option>
-                        <option value="experience">Most Experienced</option>
+                        <option value="relevance" className="bg-white dark:bg-[#1A1A1A]">Recommended</option>
+                        <option value="rating" className="bg-white dark:bg-[#1A1A1A]">Highest Rated</option>
+                        <option value="experience" className="bg-white dark:bg-[#1A1A1A]">Most Experienced</option>
                       </select>
                     </div>
                   </div>
-
-                  <div className="text-xs text-[#6C757D] font-bold">
-                    Showing <span className="text-brand-interactive font-black">{sortedAgents.length}</span> artists
-                  </div>
                 </div>
-
-                {/* Specialty Filters */}
-                {specializations.length > 1 && (
-                  <div className="overflow-x-auto pb-2 scrollbar-hide">
-                    <div className="flex bg-white/50 dark:bg-[#1A1A1A]/50 backdrop-blur-xl p-1 sm:p-1.5 md:p-2 rounded-2xl md:rounded-[2rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-lg sm:shadow-xl inline-flex min-w-full sm:min-w-0">
-                      {specializations.map(spec => (
-                        <button
-                          key={spec}
-                          onClick={() => {
-                            setSelectedSpecialty(spec);
-                            setVisibleCount(10);
-                          }}
-                          className={`px-3 sm:px-5 md:px-8 py-2 sm:py-3 md:py-4 rounded-xl md:rounded-[1.5rem] text-sm font-black transition-all whitespace-nowrap cursor-pointer ${selectedSpecialty.toLowerCase() === spec.toLowerCase()
-                            ? 'bg-brand-interactive text-white shadow-lg'
-                            : 'text-[#6C757D] hover:text-brand-interactive'
-                            }`}
-                        >
-                          {spec}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </motion.div>
             )}
           </div>
@@ -466,7 +574,7 @@ const Agents: React.FC = () => {
                       {/* Header Row: Name & Rating */}
                       <div className="flex items-center justify-between gap-1.5">
                         <Link
-                          to={`/agent/${agent.id}`}
+                          to={`/${agent.slug || agent.id}`}
                           className="text-sm sm:text-base md:text-lg font-serif font-bold text-[#1A1A1A] dark:text-white truncate group-hover:text-brand-interactive transition-colors"
                         >
                           {agent.name}
@@ -489,6 +597,15 @@ const Agents: React.FC = () => {
                             <span className="truncate max-w-[120px] sm:max-w-[150px]">{agent.location}</span>
                           </span>
                         )}
+                        {nearMeActive && userCoords && (() => {
+                          const distKm = getDistanceKmToLocation(userCoords, agent.location);
+                          if (distKm === null) return null;
+                          return (
+                            <span className="text-[11px] font-semibold text-brand-interactive dark:text-brand-accent">
+                              · {formatDistanceAndEta(distKm)}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {/* Bio Snippet */}
@@ -531,7 +648,7 @@ const Agents: React.FC = () => {
                       <span>Book Now</span>
                     </button>
                     <Link
-                      to={`/agent/${agent.id}`}
+                      to={`/${agent.slug || agent.id}`}
                       className="flex-1 sm:flex-none sm:w-40 py-2.5 px-4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] text-[#5C556A] dark:text-[#A59EB5] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.1] font-semibold text-xs transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer whitespace-nowrap"
                     >
                       <span>View Profile</span>
@@ -545,19 +662,42 @@ const Agents: React.FC = () => {
                 <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-6 text-brand-interactive shadow-[0_0_20px_rgba(108,53,166,0.15)]">
                   <Search className="w-8 h-8 sm:w-10 sm:h-10" />
                 </div>
-                <h3 className="text-2xl sm:text-3xl font-serif font-bold mb-2">No beauty specialists found</h3>
+                <h3 className="text-2xl sm:text-3xl font-bold mb-2">
+                  {nearMeActive ? `No specialists within ${nearMeRadiusKm} km` : 'No beauty specialists found'}
+                </h3>
                 <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#B0B0B0] max-w-md mx-auto mb-6">
                   {agents.length === 0
                     ? 'No beauty professionals have registered yet.'
-                    : 'Try refining your search terms or selecting another specialization.'}
+                    : nearMeActive
+                      ? 'Try widening your distance range or view specialists across all locations.'
+                      : 'Try refining your search terms or selecting another specialization.'}
                 </p>
                 {agents.length > 0 && (
-                  <button
-                    onClick={() => { setSearch(''); setSelectedSpecialty('All'); }}
-                    className="px-6 py-3 bg-brand-interactive text-white rounded-xl text-xs font-bold shadow-lg shadow-brand-interactive/20 hover:scale-105 transition-all"
-                  >
-                    Reset Filters
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
+                      <button
+                        type="button"
+                        onClick={() => setNearMeRadiusKm(NEAR_ME_MAX_KM)}
+                        className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
+                      >
+                        Widen to {NEAR_ME_MAX_KM} km
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNearMeActive(false);
+                        setSearch('');
+                        setSelectedSpecialty('All');
+                      }}
+                      className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
+                          ? 'bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-white border border-brand-interactive/25'
+                          : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90'
+                        }`}
+                    >
+                      {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
+                    </button>
+                  </div>
                 )}
               </div>
             )}

@@ -222,7 +222,7 @@ const GuestHome: React.FC = () => {
               <Typewriter phrases={HERO_PHRASES} loop />
             </h1>
 
-           all the ot <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
+            all the ot <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
               Discover Nigeria's finest beauty professionals. On-demand, in-shop, or hybrid—instantly.
             </p>
 
@@ -236,7 +236,7 @@ const GuestHome: React.FC = () => {
               </Link>
 
               <Link
-                to="/services"
+                to="/services?all=true"
                 className="px-6 py-3.5 sm:px-10 sm:py-5 bg-white/50 dark:bg-white/5 backdrop-blur-xl text-[#1A1A1A] dark:text-white border-2 border-transparent hover:border-brand-interactive rounded-2xl sm:rounded-[2rem] text-base sm:text-lg font-bold transition-all transform hover:scale-105 text-center shadow-lg sm:shadow-xl"
               >
                 Explore Services
@@ -264,7 +264,7 @@ const GuestHome: React.FC = () => {
               </p>
             </div>
             <Link
-              to="/services"
+              to="/services?all=true"
               className="inline-flex items-center space-x-2 text-sm font-black text-brand-interactive hover:underline shrink-0"
             >
               <span>Browse All Services</span>
@@ -663,7 +663,7 @@ const GuestHome: React.FC = () => {
                   <span>Join as a Beauty Specialist</span>
                   <ArrowRight className="w-5 h-5 group-hover:translate-x-2 transition-transform duration-300" />
                 </Link>
-                <Link to="/services" className="w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-white/5 backdrop-blur-2xl text-white border-2 border-white/20 rounded-2xl sm:rounded-[2rem] font-bold text-sm sm:text-base md:text-lg hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center text-center shadow-xl sm:shadow-2xl">
+                <Link to="/services?all=true" className="w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-white/5 backdrop-blur-2xl text-white border-2 border-white/20 rounded-2xl sm:rounded-[2rem] font-bold text-sm sm:text-base md:text-lg hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center text-center shadow-xl sm:shadow-2xl">
                   Book a Service Now
                 </Link>
               </div>

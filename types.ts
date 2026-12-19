@@ -55,6 +55,7 @@ export interface ServiceGalleryItem {
 
 export interface Service {
   id: string;
+  slug?: string;
   name: string;
   category: string;
   price: number;
@@ -65,6 +66,7 @@ export interface Service {
   durationMins?: number;
   features?: string[];
   agentId: string;
+  agentSlug?: string;
   agentName: string;
   agentImage: string;
   agentSpecialty: string;
@@ -78,6 +80,7 @@ export interface Service {
 
 export interface Agent {
   id: string;
+  slug?: string;
   name: string;
   specialty: string;
   rating: number;
@@ -110,6 +113,7 @@ export interface Booking {
   customerAvatar?: string;
   customerPhone?: string;
   agentId: string;
+  agentSlug?: string;
   agentName: string;
   agentAvatar?: string;
   date: string;
@@ -199,6 +203,7 @@ export interface ChatThreadSummary {
   customerName: string;
   customerAvatar?: string;
   agentId: string;
+  agentSlug?: string;
   agentName: string;
   agentAvatar?: string;
   agentSpecialty?: string;
@@ -220,9 +225,23 @@ export interface ChatContextTarget {
   customerName?: string;
   customerAvatar?: string;
   agentId: string;
+  agentSlug?: string;
   agentName: string;
   agentAvatar?: string;
   serviceId?: string;
   serviceName?: string;
   servicePrice?: number;
+}
+
+export interface PaymentTransactionRecord {
+  id: string;
+  bookingId: string;
+  reference: string;
+  amountKobo: number;
+  currency: string;
+  status: 'initialized' | 'success' | 'failed' | 'abandoned' | 'refund_pending' | 'refunded';
+  channel?: string;
+  gatewayResponse?: string;
+  paidAt?: string;
+  createdAt: string;
 }

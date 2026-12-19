@@ -1,59 +1,121 @@
+/**
+ * Converts any raw database, network, payment gateway, or runtime error into
+ * calm, everyday human language — never leaking developer or infrastructure terms.
+ */
+export function humanizeError(
+    rawError: unknown,
+    fallbackMessage = 'Something went wrong on our end. Please try again in a moment.'
+): string {
+    if (!rawError) return fallbackMessage;
 
-export function humanizeError(rawError: any, fallbackMessage = 'We could not complete your request. Please try again.'): string {
-  if (!rawError) return fallbackMessage;
+    const message =
+        typeof rawError === 'string'
+            ? rawError.trim()
+            : (rawError as { message?: string; error_description?: string })?.message ||
+            (rawError as { error_description?: string })?.error_description ||
+            String(rawError);
 
-  console.error('[Everything Beauty System Error]:', rawError);
+    if (!message) return fallbackMessage;
 
-  const message = typeof rawError === 'string'
-    ? rawError
-    : rawError?.message || rawError?.error_description || String(rawError);
+    const lower = message.toLowerCase();
 
-  const lower = message.toLowerCase();
+    // Log technical detail for engineers only when it actually looks like an error object or technical string
+    if (typeof rawError !== 'string' || /error|exception|failed|pgrst|http|sql|jwt|bucket|storage|not found/i.test(message)) {
+        console.error('[Everything Beauty Error]:', rawError);
+    }
 
-  if (lower.includes('check constraint') || lower.includes('violates check') || lower.includes('service_type_check')) {
-    return 'Some profile details could not be verified. Please check your delivery selection and try again.';
-  }
-  if (lower.includes('foreign key') || lower.includes('violates foreign key')) {
-    return 'The requested record is no longer available or was not found.';
-  }
-  if (lower.includes('duplicate key') || lower.includes('unique constraint') || lower.includes('already registered') || lower.includes('user already exists')) {
-    return 'An account with this email or phone number already exists. Please sign in instead.';
-  }
+    // Auth & account errors
+    if (lower.includes('invalid login credentials') || lower.includes('invalid_grant')) {
+        return 'Incorrect email or password. Please check your details and try again.';
+    }
+    if (lower.includes('email not confirmed')) {
+        return 'Please check your email inbox to verify your account before signing in.';
+    }
+    if (lower.includes('password should be at least') || lower.includes('password is too short')) {
+        return 'Your password needs to be at least 6 characters long.';
+    }
+    if (
+        lower.includes('jwt expired') ||
+        lower.includes('token is expired') ||
+        lower.includes('session_not_found') ||
+        lower.includes('refresh_token_not_found') ||
+        lower.includes('session expired')
+    ) {
+        return 'Please sign in again to continue.';
+    }
+    if (
+        lower.includes('duplicate key') ||
+        lower.includes('unique constraint') ||
+        lower.includes('already registered') ||
+        lower.includes('user already exists')
+    ) {
+        return 'An account with this email or phone number already exists. Please sign in instead.';
+    }
 
-  if (lower.includes('invalid login credentials') || lower.includes('invalid_grant')) {
-    return 'Incorrect email or password. Please check your details and try again.';
-  }
-  if (lower.includes('email not confirmed')) {
-    return 'Please check your email inbox to verify your account before signing in.';
-  }
-  if (lower.includes('password should be at least') || lower.includes('password is too short')) {
-    return 'Your password must be at least 6 characters long.';
-  }
-  if (lower.includes('jwt expired') || lower.includes('token is expired') || lower.includes('session_not_found') || lower.includes('refresh_token_not_found')) {
-    return 'Your login session has expired. Please sign in again.';
-  }
-  if (lower.includes('row-level security') || lower.includes('permission denied') || lower.includes('new row violates row-level security')) {
-    return 'You do not have permission to perform this action.';
-  }
+    // Validation & permission errors
+    if (
+        lower.includes('check constraint') ||
+        lower.includes('violates check') ||
+        lower.includes('service_type_check')
+    ) {
+        return 'Some of your details could not be saved. Please review them and try again.';
+    }
+    if (lower.includes('foreign key') || lower.includes('violates foreign key')) {
+        return 'That item is no longer available. Please refresh and try again.';
+    }
+    if (
+        lower.includes('row-level security') ||
+        lower.includes('permission denied') ||
+        lower.includes('new row violates') ||
+        lower.includes('protected booking financial')
+    ) {
+        return 'You do not have permission to make that change.';
+    }
 
-  if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('network request failed')) {
-    return 'Unable to reach the server. Please check your internet connection and try again.';
-  }
-  if (lower.includes('rate limit') || lower.includes('too many requests')) {
-    return 'Too many attempts. Please wait a minute and try again.';
-  }
+    // Media & upload errors
+    if (
+        lower.includes('bucket not found') ||
+        lower.includes('storage') ||
+        lower.includes('bucket') ||
+        lower.includes('object not found') ||
+        lower.includes('mime type') ||
+        lower.includes('unsupported media')
+    ) {
+        return 'We could not save your photo or video right now. Please try again in a moment.';
+    }
+    if (lower.includes('payload too large') || lower.includes('exceeded the maximum allowed size')) {
+        return 'That file is too large. Please pick a smaller photo or a shorter video.';
+    }
 
-  const looksLikeDevError = lower.includes('relation') ||
-    lower.includes('column') ||
-    lower.includes('syntax error') ||
-    lower.includes('null value') ||
-    lower.includes('pgrst') ||
-    lower.includes('postgrest') ||
-    lower.includes('supabase');
+    // Payment & network errors
+    if (lower.includes('invalid key') || lower.includes('not configured')) {
+        return 'Online payment is temporarily unavailable. You can reserve now and pay later from your dashboard.';
+    }
+    if (
+        lower.includes('failed to fetch') ||
+        lower.includes('networkerror') ||
+        lower.includes('network request failed') ||
+        lower.includes('load failed') ||
+        lower.includes('offline')
+    ) {
+        return 'Your internet connection looks weak or offline. Please check your network and try again.';
+    }
+    if (lower.includes('rate limit') || lower.includes('too many requests')) {
+        return 'Too many tries at once. Please wait a minute and try again.';
+    }
+    if (lower.includes('edge function') || lower.includes('non-2xx')) {
+        return fallbackMessage;
+    }
 
-  if (!looksLikeDevError && message.length < 120) {
-    return message;
-  }
+    // Scrub any remaining developer or infrastructure jargon before showing to users
+    const looksLikeDevError =
+        /\b(relation|column|syntax error|null value|pgrst|postgrest|supabase|uuid|schema|migration|database|payload|webhook|jwt|typeerror|referenceerror|undefined|cannot read|stack|cors|socket|rpc|trigger|constraint|violates|http \d{3}|status code|nuban|nibss|nip|tls|server configuration|method not allowed|bucket|storage|mime|rls|policy|forbidden|unauthorized|not found|internal server|timeout|econn|enotfound)\b/i.test(
+            message
+        );
 
-  return fallbackMessage;
+    if (!looksLikeDevError && message.length <= 160) {
+        return message;
+    }
+
+    return fallbackMessage;
 }

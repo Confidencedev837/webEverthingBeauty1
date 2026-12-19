@@ -1,15 +1,28 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, SlidersHorizontal, MapPin, ChevronLeft, ChevronRight, ArrowUp, RefreshCw, AlertCircle, X, Compass, Tag, Heart, Bookmark } from 'lucide-react';
-import { Service, Agent } from '../types';
+import { Search, SlidersHorizontal, MapPin, LocateFixed, ChevronLeft, ChevronRight, ArrowUp, RefreshCw, AlertCircle, X, Compass, Tag, Heart, Bookmark } from 'lucide-react';
+import { Service, Agent, UserRole } from '../types';
 import { getServices, getAgents, getFavoriteServiceIds, getLikedServiceIds, getCached } from '../services/supabaseService';
 import { searchServicesIntelligently } from '../services/intelligentSearch';
 import { useAuth } from '../context/AuthContext';
+import { useSnackbar } from '../components/Snackbar';
 import ServiceCard from '../components/ServiceCard';
 import IntelligentSearchBar from '../components/IntelligentSearchBar';
+import CategoryDropdown from '../components/CategoryDropdown';
+import NearMeLocationNote from '../components/NearMeLocationNote';
 import { smoothScrollTo } from '../components/SmoothScroll';
 import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants';
+import {
+  Coordinates,
+  NEAR_ME_DEFAULT_KM,
+  NEAR_ME_MAX_KM,
+  NEAR_ME_RADIUS_OPTIONS,
+  getDistanceKmToLocation,
+  formatDistanceAndEta,
+  resolveAreaCoordinates,
+  requestOptInUserCoordinates,
+} from '../services/locationDistance';
 import {
   getLastServiceId,
   clearLastServiceId,
@@ -20,7 +33,8 @@ import {
 } from '../services/navigationState';
 
 const Services: React.FC = () => {
-  const { user } = useAuth();
+  const { user, currentUser, role } = useAuth();
+  const { showSnackbar } = useSnackbar();
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -42,8 +56,48 @@ const Services: React.FC = () => {
   const [userLikedIds, setUserLikedIds] = useState<string[]>([]);
   const [priceRange, setPriceRange] = useState(500000);
   const [sortBy, setSortBy] = useState(savedFilters?.sortBy || 'relevance');
+  const [nearMeActive, setNearMeActive] = useState(false);
+  const [nearMeRadiusKm, setNearMeRadiusKm] = useState<number>(NEAR_ME_DEFAULT_KM);
+  const [locatingNearMe, setLocatingNearMe] = useState(false);
+  const [userCoords, setUserCoords] = useState<Coordinates | null>(null);
   const [currentPage, setCurrentPage] = useState(savedFilters?.page || 1);
   const ITEMS_PER_PAGE = 12;
+
+  const handleToggleNearMe = async () => {
+    if (nearMeActive) {
+      setNearMeActive(false);
+      setCurrentPage(1);
+      return;
+    }
+    setLocatingNearMe(true);
+    try {
+      const coords = await requestOptInUserCoordinates();
+      setUserCoords(coords);
+      setNearMeActive(true);
+      setCurrentPage(1);
+      showSnackbar(`Showing services nearest to you (within ${nearMeRadiusKm} km).`, 'success');
+    } catch (err) {
+      const fallbackCoords = resolveAreaCoordinates(currentUser?.address);
+      if (fallbackCoords) {
+        setUserCoords(fallbackCoords);
+        setNearMeActive(true);
+        setCurrentPage(1);
+        showSnackbar(
+          `Showing services closest to your saved area (within ${nearMeRadiusKm} km).`,
+          'info'
+        );
+      } else {
+        showSnackbar(
+          err instanceof Error
+            ? err.message
+            : 'We could not pinpoint your area right now.',
+          'error'
+        );
+      }
+    } finally {
+      setLocatingNearMe(false);
+    }
+  };
 
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
@@ -54,7 +108,7 @@ const Services: React.FC = () => {
       clearLastServiceId();
       return;
     }
-    if (!isViewAllExplicit && !hasHighlight) {
+    if (user && !isViewAllExplicit && !hasHighlight) {
       const activeBookingId = getActiveBookingServiceId();
       if (activeBookingId) {
         navigate(`/book/${activeBookingId}`, { replace: true });
@@ -205,12 +259,25 @@ const Services: React.FC = () => {
   }, [services, search, isSearchActive, selectedCategory, priceRange, specialFilter, userFavIds, userLikedIds]);
 
   const sortedServices = useMemo(() => {
-    const list = [...(intelligentResult?.matches || [])];
+    let list = [...(intelligentResult?.matches || [])];
+    if (nearMeActive && userCoords) {
+      list = list.filter((s) => {
+        const dist = getDistanceKmToLocation(userCoords, s.agentLocation);
+        return dist !== null && dist <= nearMeRadiusKm;
+      });
+    }
     if (sortBy === 'price_low') return list.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
     if (sortBy === 'price_high') return list.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
     if (sortBy === 'rating') return list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    if (nearMeActive && userCoords) {
+      return list.sort((a, b) => {
+        const da = getDistanceKmToLocation(userCoords, a.agentLocation) ?? 9999;
+        const db = getDistanceKmToLocation(userCoords, b.agentLocation) ?? 9999;
+        return da - db;
+      });
+    }
     return list;
-  }, [intelligentResult?.matches, sortBy]);
+  }, [intelligentResult?.matches, sortBy, nearMeActive, userCoords, nearMeRadiusKm]);
 
   // Smooth scroll and focus on newly published highlighted service
   useEffect(() => {
@@ -233,6 +300,19 @@ const Services: React.FC = () => {
 
     return () => clearTimeout(scrollTimer);
   }, [highlightedId, sortedServices, currentPage]);
+
+  // Smoothly scroll to the beginning of the services grid when arriving from the "Book Now" FAB
+  useEffect(() => {
+    if (searchParams.get('scroll') !== 'catalog' || loading) return;
+    const timer = setTimeout(() => {
+      const el = document.getElementById('services-catalog-start');
+      if (el) {
+        const y = el.getBoundingClientRect().top + window.scrollY - 96;
+        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [searchParams, loading]);
 
   const paginatedServices = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -394,68 +474,101 @@ const Services: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="flex items-center space-x-4">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Prominent Opt-In Near Me Filter (10–40 km adjustable radius, customer/guest only) */}
+                  {role !== UserRole.AGENT && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleNearMe()}
+                        disabled={locatingNearMe}
+                        className={`min-h-[44px] px-5 py-2 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer border shadow-sm ${nearMeActive
+                          ? 'bg-brand-interactive text-white border-brand-interactive shadow-[0_8px_20px_rgba(108,53,166,0.32)]'
+                          : 'bg-brand-interactive/[0.08] dark:bg-[#1E1A28] text-brand-primary dark:text-white border-brand-interactive/30 hover:border-brand-interactive hover:bg-brand-interactive/15'
+                          }`}
+                      >
+                        <LocateFixed className={`w-4 h-4 text-brand-interactive ${nearMeActive ? '!text-white' : ''} ${locatingNearMe ? 'animate-spin' : ''}`} />
+                        <span>
+                          {locatingNearMe
+                            ? 'Finding services nearest to you...'
+                            : nearMeActive
+                              ? `Nearest (${nearMeRadiusKm} km)`
+                              : 'Find Nearest to Me'}
+                        </span>
+                        {nearMeActive && <X className="w-3.5 h-3.5 opacity-85" />}
+                      </button>
+
+                      {nearMeActive && (
+                        <div
+                          role="group"
+                          aria-label="Distance range"
+                          className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1A1A1A] border border-brand-interactive/25 shadow-sm"
+                        >
+                          {NEAR_ME_RADIUS_OPTIONS.map((km) => (
+                            <button
+                              key={km}
+                              type="button"
+                              onClick={() => {
+                                setNearMeRadiusKm(km);
+                                setCurrentPage(1);
+                              }}
+                              className={`min-h-[34px] px-3 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${nearMeRadiusKm === km
+                                ? 'bg-brand-interactive text-white'
+                                : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive'
+                                }`}
+                            >
+                              {km} km
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {nearMeActive && userCoords && role !== UserRole.AGENT && (
+                    <div className="basis-full">
+                      <NearMeLocationNote
+                        coords={userCoords}
+                        radiusKm={nearMeRadiusKm}
+                        resultCount={sortedServices.length}
+                        noun="services"
+                      />
+                    </div>
+                  )}
+
+                  {/* Animated Category Dropdown */}
+                  <CategoryDropdown
+                    categories={categories}
+                    selected={selectedCategory}
+                    label="Category"
+                    onSelect={(cat) => {
+                      setSelectedCategory(cat);
+                      setCurrentPage(1);
+                    }}
+                  />
+
                   {/* Sort Control */}
-                  <div className="flex items-center space-x-3 bg-brand-background dark:bg-[#1A1A1A] px-4 py-2.5 rounded-2xl shadow-md border border-brand-interactive/20 w-fit">
-                    <div className="bg-brand-interactive/10 p-1.5 rounded-xl shadow-inner">
+                  <div className="flex items-center space-x-3 bg-brand-background dark:bg-[#1A1A1A] px-4 py-2 rounded-full shadow-sm border border-brand-interactive/20 w-fit">
+                    <div className="bg-brand-interactive/10 p-1.5 rounded-full">
                       <MapPin className="w-4 h-4 text-brand-interactive" />
                     </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10px] font-black text-[#6C757D] leading-none mb-0.5">Order by</span>
+                    <div className="flex flex-col pr-2">
+                      <span className="text-[10px] font-bold text-[#6C757D] dark:text-[#A09BAE] leading-none mb-0.5">Show first</span>
                       <select
                         value={sortBy}
                         onChange={(e) => setSortBy(e.target.value)}
+                        aria-label="Sort services"
                         className="bg-transparent text-[#1A1A1A] dark:text-white outline-none cursor-pointer font-bold text-xs sm:text-sm hover:text-brand-interactive transition-colors appearance-none pr-4"
                       >
-                        <option value="relevance">Relevance & Popularity</option>
-                        <option value="rating">Top Rated</option>
-                        <option value="price_low">Price: Low to High</option>
-                        <option value="price_high">Price: High to Low</option>
+                        <option value="relevance" className="bg-white dark:bg-[#1A1A1A]">Recommended</option>
+                        <option value="rating" className="bg-white dark:bg-[#1A1A1A]">Highest Rated</option>
+                        <option value="price_low" className="bg-white dark:bg-[#1A1A1A]">Lowest Price</option>
+                        <option value="price_high" className="bg-white dark:bg-[#1A1A1A]">Highest Price</option>
                       </select>
                     </div>
                   </div>
-
-                  <div className="text-xs text-[#6C757D] font-bold hidden md:block">
-                    Showing <span className="text-brand-interactive font-black">{sortedServices.length}</span> services
-                  </div>
                 </div>
               </div>
-
-              {/* Category Filters - No bounding box, bouncy sliding pill */}
-              {categories.length > 1 && (
-                <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-2 pt-1 scrollbar-hide">
-                  {categories.map((cat) => {
-                    const isSelected = selectedCategory.toLowerCase() === cat.toLowerCase();
-                    return (
-                      <button
-                        key={cat}
-                        onClick={() => {
-                          setSelectedCategory(cat);
-                          setCurrentPage(1);
-                        }}
-                        className={`relative px-4 sm:px-5 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer select-none active:scale-95 ${isSelected
-                          ? 'text-white'
-                          : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
-                          }`}
-                      >
-                        {isSelected && (
-                          <motion.div
-                            layoutId="activeCategoryPill"
-                            className="absolute inset-0 bg-brand-interactive rounded-xl sm:rounded-2xl shadow-md shadow-brand-interactive/30"
-                            transition={{
-                              type: "spring",
-                              stiffness: 450,
-                              damping: 26,
-                              mass: 0.8
-                            }}
-                          />
-                        )}
-                        <span className="relative z-10 font-black">{cat}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
             </motion.div>
           )}
         </section>
@@ -507,6 +620,7 @@ const Services: React.FC = () => {
         )}
 
         {/* Results */}
+        <div id="services-catalog-start">
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-12">
             {[1, 2, 3, 4, 5, 6].map((i) => (
@@ -523,40 +637,73 @@ const Services: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 md:gap-6 lg:gap-8 mb-12">
             {sortedServices.length > 0 ? (
-              paginatedServices.map((service, idx) => (
-                <ServiceCard
-                  key={service.id}
-                  service={service}
-                  index={idx}
-                  isHighlighted={service.id === highlightedId}
-                />
-              ))
+              paginatedServices.map((service, idx) => {
+                const distKm =
+                  nearMeActive && userCoords
+                    ? getDistanceKmToLocation(userCoords, service.agentLocation)
+                    : null;
+                return (
+                  <ServiceCard
+                    key={service.id}
+                    service={service}
+                    index={idx}
+                    isHighlighted={service.id === highlightedId}
+                    distanceLabel={distKm !== null ? formatDistanceAndEta(distKm) : undefined}
+                  />
+                );
+              })
             ) : (
               <div className="col-span-full py-16 sm:py-24 md:py-32 text-center bg-brand-background dark:bg-[#1A1A1A] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] p-8 shadow-xl">
                 <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-surface dark:bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 text-brand-interactive shadow-[0_0_15px_rgba(108,53,166,0.2)]">
                   <Search className="w-8 h-8 sm:w-10 sm:h-10" />
                 </div>
-                <h3 className="text-xl sm:text-2xl font-serif font-bold mb-2">No services found</h3>
-                <p className="text-sm sm:text-base text-[#6C757D] px-4 max-w-md mx-auto">
+                <h3 className="text-xl sm:text-2xl font-bold mb-2">
+                  {nearMeActive ? `No services within ${nearMeRadiusKm} km` : 'No services found'}
+                </h3>
+                <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A09BAE] px-4 max-w-md mx-auto">
                   {services.length === 0
-                    ? 'No beauty services are currently listed in the database. Check back soon.'
-                    : 'Try adjusting your search criteria or explore another category.'}
+                    ? 'No beauty services are available right now. Check back soon.'
+                    : nearMeActive
+                      ? 'Try widening your distance range or view all specialists across Nigeria.'
+                      : 'Try adjusting your search criteria or explore another category.'}
                 </p>
                 {services.length > 0 && (
-                  <button
-                    onClick={() => {
-                      setSearch('');
-                      setSelectedCategory('All');
-                    }}
-                    className="mt-6 px-6 py-3 bg-brand-interactive text-white rounded-xl text-xs font-bold shadow-lg shadow-brand-interactive/20 hover:scale-105 transition-all cursor-pointer"
-                  >
-                    Reset Filters
-                  </button>
+                  <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                    {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNearMeRadiusKm(NEAR_ME_MAX_KM);
+                          setCurrentPage(1);
+                        }}
+                        className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
+                      >
+                        Widen to {NEAR_ME_MAX_KM} km
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNearMeActive(false);
+                        setSearch('');
+                        setSelectedCategory('All');
+                        setCurrentPage(1);
+                      }}
+                      className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${
+                        nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
+                          ? 'bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-white border border-brand-interactive/25'
+                          : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90'
+                      }`}
+                    >
+                      {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
           </div>
         )}
+        </div>
 
         {/* Pagination Controls */}
         {sortedServices.length > ITEMS_PER_PAGE && (

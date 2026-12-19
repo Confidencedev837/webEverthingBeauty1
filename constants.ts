@@ -9,6 +9,9 @@ export const APP_CONFIG = {
   defaultLocation: 'Lagos, Nigeria'
 };
 
+export const CURRENT_TERMS_VERSION = '2026-12-19';
+export const BANK_UPDATE_COOLDOWN_DAYS = 14;
+
 export const PUBLIC_APP_URL = 'https://www.everythingbeauty.app';
 
 export function getPublicAppOrigin(): string {
@@ -20,9 +23,32 @@ export function getPublicAppOrigin(): string {
   return PUBLIC_APP_URL;
 }
 
-export function buildPublicShareUrl(hashPath: string): string {
-  const normalized = hashPath.startsWith('/') ? hashPath : `/${hashPath}`;
-  return `${getPublicAppOrigin()}/#${normalized}`;
+export function getServicePath(service: { id?: string; slug?: string } | string | null | undefined): string {
+  if (!service) return '/services';
+  if (typeof service === 'string') return `/services/${service}`;
+  const key = (service.slug || service.id || '').trim();
+  return key ? `/services/${key}` : '/services';
+}
+
+export function getAgentPath(agent: { id?: string; slug?: string } | string | null | undefined): string {
+  if (!agent) return '/agents';
+  if (typeof agent === 'string') return `/${agent}`;
+  const key = (agent.slug || agent.id || '').trim();
+  return key ? `/${key}` : '/agents';
+}
+
+export function buildPublicShareUrl(path: string): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  const origin = getPublicAppOrigin();
+  const serviceMatch = normalized.match(/^\/services\/([^/?#]+)/i);
+  if (serviceMatch) {
+    return `${origin}/services/${serviceMatch[1]}`;
+  }
+  const agentMatch = normalized.match(/^\/agents?\/([^/?#]+)/i);
+  if (agentMatch) {
+    return `${origin}/${agentMatch[1]}`;
+  }
+  return `${origin}${normalized}`;
 }
 
 export const CANONICAL_SERVICE_CATEGORIES = [

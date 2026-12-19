@@ -30,7 +30,7 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
   const [isSigningOut, setIsSigningOut] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
-  const { user, currentUser, role, signOut } = useAuth();
+  const { user, profile, currentUser, role, signOut } = useAuth();
   const navigate = useNavigate();
 
   // Close dropdown on route change
@@ -84,7 +84,7 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
   const getDashboardPath = (): string => {
     if (role === UserRole.ADMIN) return '/admin/dashboard';
     if (role === UserRole.AGENT) return '/agent/dashboard';
-    return '/customer/dashboard';
+    return '/dashboard';
   };
 
   const handleHomeClick = () => {
@@ -100,12 +100,14 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
   const { lastAgentId, lastServiceId, activeBookingServiceId } = useNavigationState();
   const mobileThemeMeta = getThemeDisplay(themeMode, 'w-4 h-4');
 
-  const servicesPath = activeBookingServiceId
-    ? `/book/${activeBookingServiceId}`
-    : lastServiceId
-      ? `/services/${lastServiceId}`
-      : '/services';
-  const agentsPath = lastAgentId ? `/agent/${lastAgentId}` : '/agents';
+  const servicesPath = !user
+    ? '/services'
+    : activeBookingServiceId
+      ? `/book/${activeBookingServiceId}`
+      : lastServiceId
+        ? `/services/${lastServiceId}`
+        : '/services';
+  const agentsPath = lastAgentId ? `/${lastAgentId}` : '/agents';
 
   const navLinks = [
     {
@@ -165,16 +167,13 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16 md:h-20">
-            {/* Logo */}
-            <Link to="/" onClick={handleHomeClick} className="flex items-center space-x-2.5 sm:space-x-3 group min-w-0">
-              <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl flex items-center justify-center shadow-lg group-hover:scale-105 group-hover:rotate-3 transition-transform duration-300 overflow-hidden shrink-0">
-                <img src="/logo.jpg" alt="Everything Beauty Logo" className="w-full h-full object-cover" />
-              </div>
+            {/* Brand Wordmark & Mantra */}
+            <Link to="/" onClick={handleHomeClick} className="flex items-center group min-w-0">
               <div className="flex flex-col min-w-0">
-                <span className="text-xl md:text-2xl font-serif font-bold tracking-tighter text-brand-primary dark:text-white leading-none truncate">
+                <span className="text-lg sm:text-xl md:text-2xl font-serif font-bold tracking-tighter text-brand-primary dark:text-white leading-none truncate">
                   Everything<span className="text-brand-interactive ml-1">Beauty</span>
                 </span>
-                <span className="text-[11px] sm:text-xs font-sans font-semibold text-[#4A4A5A] dark:text-[#C8B3E6] tracking-wide leading-tight mt-0.5 select-none whitespace-nowrap">
+                <span className="text-[10px] sm:text-xs font-sans font-semibold text-[#4A4A5A] dark:text-[#C8B3E6] tracking-wide leading-tight mt-0.5 select-none whitespace-nowrap">
                   Where beauty comes to you
                 </span>
               </div>
@@ -318,7 +317,7 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
 
                           {role === UserRole.AGENT && currentUser?.id && (
                             <Link
-                              to={`/agent/${currentUser.id}`}
+                              to={`/${profile?.slug || currentUser.id}`}
                               onClick={() => setIsProfileMenuOpen(false)}
                               className="group flex items-center space-x-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-[#1A1A1A] dark:text-white hover:bg-brand-interactive/10 hover:text-brand-interactive transition-all duration-150"
                             >

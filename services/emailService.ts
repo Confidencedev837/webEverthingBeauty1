@@ -325,6 +325,9 @@ export async function notifyServiceLiked(params: {
   agentName: string;
   serviceId: string;
   serviceName: string;
+  serviceImage?: string;
+  likesCount?: number;
+  savesCount?: number;
   likerId?: string;
   likerLocation?: string;
   serviceLocation?: string;
@@ -348,6 +351,9 @@ export async function notifyServiceLiked(params: {
     data: {
       agentName: params.agentName,
       serviceName: params.serviceName,
+      serviceImage: params.serviceImage,
+      likesCount: params.likesCount,
+      savesCount: params.savesCount,
       viewerLocation: params.likerLocation?.trim() || undefined,
       serviceLocation: params.serviceLocation?.trim() || undefined,
     },
@@ -361,8 +367,12 @@ export async function notifyServiceMilestone(params: {
   agentName: string;
   serviceId: string;
   serviceName: string;
-  metric: 'views' | 'likes';
+  serviceImage?: string;
+  metric: 'views' | 'likes' | 'saves';
   count: number;
+  likesCount?: number;
+  savesCount?: number;
+  viewsCount?: number;
 }): Promise<void> {
   if (!MILESTONE_THRESHOLDS.has(params.count)) return;
 
@@ -380,8 +390,49 @@ export async function notifyServiceMilestone(params: {
     data: {
       agentName: params.agentName,
       serviceName: params.serviceName,
+      serviceImage: params.serviceImage,
       metric: params.metric,
       count: params.count,
+      likesCount: params.likesCount,
+      savesCount: params.savesCount,
+      viewsCount: params.viewsCount,
+    },
+  });
+}
+
+export async function notifyServiceSaved(params: {
+  agentId: string;
+  agentName: string;
+  serviceId: string;
+  serviceName: string;
+  serviceImage?: string;
+  savesCount: number;
+  likesCount?: number;
+  saverId?: string;
+}): Promise<void> {
+  if (!params.agentId || !params.serviceId) return;
+  if (params.saverId && params.saverId === params.agentId) return;
+
+  const storageKey = `eb_ss_${params.serviceId}`;
+  try {
+    const lastSent = Number(localStorage.getItem(storageKey) || 0);
+    if (Date.now() - lastSent < VIEW_COOLDOWN_MS) return;
+    localStorage.setItem(storageKey, String(Date.now()));
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+
+  await dispatchEmailEdge({
+    recipientUserId: params.agentId,
+    template: 'SOCIAL_SERVICE_MILESTONE',
+    data: {
+      agentName: params.agentName,
+      serviceName: params.serviceName,
+      serviceImage: params.serviceImage,
+      metric: 'saves',
+      count: Math.max(1, params.savesCount),
+      savesCount: Math.max(1, params.savesCount),
+      likesCount: params.likesCount,
     },
   });
 }
@@ -407,7 +458,7 @@ export async function sendContactFormEmail(params: {
   message: string;
 }): Promise<{ sent: boolean; reason?: string }> {
   return dispatchEmailEdge({
-    to: 'confidenceorok30@gmail.com',
+    to: 'ebeautyuniversal@gmail.com',
     replyTo: params.email.trim(),
     template: 'CONTACT_MESSAGE',
     data: {

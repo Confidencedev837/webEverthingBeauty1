@@ -5,7 +5,37 @@
       "destination": "https://oldcuvmiwnvrtypnxwou.supabase.co/:path*"
     },
     {
-      "source": "/(.*)",
+      "source": "/s/:id",
+      "destination": "/api/share?type=service&id=:id"
+    },
+    {
+      "source": "/a/:id",
+      "destination": "/api/share?type=agent&id=:id"
+    },
+    {
+      "source": "/services/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(whatsapp|facebookexternalhit|facebot|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|vkshare|w3c_validator).*"
+        }
+      ],
+      "destination": "/api/share?type=service&id=:id"
+    },
+    {
+      "source": "/:id((?!api$|api/|assets/|images/|services$|services/|agents$|agents/|agent/|about$|faq$|contact$|terms$|privacy$|partner-agreement$|auth$|reset-password$|dashboard$|dashboard/|admin/|agent$|customer/|book/|booking/|create-service$|s/|a/|favicon|logo\\.jpg|robots\\.txt|sitemap\\.xml|site\\.webmanifest|apple-touch-icon).*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(whatsapp|facebookexternalhit|facebot|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|vkshare|w3c_validator).*"
+        }
+      ],
+      "destination": "/api/share?type=agent&id=:id"
+    },
+    {
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

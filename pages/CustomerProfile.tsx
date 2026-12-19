@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { ChevronLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import CustomerProfileEditor from '../components/customer/CustomerProfileEditor';
 import ConfirmActionModal from '../components/ConfirmActionModal';
+import { prepareAuthRedirect } from '../services/navigationState';
 
 const CustomerProfile: React.FC = () => {
   const { user, currentUser, signOut, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const openPinByDefault = searchParams.get('locate') === 'true';
 
@@ -16,9 +18,11 @@ const CustomerProfile: React.FC = () => {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate('/auth');
+      navigate(prepareAuthRedirect(`${location.pathname}${location.search}${location.hash}`), {
+        replace: true,
+      });
     }
-  }, [authLoading, user, navigate]);
+  }, [authLoading, user, navigate, location.pathname, location.search, location.hash]);
 
   const handleConfirmSignOut = async () => {
     setSigningOut(true);
@@ -51,7 +55,7 @@ const CustomerProfile: React.FC = () => {
       <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="mb-6">
           <Link
-            to="/customer/dashboard"
+            to="/dashboard"
             className="min-h-[44px] px-4 py-2 rounded-xl bg-white/90 dark:bg-[#171421] border border-[#E3D9F0] dark:border-[#2C253A] text-sm font-semibold text-[#191521] dark:text-white hover:border-brand-interactive hover:text-brand-interactive inline-flex items-center gap-2 transition-all active:scale-95"
           >
             <ChevronLeft className="w-4 h-4" />

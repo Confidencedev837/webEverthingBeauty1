@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence, LayoutGroup, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
 
 export const STAT_BOX_SPRING_CONFIG = {
   stiffness: 500,
@@ -33,6 +33,7 @@ import {
   CheckCircle,
   XCircle,
   Trash2,
+  ChevronRight,
   DollarSign,
   Image as ImageIcon,
   Menu,
@@ -46,6 +47,7 @@ import {
   Unlock,
   MessageSquare,
   HelpCircle,
+  Headphones,
   Check,
   Building,
   CreditCard,
@@ -83,8 +85,14 @@ import {
   getChatThreadsForUser,
   getAgentWithdrawals,
   parseBookingChat,
+  getAgentServicesAnalytics,
+  ServiceAnalyticsRecord,
   AgentBankSecurityStatus
 } from '../services/supabaseService';
+import {
+  ServiceRowAnalyticsDrawer,
+  AgentInsightsTab,
+} from '../components/agent/ServiceInsightsPanel';
 import {
   requestAgentWithdrawal,
   unlockBookingRefundOnDecline
@@ -96,7 +104,10 @@ import ServiceShareModal from '../components/agent/ServiceShareModal';
 import AgentProfileEditor from '../components/agent/AgentProfileEditor';
 import EditServiceModal from '../components/agent/EditServiceModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
+import SupportDeskDrawer from '../components/SupportDeskDrawer';
 import { useSnackbar } from '../components/Snackbar';
+import { prepareAuthRedirect } from '../services/navigationState';
+import { formatHumanDate, formatHumanTime, formatChatListTimestamp, sanitizeBookingNotesForDisplay } from '../services/dateFormatter';
 import { dispatchBookingStatusUpdate, getWhatsAppUrl } from '../services/whatsappService';
 import { sendBookingStatusEmail } from '../services/emailService';
 
@@ -233,21 +244,55 @@ const AgentDashboard: React.FC = () => {
   const { showSnackbar } = useSnackbar();
 
   // Navigation tab
-  const [view, setView] = useState<'overview' | 'bookings' | 'messages' | 'availability' | 'services' | 'payouts' | 'reviews' | 'profile'>(() => {
+  type AgentTabId = 'overview' | 'bookings' | 'insights' | 'messages' | 'availability' | 'services' | 'payouts' | 'reviews' | 'profile';
+  const TAB_ORDER: readonly AgentTabId[] = [
+    'overview',
+    'bookings',
+    'insights',
+    'messages',
+    'availability',
+    'services',
+    'payouts',
+    'reviews',
+    'profile',
+  ];
+
+  const [view, setView] = useState<AgentTabId>(() => {
     const tabParam = searchParams.get('tab');
     if (tabParam === 'profile') return 'profile';
     if (tabParam === 'bookings') return 'bookings';
+    if (tabParam === 'insights') return 'insights';
     if (tabParam === 'messages') return 'messages';
     if (tabParam === 'availability') return 'availability';
     if (tabParam === 'payouts') return 'payouts';
     if (tabParam === 'services') return 'services';
+    if (tabParam === 'reviews') return 'reviews';
     return 'overview';
   });
+  const [analyticsByService, setAnalyticsByService] = useState<Record<string, ServiceAnalyticsRecord>>({});
+  const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
+  const [tabDirection, setTabDirection] = useState<number>(1);
+  const prefersReducedMotion = useReducedMotion();
+
+  const switchView = (next: AgentTabId) => {
+    if (next === view) {
+      setIsMobileMenuOpen(false);
+      return;
+    }
+    const prevIdx = TAB_ORDER.indexOf(view);
+    const nextIdx = TAB_ORDER.indexOf(next);
+    setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(8);
+    }
+    setView(next);
+    setIsMobileMenuOpen(false);
+  };
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // 4 Rotating motivating prompts on Overview tab cycling every 4 seconds with playful animated matching icons
-  const displayName = currentUser?.name || user?.user_metadata?.name || 'Confidence Orok';
+  const displayName = currentUser?.name || user?.user_metadata?.name || 'there';
 
   const overviewPrompts = useMemo(() => [
     {
@@ -319,6 +364,7 @@ const AgentDashboard: React.FC = () => {
   // Chat Drawer state
   const [activeChatBooking, setActiveChatBooking] = useState<Booking | null>(null);
   const [activeChatTarget, setActiveChatTarget] = useState<ChatContextTarget | null>(null);
+  const [isSupportOpen, setIsSupportOpen] = useState<boolean>(false);
   const [chatThreads, setChatThreads] = useState<ChatThreadSummary[]>([]);
 
   // Core Data State (100% live Supabase)
@@ -344,7 +390,12 @@ const AgentDashboard: React.FC = () => {
     daysRemaining: 20,
     daysElapsed: 0,
     createdAt: new Date().toISOString(),
-    unlockDate: '20 days after signup'
+    unlockDate: '20 days after signup',
+    isUpdateCooldownActive: false,
+    cooldownDaysRemaining: 0,
+    lastBankUpdateAt: null,
+    nextUpdateDate: null,
+    canEditBankDetails: false
   });
   const [bankForm, setBankForm] = useState<AgentBankDetails>({
     bankName: NIGERIAN_BANKS[0],
@@ -369,8 +420,8 @@ const AgentDashboard: React.FC = () => {
   // Sync tab from query param if changed
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam && ['overview', 'bookings', 'messages', 'availability', 'services', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
-      setView(tabParam as any);
+    if (tabParam && ['overview', 'bookings', 'insights', 'messages', 'availability', 'services', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
+      setView(tabParam as AgentTabId);
     }
   }, [searchParams]);
 
@@ -399,14 +450,17 @@ const AgentDashboard: React.FC = () => {
       // Immediately lift loading screen so overview and KPIs appear in milliseconds!
       setLoading(false);
 
-      // 2. SECONDARY PREFERENCES & SECURITY IN BACKGROUND (Non-blocking)
-      const [availData, bankSec, agentReviews, agentWithdrawals] = await Promise.all([
+      // 2. SECONDARY PREFERENCES & ANALYTICS IN BACKGROUND (Non-blocking)
+      const fetchedServiceIds = (myServicesRes.data || []).map((s) => s.id);
+      const [availData, bankSec, agentReviews, agentWithdrawals, svcAnalytics] = await Promise.all([
         getAgentAvailability(agentId),
         getAgentBankDetails(agentId, user?.created_at),
         getReviewsForAgent(agentId),
-        getAgentWithdrawals(agentId)
+        getAgentWithdrawals(agentId),
+        getAgentServicesAnalytics(fetchedServiceIds),
       ]);
 
+      setAnalyticsByService(svcAnalytics);
       setAvailability(availData);
       setBankStatus(bankSec);
       if (bankSec.details) {
@@ -423,7 +477,9 @@ const AgentDashboard: React.FC = () => {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate('/auth');
+      navigate(prepareAuthRedirect(`${location.pathname}${location.search}${location.hash}`), {
+        replace: true,
+      });
     } else if (user) {
       loadData();
     }
@@ -461,11 +517,11 @@ const AgentDashboard: React.FC = () => {
         prev.map(b =>
           b.id === bookingId
             ? {
-                ...b,
-                status: newStatus,
-                completedAt: newStatus === BookingStatus.COMPLETED ? nowIso : b.completedAt,
-                paymentStatus: wasPaidDecline ? 'refund_pending' : b.paymentStatus,
-              }
+              ...b,
+              status: newStatus,
+              completedAt: newStatus === BookingStatus.COMPLETED ? nowIso : b.completedAt,
+              paymentStatus: wasPaidDecline ? 'refund_pending' : b.paymentStatus,
+            }
             : b
         )
       );
@@ -473,17 +529,21 @@ const AgentDashboard: React.FC = () => {
       if (newStatus === BookingStatus.COMPLETED) {
         showSnackbar(
           targetBooking?.paymentStatus === 'paid'
-            ? 'Session completed! Your escrow payout unlocks for withdrawal in 2 hours.'
-            : 'Session marked completed.',
+            ? 'All done. Your money will be ready to withdraw in 2 hours.'
+            : 'Marked as done.',
           'success'
         );
       } else if (wasPaidDecline) {
         showSnackbar(
-          'Booking declined. Client escrow payment has been unlocked for instant bank refund.',
+          'Booking declined. The client can now get their money back right away.',
           'info'
         );
+      } else if (newStatus === BookingStatus.CONFIRMED) {
+        showSnackbar('Booking confirmed.', 'success');
+      } else if (newStatus === BookingStatus.CANCELLED) {
+        showSnackbar('Booking declined.', 'info');
       } else {
-        showSnackbar(`Appointment status updated to ${newStatus}`, 'success');
+        showSnackbar('Booking updated.', 'success');
       }
 
       // Dispatch real-time WhatsApp alert to client
@@ -513,7 +573,7 @@ const AgentDashboard: React.FC = () => {
         });
       }
     } else {
-      showSnackbar('Failed to update status', 'error');
+      showSnackbar('Could not update that booking right now. Please try again.', 'error');
     }
   };
 
@@ -540,18 +600,26 @@ const AgentDashboard: React.FC = () => {
     }
   };
 
-  // Save Bank Details (with 20-day validation)
+  // Save Bank Details (enforces 20-day new-account hold + 14-day update cooldown)
   const handleSaveBankDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!agentId) return;
 
     if (bankStatus.isLocked) {
-      showSnackbar(`Security Hold: Bank details locked for ${bankStatus.daysRemaining} more days.`, 'info');
+      showSnackbar(`You can add your bank details in ${bankStatus.daysRemaining} more day${bankStatus.daysRemaining === 1 ? '' : 's'}.`, 'info');
+      return;
+    }
+
+    if (bankStatus.isUpdateCooldownActive) {
+      showSnackbar(
+        `You can update your bank account again on ${bankStatus.nextUpdateDate}.`,
+        'info'
+      );
       return;
     }
 
     if (!bankForm.accountNumber || bankForm.accountNumber.trim().length !== 10) {
-      setBankError('Nigerian NUBAN account number must be exactly 10 digits.');
+      setBankError('Please enter your exact 10-digit bank account number.');
       return;
     }
 
@@ -689,13 +757,13 @@ const AgentDashboard: React.FC = () => {
             {/* Specialist Profile Card in Sidebar - Round Circular Avatar */}
             <div className="flex items-center space-x-4 mb-8 p-3.5 rounded-2xl bg-brand-surface dark:bg-white/5 border border-[#E9ECEF] dark:border-white/5">
               {currentUser?.avatar ? (
-                <img
+                <SafeCircleAvatar
                   src={currentUser.avatar}
-                  className="w-14 h-14 rounded-full object-cover shadow-md ring-2 ring-brand-interactive/20 shrink-0"
-                  alt={currentUser.name || 'Specialist'}
+                  name={currentUser.name || 'Specialist'}
+                  className="w-14 h-14 text-base ring-2 ring-brand-interactive/20 shrink-0"
                 />
               ) : (
-                <div className="w-14 h-14 rounded-full bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-lg shadow-md ring-2 ring-brand-interactive/20 shrink-0">
+                <div className="w-14 h-14 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-lg shadow-md ring-2 ring-brand-interactive/20 shrink-0">
                   <User className="w-7 h-7" />
                 </div>
               )}
@@ -711,24 +779,32 @@ const AgentDashboard: React.FC = () => {
             </div>
 
             {/* Navigation links */}
-            <nav className="flex-grow space-y-2">
+            <nav className="flex-grow space-y-1.5">
               <SidebarItem
                 icon={<House />}
                 label="Overview"
                 badge={pendingBookings.length > 0 ? `${pendingBookings.length}` : undefined}
                 active={view === 'overview'}
-                onClick={() => { setView('overview'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('overview')}
               />
               <SidebarItem
                 icon={<Calendar />}
-                label="Bookings Pipeline"
+                label="Bookings"
                 badge={bookings.length > 0 ? `${bookings.length}` : undefined}
                 active={view === 'bookings'}
-                onClick={() => { setView('bookings'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('bookings')}
+              />
+              <SidebarItem
+                icon={<TrendingUp />}
+                label="Insights"
+                badge="Live"
+                badgeColor={view === 'insights' ? 'bg-amber-400 text-[#191521]' : 'bg-amber-400/20 text-amber-800 dark:text-amber-300'}
+                active={view === 'insights'}
+                onClick={() => switchView('insights')}
               />
               <SidebarItem
                 icon={<MessageSquare />}
-                label="Client Messages"
+                label="Messages"
                 badge={
                   unreadChatTotal > 0
                     ? `${unreadChatTotal} new`
@@ -738,20 +814,20 @@ const AgentDashboard: React.FC = () => {
                 }
                 badgeColor={unreadChatTotal > 0 ? 'bg-rose-500 text-white' : undefined}
                 active={view === 'messages'}
-                onClick={() => { setView('messages'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('messages')}
               />
               <SidebarItem
                 icon={<Clock />}
-                label="Working Hours & Days"
+                label="Your Hours"
                 active={view === 'availability'}
-                onClick={() => { setView('availability'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('availability')}
               />
               <SidebarItem
                 icon={<Briefcase />}
-                label="Services Boutique"
+                label="Services"
                 badge={services.length > 0 ? `${services.length}` : undefined}
                 active={view === 'services'}
-                onClick={() => { setView('services'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('services')}
               />
               <SidebarItem
                 icon={<CreditCard />}
@@ -759,20 +835,20 @@ const AgentDashboard: React.FC = () => {
                 badge={bankStatus.isLocked ? `${bankStatus.daysRemaining}d` : 'Ready'}
                 badgeColor={bankStatus.isLocked ? 'bg-amber-500/10 text-amber-500' : 'bg-green-500/10 text-green-500'}
                 active={view === 'payouts'}
-                onClick={() => { setView('payouts'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('payouts')}
               />
               <SidebarItem
                 icon={<Star />}
-                label="Client Reviews"
+                label="Reviews"
                 badge={reviews.length > 0 ? `${reviews.length}` : undefined}
                 active={view === 'reviews'}
-                onClick={() => { setView('reviews'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('reviews')}
               />
               <SidebarItem
                 icon={<Pencil />}
-                label="Profile Studio"
+                label="Edit Profile"
                 active={view === 'profile'}
-                onClick={() => { setView('profile'); setIsMobileMenuOpen(false); }}
+                onClick={() => switchView('profile')}
               />
             </nav>
 
@@ -789,12 +865,12 @@ const AgentDashboard: React.FC = () => {
       </AnimatePresence>
 
       {/* Main Content Area */}
-      <main className="flex-grow p-4 sm:p-8 lg:p-12 overflow-y-auto w-full">
+      <main className="flex-grow p-4 sm:p-8 lg:p-12 pb-32 sm:pb-16 overflow-y-auto w-full">
         {/* Top Header */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8 sm:mb-10">
           <div className="flex items-center justify-between gap-3 w-full sm:w-auto">
             <div className="min-w-0 flex-1">
-              <h1 className="text-2xl sm:text-4xl font-serif font-black text-[#1A1A1A] dark:text-white leading-tight">
+              <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#1A1A1A] dark:text-white leading-tight">
                 {view === 'overview' && (
                   <SkewedBounceTypewriter
                     text={overviewPrompts[promptIdx].text}
@@ -802,13 +878,14 @@ const AgentDashboard: React.FC = () => {
                     triggerKey={`overview-${promptIdx}-${location.key}`}
                   />
                 )}
-                {view === 'bookings' && 'Appointments Pipeline'}
-                {view === 'messages' && 'Client Inquiries & Booking Chats'}
-                {view === 'availability' && 'Working Hours & Schedule'}
-                {view === 'services' && 'Services Catalog'}
-                {view === 'payouts' && 'Bank Payouts & Security'}
-                {view === 'reviews' && 'Client Feedback & Reviews'}
-                {view === 'profile' && 'Public Profile Studio'}
+                {view === 'bookings' && 'Your Bookings'}
+                {view === 'insights' && 'Your Progress & Insights'}
+                {view === 'messages' && 'Your Messages'}
+                {view === 'availability' && 'When You Are Available'}
+                {view === 'services' && 'Your Services'}
+                {view === 'payouts' && 'Payouts & Bank'}
+                {view === 'reviews' && 'Client Reviews'}
+                {view === 'profile' && 'Edit Profile'}
               </h1>
               {view !== 'overview' && (
                 <p className="text-xs sm:text-sm text-[#6C757D] font-medium hidden sm:block mt-1">
@@ -840,939 +917,1088 @@ const AgentDashboard: React.FC = () => {
                 : 'bg-emerald-500/[0.08] dark:bg-emerald-500/[0.14] text-emerald-600 dark:text-emerald-400 border border-emerald-500/35 dark:border-emerald-400/25 shadow-[inset_0_1px_2px_rgba(255,255,255,0.8),0_8px_20px_-4px_rgba(16,185,129,0.24),0_2px_6px_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),inset_0_-1px_2px_rgba(0,0,0,0.5),0_10px_24px_-4px_rgba(0,0,0,0.5)]'
                 }`}
             >
-              <span className="relative flex h-2.5 w-2.5 items-center justify-center shrink-0">
-                {!availability.isEmergencyOff && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                )}
+              <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
                 <span
-                  className={`relative inline-flex rounded-full h-2 w-2 ${availability.isEmergencyOff
-                    ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]'
-                    : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)]'
+                  className={`inline-flex rounded-full h-2 w-2 ${availability.isEmergencyOff
+                    ? 'bg-rose-500'
+                    : 'bg-emerald-500'
                     }`}
                 />
               </span>
               <span className="tracking-tight">
-                {availability.isEmergencyOff ? 'Unavailable Today' : 'Accepting Appointments'}
+                {availability.isEmergencyOff ? 'Away Today' : 'Open for Bookings'}
               </span>
             </button>
 
             <motion.button
-              whileTap={{ scale: 0.92 }}
-              onClick={loadData}
-              className="p-3 bg-brand-background dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-[#6C757D] hover:text-brand-interactive transition-all shadow-sm"
-              title="Refresh Data"
+              type="button"
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              onClick={() => setIsSupportOpen(true)}
+              className="min-h-[42px] px-4 py-2 rounded-full bg-brand-interactive/10 hover:bg-brand-interactive text-brand-interactive hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Open Specialist Support"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <Headphones className="w-4 h-4" />
+              <span>Support</span>
             </motion.button>
           </div>
         </header>
 
-        {/* View Switcher Content */}
-        {loading && bookings.length === 0 && services.length === 0 ? (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-              {[1, 2, 3, 4].map(i => (
-                <div key={i} className="h-32 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] animate-pulse border border-[#E9ECEF] dark:border-[#2D2D2D]" />
-              ))}
+        {/* Mobile / Tablet Sticky Morphing Pill Tab Bar (iOS spring glide) */}
+        <LayoutGroup id="agent-dashboard-tabs">
+          <div className="lg:hidden -mx-4 px-4 pb-3 mb-6 overflow-x-auto no-scrollbar border-b border-[#EFEAF6] dark:border-white/[0.08]">
+            <div className="inline-flex items-center gap-1.5 min-w-max">
+              {(
+                [
+                  { id: 'overview', label: 'Overview' },
+                  { id: 'bookings', label: 'Bookings', count: pendingBookings.length },
+                  { id: 'insights', label: 'Insights' },
+                  { id: 'messages', label: 'Messages', count: unreadChatTotal },
+                  { id: 'availability', label: 'Hours' },
+                  { id: 'services', label: 'Services' },
+                  { id: 'payouts', label: 'Payouts' },
+                  { id: 'reviews', label: 'Reviews' },
+                  { id: 'profile', label: 'Profile' },
+                ] as Array<{ id: AgentTabId; label: string; count?: number }>
+              ).map((tab) => {
+                const active = view === tab.id;
+                return (
+                  <motion.button
+                    key={tab.id}
+                    type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                    onClick={() => switchView(tab.id)}
+                    className={`relative min-h-[40px] px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${active
+                      ? 'text-white'
+                      : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
+                      }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="agent-mobile-tab-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
+                        className="absolute inset-0 rounded-full bg-brand-interactive shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                    {tab.count && tab.count > 0 ? (
+                      <span
+                        className={`relative z-10 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${active
+                          ? 'bg-white/25 text-white'
+                          : 'bg-rose-500 text-white'
+                          }`}
+                      >
+                        {tab.count}
+                      </span>
+                    ) : null}
+                  </motion.button>
+                );
+              })}
             </div>
-            <div className="h-64 bg-brand-background dark:bg-[#1A1A1A] rounded-[2rem] animate-pulse border border-[#E9ECEF] dark:border-[#2D2D2D]" />
           </div>
-        ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={view}
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              transition={springTransition}
-            >
-              {/* TAB 1: OVERVIEW */}
-              {view === 'overview' && (
-                <div className="space-y-10">
-                  {/* KPI Cards with Scroll-Linked Scale Effect & Distinct Primary Colors (Green, Yellow, Red, White) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                    <ScrollScaleBox>
-                      <StatSquircle
-                        label="Total Earnings"
-                        value={`₦${totalRevenue.toLocaleString()}`}
-                        themeColor="green"
-                        subtext="Completed appointments"
-                        typewriterDelay={0.05}
-                      />
-                    </ScrollScaleBox>
-                    <ScrollScaleBox>
-                      <StatSquircle
-                        label="Client Rating"
-                        value={Number(averageRating) > 0 ? averageRating : 'New'}
-                        hasStar={Number(averageRating) > 0}
-                        themeColor="yellow"
-                        subtext={`${reviews.length} verified reviews`}
-                        typewriterDelay={0.2}
-                      />
-                    </ScrollScaleBox>
-                    <ScrollScaleBox>
-                      <StatSquircle
-                        label="Pending Requests"
-                        value={pendingBookings.length.toString()}
-                        themeColor="red"
-                        subtext="Requires your action"
-                        typewriterDelay={0.35}
-                      />
-                    </ScrollScaleBox>
-                    <ScrollScaleBox>
-                      <StatSquircle
-                        label="Active Offerings"
-                        value={services.length.toString()}
-                        themeColor="white"
-                        subtext="Published in boutique"
-                        typewriterDelay={0.5}
-                      />
-                    </ScrollScaleBox>
-                  </div>
 
-                  {/* Quick Action Banner */}
-                  <div className="p-6 sm:p-8 bg-gradient-to-r from-[#32104D] via-[#6C35A6] to-[#A78BCE] rounded-[2.5rem] text-white shadow-2xl relative overflow-hidden">
-                    <div className="relative z-10 max-w-xl">
-                      <h2 className="text-2xl sm:text-3xl font-serif font-black mb-2">
-                        Grow Your Beauty Business
-                      </h2>
-                      <p className="text-xs sm:text-sm text-white/80 leading-relaxed mb-6">
-                        Set your exact availability calendar so clients never double-book you, publish high-converting beauty services, and manage in-app client chats safely.
-                      </p>
-                      <div className="flex flex-wrap gap-3">
-                        <motion.button
-                          whileTap={{ scale: 0.95 }}
-                          onClick={() => setIsCreateServiceOpen(true)}
-                          className="px-6 py-3 bg-white text-[#32104D] rounded-2xl font-black text-xs shadow-lg hover:bg-gray-100 transition-all flex items-center space-x-2"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>Publish New Service</span>
-                        </motion.button>
-                        <motion.button
-                          whileTap={{ scale: 0.95 }}
-                          onClick={() => setView('availability')}
-                          className="px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-2xl font-bold text-xs backdrop-blur-md transition-all flex items-center space-x-2 border border-white/20"
-                        >
-                          <Clock className="w-4 h-4" />
-                          <span>Configure Hours</span>
-                        </motion.button>
-                      </div>
-                    </div>
+          {/* View Switcher Content */}
+          {loading && bookings.length === 0 && services.length === 0 ? (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 py-6 border-y border-[#EFEAF6] dark:border-white/[0.08]">
+                {[1, 2, 3, 4].map(i => (
+                  <div key={i} className="space-y-2 animate-pulse">
+                    <div className="h-3 w-16 rounded-full bg-brand-surface dark:bg-white/10" />
+                    <div className="h-7 w-24 rounded-full bg-brand-surface dark:bg-white/10" />
                   </div>
-
-                  {/* Upcoming / Recent Bookings */}
-                  <section>
-                    <div className="flex justify-between items-center mb-6">
+                ))}
+              </div>
+              <div className="h-44 rounded-3xl bg-brand-surface/70 dark:bg-white/[0.05] animate-pulse" />
+            </div>
+          ) : (
+            <AnimatePresence mode="wait" custom={tabDirection}>
+              <motion.div
+                key={view}
+                custom={tabDirection}
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: tabDirection * 28, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: tabDirection * -22, scale: 0.985 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.85 }}
+              >
+                {/* TAB 1: OVERVIEW */}
+                {view === 'overview' && (
+                  <div className="space-y-10">
+                    {/* Open Hairline Summary Row (clean, card-free hierarchy) */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-5 gap-x-6 py-6 border-y border-[#EFEAF6] dark:border-white/[0.08]">
                       <div>
-                        <h3 className="text-xl sm:text-2xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                          Recent Appointment Requests
-                        </h3>
-                        <p className="text-xs text-[#6C757D]">Live client reservations awaiting service</p>
+                        <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8]">Earned</p>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 text-[#191521] dark:text-white">
+                          ₦{totalRevenue.toLocaleString()}
+                        </p>
+                        <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
+                          From finished bookings
+                        </p>
                       </div>
-                      {bookings.length > 0 && (
-                        <button
-                          onClick={() => setView('bookings')}
-                          className="text-brand-interactive font-black text-xs hover:underline flex items-center space-x-1"
-                        >
-                          <span>View Pipeline ({bookings.length})</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <div>
+                        <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8]">Rating</p>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 inline-flex items-center gap-1.5 text-[#191521] dark:text-white">
+                          {Number(averageRating) > 0 ? (
+                            <>
+                              <Star className="w-5 h-5 text-amber-500 fill-amber-500" />
+                              <span>{averageRating}</span>
+                            </>
+                          ) : (
+                            <span>New</span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
+                          {reviews.length === 1 ? '1 client review' : `${reviews.length} client reviews`}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8]">Waiting</p>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 text-brand-interactive">
+                          {pendingBookings.length}
+                        </p>
+                        <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
+                          Needs your reply
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8]">Services</p>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 text-[#191521] dark:text-white">
+                          {services.length}
+                        </p>
+                        <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
+                          Open for booking
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="space-y-4">
-                      {bookings.slice(0, 4).map(b => (
-                        <BookingCard
-                          key={b.id}
-                          booking={b}
-                          onStatusChange={handleStatusChange}
-                          onOpenChat={() => setActiveChatBooking(b)}
-                        />
-                      ))}
-                      {bookings.length === 0 && (
-                        <div className="p-12 text-center text-[#6C757D] bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                          <Calendar className="w-10 h-10 opacity-30 mx-auto mb-3" />
-                          <h4 className="font-bold text-base sm:text-lg mb-1">No Active Bookings Yet</h4>
-                          <p className="text-xs max-w-sm mx-auto">
-                            When clients discover your services and book appointments, they will appear here in real time.
+                    {/* Quick Action Banner with Warm Golden-Yellow Brand Accent */}
+                    <div className="p-6 sm:p-8 bg-gradient-to-br from-[#32104D] via-[#5B2692] to-[#3A145A] rounded-[2.2rem] text-white shadow-xl relative overflow-hidden">
+                      <div className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-amber-400/20 blur-2xl" />
+                      <div className="relative z-10 max-w-xl">
+                        <p className="text-xs font-bold text-amber-300 mb-1.5">
+                          Keep your momentum going
+                        </p>
+                        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-2">
+                          Grow Your Bookings
+                        </h2>
+                        <p className="text-xs sm:text-sm text-white/85 leading-relaxed mb-6">
+                          Add 3 to 5 hashtags on your services so nearby clients find you faster, keep your hours updated, and check how your posts are performing.
+                        </p>
+                        <div className="flex flex-wrap gap-3">
+                          <motion.button
+                            whileTap={{ scale: 0.94 }}
+                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                            onClick={() => setIsCreateServiceOpen(true)}
+                            className="min-h-[44px] px-6 py-2.5 bg-amber-400 hover:bg-amber-300 text-[#191521] rounded-full font-bold text-xs sm:text-sm shadow-lg transition-colors flex items-center space-x-2 cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>Add a Service</span>
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.94 }}
+                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                            onClick={() => switchView('insights')}
+                            className="min-h-[44px] px-6 py-2.5 bg-white/15 hover:bg-white/25 text-white rounded-full font-semibold text-xs sm:text-sm backdrop-blur-md transition-colors flex items-center space-x-2 border border-white/25 cursor-pointer"
+                          >
+                            <TrendingUp className="w-4 h-4 text-amber-300" />
+                            <span>View Insights</span>
+                          </motion.button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Upcoming / Recent Bookings — clean hairline rows, zero nested card boxes */}
+                    <section>
+                      <div className="flex justify-between items-end gap-3 mb-4 pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                        <div>
+                          <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1A1A1A] dark:text-white">
+                            New Requests
+                          </h3>
+                          <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#A09BAE] mt-0.5">
+                            Clients waiting to hear back from you
+                          </p>
+                        </div>
+                        {bookings.length > 0 && (
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.94 }}
+                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                            onClick={() => setView('bookings')}
+                            className="min-h-[40px] px-3.5 rounded-full text-brand-interactive font-bold text-xs sm:text-sm hover:bg-brand-interactive/10 flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                          >
+                            <span>See All ({bookings.length})</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </motion.button>
+                        )}
+                      </div>
+
+                      <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                        {bookings.slice(0, 4).map(b => (
+                          <BookingCard
+                            key={b.id}
+                            booking={b}
+                            onStatusChange={handleStatusChange}
+                            onOpenChat={() => setActiveChatBooking(b)}
+                          />
+                        ))}
+                        {bookings.length === 0 && (
+                          <div className="py-14 text-center text-[#6C757D]">
+                            <Calendar className="w-10 h-10 opacity-30 mx-auto mb-3" />
+                            <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">No Requests Yet</h4>
+                            <p className="text-xs sm:text-sm max-w-sm mx-auto">
+                              As soon as someone books one of your services, it will show up right here.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+                )}
+
+                {/* TAB 2: YOUR BOOKINGS */}
+                {view === 'bookings' && (
+                  <div className="space-y-4">
+                    {/* Morphing Status Filter Chips */}
+                    <div className="flex flex-wrap gap-2 pb-2">
+                      {(['ALL', BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.CANCELLED] as const).map(f => {
+                        const active = bookingFilter === f;
+                        const count = f === 'ALL' ? bookings.length : bookings.filter(b => b.status === f).length;
+                        const label =
+                          f === 'ALL'
+                            ? `All (${count})`
+                            : f === BookingStatus.PENDING
+                              ? `Waiting (${count})`
+                              : f === BookingStatus.CONFIRMED
+                                ? `Confirmed (${count})`
+                                : f === BookingStatus.COMPLETED
+                                  ? `Done (${count})`
+                                  : `Declined (${count})`;
+                        return (
+                          <motion.button
+                            key={f}
+                            type="button"
+                            whileTap={{ scale: 0.94 }}
+                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                            onClick={() => setBookingFilter(f)}
+                            className={`relative min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${active
+                              ? 'text-white'
+                              : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-[#1A1A1A] dark:hover:text-white'
+                              }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="agent-booking-filter-pill"
+                                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                                className="absolute inset-0 rounded-full bg-brand-interactive shadow-sm"
+                              />
+                            )}
+                            <span className="relative z-10">{label}</span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Bookings List — clean hairline rows */}
+                    <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08] border-t border-[#EFEAF6] dark:border-white/[0.08]">
+                      {filteredBookings.length > 0 ? (
+                        filteredBookings.map(b => (
+                          <BookingCard
+                            key={b.id}
+                            booking={b}
+                            onStatusChange={handleStatusChange}
+                            onOpenChat={() => setActiveChatBooking(b)}
+                          />
+                        ))
+                      ) : (
+                        <div className="py-16 text-center text-[#6C757D]">
+                          <AnimatedCalendarEmptyState />
+                          <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">Nothing here yet</h4>
+                          <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
+                            Try another tab above to see your other bookings.
                           </p>
                         </div>
                       )}
                     </div>
-                  </section>
-                </div>
-              )}
-
-              {/* TAB 2: BOOKINGS PIPELINE */}
-              {view === 'bookings' && (
-                <div className="space-y-6">
-                  {/* Status Filter Chips */}
-                  <div className="flex flex-wrap gap-2.5">
-                    {(['ALL', BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.CANCELLED] as const).map(f => (
-                      <motion.button
-                        key={f}
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => setBookingFilter(f)}
-                        className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all border ${bookingFilter === f
-                          ? 'bg-brand-interactive text-white border-brand-interactive shadow-lg shadow-brand-interactive/20'
-                          : 'bg-brand-background dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] text-[#6C757D] hover:border-brand-interactive/40'
-                          }`}
-                      >
-                        {f === 'ALL' ? `All Appointments (${bookings.length})` : `${f} (${bookings.filter(b => b.status === f).length})`}
-                      </motion.button>
-                    ))}
                   </div>
+                )}
 
-                  {/* Bookings List */}
-                  <div className="space-y-4">
-                    {filteredBookings.length > 0 ? (
-                      filteredBookings.map(b => (
-                        <BookingCard
-                          key={b.id}
-                          booking={b}
-                          onStatusChange={handleStatusChange}
-                          onOpenChat={() => setActiveChatBooking(b)}
-                        />
-                      ))
-                    ) : (
-                      <div className="p-12 sm:p-16 text-center text-[#6C757D] bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                        <AnimatedCalendarEmptyState />
-                        <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">No appointments found in this view</h4>
-                        <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">Adjust filters above to see different appointment statuses.</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2B: PERMANENT CLIENT MESSAGES INBOX (PRE-BOOKING INQUIRIES & BOOKINGS) */}
-              {view === 'messages' && (
-                <div className="max-w-4xl space-y-4">
-                  <div className="p-4 rounded-2xl bg-brand-interactive/[0.07] border border-brand-interactive/15 flex items-start gap-3">
-                    <ShieldCheck className="w-5 h-5 text-brand-interactive shrink-0 mt-0.5" />
-                    <p className="text-xs text-[#4A4458] dark:text-[#C5BFD4] leading-relaxed">
-                      Every pre-booking client question and appointment conversation is stored permanently on Everything Beauty as official booking evidence. Reply promptly to turn inquiries into paid bookings.
+                {/* TAB 2B: MESSAGES */}
+                {view === 'messages' && (
+                  <div className="max-w-3xl space-y-4">
+                    <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8]">
+                      Quick replies help turn questions into confirmed bookings.
                     </p>
-                  </div>
 
-                  {chatThreads.length > 0 ? (
-                    <div className="space-y-3">
-                      {chatThreads.map((thread) => {
-                        const linkedBooking = thread.lastBookingId
-                          ? bookings.find((b) => b.id === thread.lastBookingId)
-                          : undefined;
+                    {chatThreads.length > 0 ? (
+                      <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08] border-t border-[#EFEAF6] dark:border-white/[0.08]">
+                        {chatThreads.map((thread) => {
+                          const linkedBooking = thread.lastBookingId
+                            ? bookings.find((b) => b.id === thread.lastBookingId)
+                            : undefined;
+                          const statusText =
+                            thread.lastBookingStatus === BookingStatus.PENDING
+                              ? 'Waiting'
+                              : thread.lastBookingStatus === BookingStatus.CONFIRMED
+                                ? 'Confirmed'
+                                : thread.lastBookingStatus === BookingStatus.COMPLETED
+                                  ? 'Done'
+                                  : thread.lastBookingStatus === BookingStatus.CANCELLED
+                                    ? 'Declined'
+                                    : 'Question';
 
-                        return (
-                          <button
-                            key={thread.id}
-                            type="button"
-                            onClick={() =>
-                              setActiveChatTarget({
-                                threadId: thread.id,
-                                booking: linkedBooking || null,
-                                customerId: thread.customerId,
-                                customerName: thread.customerName,
-                                customerAvatar: thread.customerAvatar,
-                                agentId: thread.agentId,
-                                agentName: thread.agentName,
-                                agentAvatar: thread.agentAvatar,
-                                serviceId: thread.lastServiceId,
-                                serviceName: thread.lastServiceName,
-                              })
-                            }
-                            className="w-full p-4 sm:p-5 rounded-3xl bg-brand-background dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/45 shadow-sm flex items-center justify-between gap-4 text-left transition-all cursor-pointer"
-                          >
-                            <div className="flex items-center gap-3.5 min-w-0">
-                              {thread.customerAvatar ? (
-                                <img
-                                  src={thread.customerAvatar}
-                                  alt={thread.customerName}
-                                  className="w-12 h-12 rounded-full aspect-square object-cover shrink-0 border border-brand-interactive/20"
-                                />
-                              ) : (
-                                <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive font-bold text-base flex items-center justify-center shrink-0">
-                                  {thread.customerName.charAt(0).toUpperCase()}
-                                </div>
-                              )}
-
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-bold text-sm sm:text-base text-[#1A1A1A] dark:text-white truncate">
-                                    {thread.customerName}
-                                  </span>
-                                  {thread.lastBookingStatus ? (
-                                    <span className="text-[11px] px-2 py-0.5 rounded-lg bg-brand-interactive/10 text-brand-interactive font-bold">
-                                      {thread.lastBookingStatus}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] px-2 py-0.5 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold">
-                                      Pre-booking inquiry
-                                    </span>
-                                  )}
-                                  {thread.lastBookingPaymentStatus === 'paid' && (
-                                    <span className="text-[11px] px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-semibold">
-                                      Paid in Escrow
-                                    </span>
-                                  )}
-                                  {thread.unreadCount > 0 && (
-                                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold">
-                                      {thread.unreadCount} unread
-                                    </span>
-                                  )}
-                                </div>
-
-                                {thread.lastServiceName && (
-                                  <p className="text-xs font-semibold text-brand-interactive truncate mt-0.5">
-                                    {thread.lastServiceName}
-                                  </p>
-                                )}
-                                <p className="text-xs text-[#6C757D] dark:text-[#A0AEC0] truncate mt-0.5 max-w-xl">
-                                  {thread.lastMessagePreview}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="text-right shrink-0 space-y-1">
-                              <span className="text-[11px] text-[#6C757D] block">
-                                {new Date(thread.lastMessageAt).toLocaleDateString('en-NG', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })}
-                              </span>
-                              <span className="text-xs font-bold text-brand-interactive inline-flex items-center gap-1">
-                                <span>Reply</span>
-                                <ArrowRight className="w-3.5 h-3.5" />
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="p-12 sm:p-16 text-center text-[#6C757D] bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                      <MessageSquare className="w-10 h-10 text-brand-interactive/50 mx-auto mb-3" />
-                      <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">
-                        No Client Messages Yet
-                      </h4>
-                      <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
-                        When prospective or booked clients message you from your profile or service listings, their conversations appear here permanently.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: AVAILABILITY & WORKING HOURS */}
-              {view === 'availability' && (
-                <div className="max-w-3xl space-y-8">
-                  {/* Emergency Toggle Card */}
-                  <div className={`p-6 sm:p-8 rounded-[2.5rem] border shadow-xl transition-all ${availability.isEmergencyOff
-                    ? 'bg-red-500/5 border-red-500/20'
-                    : 'bg-brand-background dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D]'
-                    }`}>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <div className="flex items-center space-x-2 mb-1">
-                          <span className={`w-3 h-3 rounded-full ${availability.isEmergencyOff ? 'bg-red-500' : 'bg-green-500 animate-pulse'}`} />
-                          <h3 className="font-serif font-black text-lg sm:text-xl text-[#1A1A1A] dark:text-white">
-                            Emergency Pause / Away Today
-                          </h3>
-                        </div>
-                        <p className="text-xs text-[#6C757D] leading-relaxed max-w-md">
-                          Temporarily stop taking new customer bookings today without altering your standard weekly schedule.
-                        </p>
-                      </div>
-
-                      <motion.button
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => setAvailability(prev => ({ ...prev, isEmergencyOff: !prev.isEmergencyOff }))}
-                        className={`px-6 py-3.5 rounded-2xl text-xs font-black transition-all shadow-md ${availability.isEmergencyOff
-                          ? 'bg-red-500 text-white shadow-red-500/25'
-                          : 'bg-brand-surface dark:bg-white/10 text-[#1A1A1A] dark:text-white hover:bg-gray-200'
-                          }`}
-                      >
-                        {availability.isEmergencyOff ? 'Resume Accepting Bookings' : 'Set as Unavailable Today'}
-                      </motion.button>
-                    </div>
-                  </div>
-
-                  {/* Regular Schedule Form */}
-                  <form onSubmit={handleSaveSchedule} className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-8">
-                    <div>
-                      <h3 className="font-serif font-black text-xl text-[#1A1A1A] dark:text-white mb-1">
-                        Weekly Operating Days
-                      </h3>
-                      <p className="text-xs text-[#6C757D] mb-4">
-                        Tap each day you are available for client bookings. Days turned off will automatically be disabled on the booking calendar.
-                      </p>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-                        {DAYS_OF_WEEK.map(day => {
-                          const isSelected = availability.days.includes(day);
                           return (
                             <motion.button
-                              key={day}
+                              key={thread.id}
                               type="button"
-                              whileTap={{ scale: 0.92 }}
-                              onClick={() => toggleDay(day)}
-                              className={`p-3.5 rounded-2xl text-xs font-black flex flex-col items-center justify-center transition-all border ${isSelected
-                                ? 'bg-[#6C35A6] text-white border-[#6C35A6] shadow-md shadow-[#6C35A6]/20'
-                                : 'bg-brand-surface dark:bg-white/5 text-[#6C757D] border-[#E9ECEF] dark:border-[#2D2D2D]'
-                                }`}
+                              whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+                              onClick={() =>
+                                setActiveChatTarget({
+                                  threadId: thread.id,
+                                  booking: linkedBooking || null,
+                                  customerId: thread.customerId,
+                                  customerName: thread.customerName,
+                                  customerAvatar: thread.customerAvatar,
+                                  agentId: thread.agentId,
+                                  agentName: thread.agentName,
+                                  agentAvatar: thread.agentAvatar,
+                                  serviceId: thread.lastServiceId,
+                                  serviceName: thread.lastServiceName,
+                                })
+                              }
+                              className="w-full py-4 sm:py-5 flex items-center justify-between gap-3.5 text-left hover:bg-brand-interactive/[0.03] px-2 -mx-2 rounded-2xl transition-colors cursor-pointer"
                             >
-                              <span>{day.slice(0, 3)}</span>
-                              <div className="mt-1">
-                                {isSelected ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5 opacity-40" />}
+                              <div className="flex items-center gap-3.5 min-w-0">
+                                <SafeCircleAvatar
+                                  src={thread.customerAvatar}
+                                  name={thread.customerName}
+                                  className="w-12 h-12 text-sm"
+                                />
+
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span className="font-bold text-sm sm:text-base text-[#191521] dark:text-white truncate">
+                                      {thread.customerName}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-brand-interactive">
+                                      {statusText}
+                                    </span>
+                                    {thread.lastBookingPaymentStatus === 'paid' && (
+                                      <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                        · Paid
+                                      </span>
+                                    )}
+                                    {thread.unreadCount > 0 && (
+                                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                                        {thread.unreadCount}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {thread.lastServiceName && (
+                                    <p className="text-xs font-semibold text-[#5E586B] dark:text-[#B8B2C6] truncate mt-0.5">
+                                      {thread.lastServiceName}
+                                    </p>
+                                  )}
+                                  <p className="text-xs sm:text-[13px] text-[#6E657A] dark:text-[#9892A8] truncate mt-0.5 max-w-xl">
+                                    {thread.lastMessagePreview}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="text-right shrink-0 space-y-1">
+                                <span className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] block">
+                                  {formatChatListTimestamp(thread.lastMessageAt)}
+                                </span>
+                                <span className="text-xs font-bold text-brand-interactive inline-flex items-center gap-1">
+                                  <span>Reply</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </span>
                               </div>
                             </motion.button>
                           );
                         })}
                       </div>
-                    </div>
-
-                    {/* Operating Hours */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 border-t border-[#E9ECEF] dark:border-[#2D2D2D]">
-                      <div>
-                        <label className="block text-xs font-black text-[#6C757D] uppercase tracking-wider mb-2">
-                          Opening Time
-                        </label>
-                        <select
-                          value={availability.startTime}
-                          onChange={(e) => setAvailability(prev => ({ ...prev, startTime: e.target.value }))}
-                          className="w-full p-3.5 bg-brand-surface dark:bg-[#0D0D0D] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-xs sm:text-sm font-bold text-[#1A1A1A] dark:text-white outline-none focus:border-brand-interactive transition-all"
-                        >
-                          {['07:00 AM', '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM'].map(t => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-black text-[#6C757D] uppercase tracking-wider mb-2">
-                          Closing Time
-                        </label>
-                        <select
-                          value={availability.endTime}
-                          onChange={(e) => setAvailability(prev => ({ ...prev, endTime: e.target.value }))}
-                          className="w-full p-3.5 bg-brand-surface dark:bg-[#0D0D0D] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-xs sm:text-sm font-bold text-[#1A1A1A] dark:text-white outline-none focus:border-brand-interactive transition-all"
-                        >
-                          {['05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM', '09:00 PM', '10:00 PM'].map(t => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Buffer Duration */}
-                    <div className="pt-6 border-t border-[#E9ECEF] dark:border-[#2D2D2D]">
-                      <label className="block text-xs font-black text-[#6C757D] uppercase tracking-wider mb-2">
-                        Buffer Time Between Appointments
-                      </label>
-                      <p className="text-xs text-[#6C757D] mb-3">
-                        Travel, sanitation, and setup window added between consecutive client sessions.
-                      </p>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        {[15, 30, 45, 60].map(mins => (
-                          <motion.button
-                            key={mins}
-                            type="button"
-                            whileTap={{ scale: 0.94 }}
-                            onClick={() => setAvailability(prev => ({ ...prev, bufferMinutes: mins }))}
-                            className={`p-3 rounded-2xl text-xs font-black border transition-all ${availability.bufferMinutes === mins
-                              ? 'bg-brand-interactive text-white border-brand-interactive shadow-md'
-                              : 'bg-brand-surface dark:bg-white/5 border-[#E9ECEF] dark:border-[#2D2D2D] text-[#6C757D]'
-                              }`}
-                          >
-                            {mins} Minutes
-                          </motion.button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Save Button */}
-                    <div className="pt-6 border-t border-[#E9ECEF] dark:border-[#2D2D2D] flex justify-end">
-                      <motion.button
-                        type="submit"
-                        disabled={savingSchedule}
-                        whileTap={{ scale: 0.95 }}
-                        className="px-8 py-3.5 bg-brand-interactive text-white rounded-2xl font-black text-xs shadow-xl shadow-brand-interactive/25 hover:scale-105 active:scale-95 disabled:opacity-50 transition-all flex items-center space-x-2"
-                      >
-                        {savingSchedule ? (
-                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        ) : (
-                          <>
-                            <CheckCircle className="w-4 h-4" />
-                            <span>Save Working Schedule</span>
-                          </>
-                        )}
-                      </motion.button>
-                    </div>
-                  </form>
-
-                  {/* Recent Withdrawal Ledger */}
-                  {withdrawals.length > 0 && (
-                    <div className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-4">
-                      <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">
-                        Recent Withdrawals
-                      </h3>
-                      <div className="divide-y divide-[#E9ECEF] dark:divide-[#2D2D2D]">
-                        {withdrawals.map((w) => (
-                          <div key={w.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-                            <div>
-                              <p className="font-bold text-sm text-[#1A1A1A] dark:text-white tabular-nums">
-                                ₦{Math.round(w.amountKobo / 100).toLocaleString()}
-                              </p>
-                              <p className="text-[#6C757D]">
-                                {w.bankName} ({w.accountNumberMasked}) ·{' '}
-                                {new Date(w.createdAt).toLocaleDateString('en-NG', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })}
-                              </p>
-                            </div>
-                            <span
-                              className={`px-2.5 py-1 rounded-lg font-bold ${
-                                w.status === 'success'
-                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                  : w.status === 'failed' || w.status === 'reversed'
-                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              }`}
-                            >
-                              {w.status === 'success' ? 'Sent' : w.status}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 4: SERVICES BOUTIQUE */}
-              {view === 'services' && (
-                <div className="space-y-6">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <h3 className="text-xl sm:text-2xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                        My Published Services ({services.length})
-                      </h3>
-                      <p className="text-xs text-[#6C757D]">Offerings visible on your public specialist boutique</p>
-                    </div>
-                    <motion.button
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => setIsCreateServiceOpen(true)}
-                      className="px-6 py-3 bg-brand-interactive text-white rounded-2xl font-black text-xs shadow-lg shadow-brand-interactive/20 hover:scale-105 active:scale-95 transition-all flex items-center space-x-2 self-start sm:self-auto"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Add New Service</span>
-                    </motion.button>
-                  </div>
-
-                  {services.length > 0 ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                      {services.map(s => (
-                        <div
-                          key={s.id}
-                          className="bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] p-5 shadow-xl flex flex-col justify-between group hover:border-brand-interactive/40 transition-all"
-                        >
-                          <div>
-                            <div className="relative aspect-video rounded-2xl overflow-hidden mb-4 bg-black/10">
-                              {s.image ? (
-                                <img src={s.image} alt={s.name} className="w-full h-full object-cover group-hover:scale-105 transition-all duration-300" />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center font-bold text-xs text-brand-interactive bg-brand-interactive/10">
-                                  {s.category}
-                                </div>
-                              )}
-                              <span className="absolute top-3 left-3 px-2.5 py-1 bg-black/70 backdrop-blur-md rounded-xl text-[10px] font-black text-white">
-                                {s.category}
-                              </span>
-                            </div>
-
-                            <h4 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white mb-1">
-                              {s.name}
-                            </h4>
-                            <div className="text-green-500 font-black text-xl mb-3">
-                              ₦{s.price.toLocaleString()}
-                            </div>
-
-                            <div className="flex items-center space-x-4 text-xs text-[#6C757D] mb-4">
-                              <span className="flex items-center">
-                                <Clock className="w-3.5 h-3.5 mr-1 text-brand-interactive" />
-                                {s.durationMins || 60} mins
-                              </span>
-                              <span className="flex items-center">
-                                <Star className="w-3.5 h-3.5 mr-1 text-amber-500 fill-amber-500" />
-                                {s.rating > 0 ? s.rating : 'New'}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center space-x-2 pt-3 border-t border-[#E9ECEF] dark:border-[#2D2D2D]">
-                            <motion.button
-                              whileTap={{ scale: 0.94 }}
-                              onClick={() => setEditingService(s)}
-                              className="flex-1 py-2.5 bg-brand-surface dark:bg-white/5 hover:bg-brand-interactive/10 text-brand-interactive rounded-xl font-black text-xs transition-all flex items-center justify-center space-x-1.5"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>Edit Service</span>
-                            </motion.button>
-                            <motion.button
-                              whileTap={{ scale: 0.94 }}
-                              onClick={() => {
-                                setCreatedServiceForShare(s);
-                                setIsShareModalOpen(true);
-                              }}
-                              className="p-2.5 bg-brand-surface dark:bg-white/5 hover:bg-black/5 text-[#6C757D] rounded-xl transition-all"
-                              title="Share service link"
-                            >
-                              <Share2 className="w-4 h-4" />
-                            </motion.button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-12 sm:p-16 text-center text-[#6C757D] bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                      <AnimatedServicesEmptyState />
-                      <h4 className="font-bold text-lg mb-1 text-[#1A1A1A] dark:text-white">No Published Services</h4>
-                      <p className="text-xs sm:text-sm mb-6 max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
-                        Publish your beauty specialties with pricing and duration so prospective clients can book your sessions.
-                      </p>
-                      <button
-                        onClick={() => setIsCreateServiceOpen(true)}
-                        className="px-7 py-3.5 bg-brand-interactive text-white rounded-2xl text-xs font-black shadow-lg hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                      >
-                        Publish First Service
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 5: PAYOUTS & BANK SETUP WITH 2-HOUR COMPLETION HOLD & 20-DAY RULE */}
-              {view === 'payouts' && (
-                <div className="max-w-2xl space-y-8">
-                  {/* Manual Withdrawal Balance Card (Unlocks 2 Hours After Service Completion) */}
-                  <div className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <span className="text-xs font-bold text-brand-interactive block mb-1">
-                          Available to withdraw (2h+ post-completion)
-                        </span>
-                        <div className="text-3xl sm:text-4xl font-serif font-black text-[#1A1A1A] dark:text-white tabular-nums">
-                          ₦{payoutBuckets.availableNgn.toLocaleString()}
-                        </div>
-                        <p className="text-xs text-[#6C757D] mt-1">
-                          {payoutBuckets.availableCount}{' '}
-                          {payoutBuckets.availableCount === 1 ? 'completed session' : 'completed sessions'} ready for payout
+                    ) : (
+                      <div className="py-14 text-center">
+                        <MessageSquare className="w-9 h-9 text-brand-interactive/35 mx-auto mb-3" />
+                        <h4 className="font-bold text-base text-[#191521] dark:text-white">
+                          No messages yet
+                        </h4>
+                        <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6E657A] dark:text-[#9892A8] mt-1">
+                          When a client sends you a question or books you, your chat will show up right here.
                         </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={
-                          payoutBuckets.availableNgn <= 0 ||
-                          bankStatus.isLocked ||
-                          bankForm.accountNumber.trim().length !== 10 ||
-                          withdrawing
-                        }
-                        onClick={() => setIsWithdrawConfirmOpen(true)}
-                        className="min-h-[48px] px-6 py-3.5 rounded-2xl bg-gradient-to-r from-[#6C35A6] to-[#4E217D] hover:from-[#783CB7] hover:to-[#59268E] text-white text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/25 active:scale-95 disabled:opacity-40 transition-all cursor-pointer shrink-0"
-                      >
-                        Withdraw to Bank
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-4 border-t border-[#E9ECEF] dark:border-[#2D2D2D]">
-                      <div className="p-4 rounded-2xl bg-amber-500/[0.08] border border-amber-500/20">
-                        <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
-                          In 2-hour completion hold
-                        </span>
-                        <div className="text-xl font-black text-amber-700 dark:text-amber-300 tabular-nums mt-1">
-                          ₦{payoutBuckets.coolingNgn.toLocaleString()}
-                        </div>
-                        <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80 mt-1">
-                          Unlocks automatically 2 hours after marking completed
-                        </p>
-                      </div>
-
-                      <div className="p-4 rounded-2xl bg-emerald-500/[0.08] border border-emerald-500/20">
-                        <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 block">
-                          Withdrawn to bank
-                        </span>
-                        <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-1">
-                          ₦{payoutBuckets.paidOutNgn.toLocaleString()}
-                        </div>
-                        <p className="text-[11px] text-emerald-800/80 dark:text-emerald-200/80 mt-1">
-                          Disbursed via NIBSS NIP bank transfer
-                        </p>
-                      </div>
-                    </div>
-
-                    {payoutBuckets.coolingItems.length > 0 && (
-                      <div className="space-y-2 pt-2">
-                        <p className="text-xs font-bold text-[#1A1A1A] dark:text-white">
-                          Sessions currently in 2-hour window
-                        </p>
-                        {payoutBuckets.coolingItems.map((item) => (
-                          <div
-                            key={item.id}
-                            className="px-3.5 py-2.5 rounded-xl bg-brand-surface dark:bg-white/[0.04] flex items-center justify-between text-xs"
-                          >
-                            <span className="font-semibold text-[#1A1A1A] dark:text-white truncate">
-                              {item.serviceName} · ₦{item.price.toLocaleString()}
-                            </span>
-                            <span className="font-bold text-amber-600 dark:text-amber-400 shrink-0 ml-3 tabular-nums">
-                              {item.remaining}
-                            </span>
-                          </div>
-                        ))}
                       </div>
                     )}
                   </div>
+                )}
 
-                  {/* 20-Day Security Status Banner */}
-                  {bankStatus.isLocked ? (
-                    <div className="p-6 sm:p-8 bg-amber-500/10 border-2 border-amber-500/30 rounded-[2.5rem] shadow-xl relative overflow-hidden">
-                      <div className="flex items-start space-x-4 mb-4">
-                        <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/30">
-                          <Lock className="w-6 h-6" />
+                {/* TAB 3: YOUR HOURS */}
+                {view === 'availability' && (
+                  <div className="max-w-2xl divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                    {/* Away Today Toggle Row (no boxed card, no pulse dot) */}
+                    <div className="pb-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <h3 className="font-bold text-lg sm:text-xl text-[#191521] dark:text-white">
+                          {availability.isEmergencyOff ? 'Paused for Today' : 'Open for Bookings Today'}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed max-w-md mt-1">
+                          Take the rest of today off without changing your regular weekly hours.
+                        </p>
+                      </div>
+
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                        onClick={() => setAvailability(prev => ({ ...prev, isEmergencyOff: !prev.isEmergencyOff }))}
+                        className={`min-h-[44px] px-6 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer shrink-0 ${availability.isEmergencyOff
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                          : 'bg-brand-surface dark:bg-white/[0.08] text-[#191521] dark:text-white hover:bg-brand-interactive/15'
+                          }`}
+                      >
+                        {availability.isEmergencyOff ? 'Resume Bookings' : 'Pause Today'}
+                      </motion.button>
+                    </div>
+
+                    {/* Regular Schedule Form — clean open layout */}
+                    <form onSubmit={handleSaveSchedule} className="pt-7 space-y-8">
+                      <div>
+                        <h3 className="font-bold text-lg sm:text-xl text-[#191521] dark:text-white mb-1">
+                          Days You Work
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] mb-4">
+                          Tap the days you are free to take bookings. Any day you turn off stays closed on your calendar.
+                        </p>
+
+                        <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+                          {DAYS_OF_WEEK.map(day => {
+                            const isSelected = availability.days.includes(day);
+                            return (
+                              <motion.button
+                                key={day}
+                                type="button"
+                                whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                                transition={{ type: 'spring', stiffness: 540, damping: 24 }}
+                                onClick={() => toggleDay(day)}
+                                className={`min-h-[56px] rounded-2xl text-xs font-bold flex flex-col items-center justify-center transition-colors cursor-pointer ${isSelected
+                                  ? 'bg-brand-interactive text-white shadow-sm'
+                                  : 'bg-brand-surface dark:bg-white/[0.06] text-[#6E657A] dark:text-[#9892A8]'
+                                  }`}
+                              >
+                                <span>{day.slice(0, 3)}</span>
+                                <div className="mt-1">
+                                  {isSelected ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5 opacity-35" />}
+                                </div>
+                              </motion.button>
+                            );
+                          })}
                         </div>
+                      </div>
+
+                      {/* Operating Hours */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-6 border-t border-[#EFEAF6] dark:border-white/[0.08]">
                         <div>
-                          <div className="flex items-center space-x-2">
-                            <h3 className="font-serif font-black text-xl text-amber-900 dark:text-amber-200">
-                              Security Hold: 20-Day Verification Period
-                            </h3>
+                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-2">
+                            Start Time
+                          </label>
+                          <select
+                            value={availability.startTime}
+                            onChange={(e) => setAvailability(prev => ({ ...prev, startTime: e.target.value }))}
+                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors"
+                          >
+                            {['07:00 AM', '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM'].map(t => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-2">
+                            Closing Time
+                          </label>
+                          <select
+                            value={availability.endTime}
+                            onChange={(e) => setAvailability(prev => ({ ...prev, endTime: e.target.value }))}
+                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors"
+                          >
+                            {['05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM', '09:00 PM', '10:00 PM'].map(t => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Buffer Duration with morphing spring pill */}
+                      <div className="pt-6 border-t border-[#EFEAF6] dark:border-white/[0.08]">
+                        <label className="block text-sm font-bold text-[#191521] dark:text-white mb-1">
+                          Break Between Bookings
+                        </label>
+                        <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mb-3.5">
+                          Give yourself time to travel, clean up, and set up before your next client.
+                        </p>
+                        <div className="inline-grid grid-cols-4 gap-1 p-1 rounded-full bg-brand-surface dark:bg-white/[0.06] w-full sm:w-auto">
+                          {[15, 30, 45, 60].map(mins => {
+                            const active = availability.bufferMinutes === mins;
+                            return (
+                              <motion.button
+                                key={mins}
+                                type="button"
+                                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                                onClick={() => setAvailability(prev => ({ ...prev, bufferMinutes: mins }))}
+                                className={`relative min-h-[40px] px-4 rounded-full text-xs font-bold transition-colors cursor-pointer ${active
+                                  ? 'text-white'
+                                  : 'text-[#5E586B] dark:text-[#A09BAE]'
+                                  }`}
+                              >
+                                {active && (
+                                  <motion.span
+                                    layoutId="agent-buffer-pill"
+                                    transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
+                                    className="absolute inset-0 rounded-full bg-brand-interactive shadow-sm"
+                                  />
+                                )}
+                                <span className="relative z-10">{mins}m</span>
+                              </motion.button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Save Button */}
+                      <div className="pt-4">
+                        <motion.button
+                          type="submit"
+                          disabled={savingSchedule}
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                          className="w-full sm:w-auto min-h-[46px] px-8 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-full font-bold text-sm disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {savingSchedule ? (
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                          ) : (
+                            <>
+                              <CheckCircle className="w-4 h-4" />
+                              <span>Save Hours</span>
+                            </>
+                          )}
+                        </motion.button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+
+                {/* TAB 4: YOUR SERVICES — whole-row tappable to morph open live graph */}
+                {view === 'services' && (
+                  <div className="max-w-3xl space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                      <div>
+                        <h3 className="text-xl sm:text-2xl font-bold text-[#191521] dark:text-white">
+                          Your Services ({services.length})
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] mt-0.5">
+                          Tap any service row to see its views, likes, saves, and graph
+                        </p>
+                      </div>
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                        onClick={() => setIsCreateServiceOpen(true)}
+                        className="min-h-[44px] px-6 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-full font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 self-start sm:self-auto transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Add a Service</span>
+                      </motion.button>
+                    </div>
+
+                    {services.length > 0 ? (
+                      <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                        {services.map(s => {
+                          const isExpanded = expandedServiceId === s.id;
+                          const stats = analyticsByService[s.id];
+                          const bookingCount = bookings.filter(
+                            (b) => b.serviceId === s.id && b.status !== BookingStatus.CANCELLED
+                          ).length;
+                          const rowMetrics = {
+                            views: stats?.views ?? 0,
+                            likes: stats?.likes ?? 0,
+                            saves: stats?.saves ?? 0,
+                            bookings: bookingCount,
+                          };
+
+                          return (
+                            <motion.div
+                              key={s.id}
+                              layout
+                              transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                              onClick={() => {
+                                if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                                  navigator.vibrate(8);
+                                }
+                                setExpandedServiceId((prev) => (prev === s.id ? null : s.id));
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setExpandedServiceId((prev) => (prev === s.id ? null : s.id));
+                                }
+                              }}
+                              aria-expanded={isExpanded}
+                              className="py-5 px-2 -mx-2 rounded-2xl hover:bg-brand-interactive/[0.03] transition-colors cursor-pointer"
+                            >
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                                <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                                  <SafeServiceThumb
+                                    src={s.image}
+                                    alt={s.name}
+                                    fallbackLabel={s.category || 'Service'}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <h4 className="font-bold text-base text-[#191521] dark:text-white truncate">
+                                        {s.name}
+                                      </h4>
+                                      <motion.span
+                                        animate={{ rotate: isExpanded ? 90 : 0 }}
+                                        transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                                        className="text-amber-500 shrink-0"
+                                        aria-hidden="true"
+                                      >
+                                        <ChevronRight className="w-4 h-4" />
+                                      </motion.span>
+                                    </div>
+                                    <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                                      <span>{s.category}</span>
+                                      <span className="inline-flex items-center gap-1">
+                                        <Clock className="w-3 h-3 text-brand-interactive" />
+                                        {s.durationMins || 60} mins
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
+                                        <TrendingUp className="w-3 h-3" />
+                                        {isExpanded ? 'Hide graph' : `${rowMetrics.views} views · ${rowMetrics.saves} saves`}
+                                      </span>
+                                    </p>
+                                    <p className="text-base font-bold tabular-nums text-[#191521] dark:text-white mt-1.5">
+                                      ₦{s.price.toLocaleString()}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div
+                                  className="flex items-center gap-2 shrink-0"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <motion.button
+                                    type="button"
+                                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                                    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingService(s);
+                                    }}
+                                    className="flex-1 sm:flex-none min-h-[42px] px-5 bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white rounded-full font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5 text-brand-interactive" />
+                                    <span>Edit</span>
+                                  </motion.button>
+                                  <motion.button
+                                    type="button"
+                                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                                    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCreatedServiceForShare(s);
+                                      setIsShareModalOpen(true);
+                                    }}
+                                    className="min-h-[42px] min-w-[42px] px-4 bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-[#5E586B] dark:text-[#C5BFD6] rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-colors cursor-pointer"
+                                    aria-label={`Share ${s.name}`}
+                                  >
+                                    <Share2 className="w-4 h-4" />
+                                    <span className="hidden sm:inline">Share</span>
+                                  </motion.button>
+                                </div>
+                              </div>
+
+                              <AnimatePresence initial={false}>
+                                {isExpanded && (
+                                  <ServiceRowAnalyticsDrawer
+                                    service={s}
+                                    metrics={rowMetrics}
+                                    onEdit={() => setEditingService(s)}
+                                    onShare={() => {
+                                      setCreatedServiceForShare(s);
+                                      setIsShareModalOpen(true);
+                                    }}
+                                  />
+                                )}
+                              </AnimatePresence>
+                            </motion.div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="py-14 text-center">
+                        <AnimatedServicesEmptyState />
+                        <h4 className="font-bold text-lg mb-1 text-[#191521] dark:text-white">No services added yet</h4>
+                        <p className="text-xs sm:text-sm mb-6 max-w-sm mx-auto text-[#6E657A] dark:text-[#9892A8]">
+                          Add the services you offer with prices and timing so clients can start booking you.
+                        </p>
+                        <motion.button
+                          type="button"
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                          onClick={() => setIsCreateServiceOpen(true)}
+                          className="min-h-[44px] px-7 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                        >
+                          Add Your First Service
+                        </motion.button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 5: PAYOUTS & BANK — clean card-free layout */}
+                {view === 'payouts' && (
+                  <div className="max-w-2xl divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                    {/* Balance & Withdraw Row */}
+                    <div className="pb-8 space-y-6">
+                      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                        <div>
+                          <span className="text-xs font-semibold text-brand-interactive block mb-1">
+                            Ready to withdraw
+                          </span>
+                          <div className="text-3xl sm:text-4xl font-bold tracking-tight text-[#191521] dark:text-white tabular-nums">
+                            ₦{payoutBuckets.availableNgn.toLocaleString()}
                           </div>
-                          <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed mt-1">
-                            Bank payout account details cannot be registered until 20 days after your initial account registration. This strict security protocol protects client deposits, combats fraudulent account takeovers, and verifies appointment delivery integrity.
+                          <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-1">
+                            {payoutBuckets.availableCount}{' '}
+                            {payoutBuckets.availableCount === 1 ? 'finished booking' : 'finished bookings'} ready to cash out
+                          </p>
+                        </div>
+
+                        <motion.button
+                          type="button"
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                          disabled={
+                            payoutBuckets.availableNgn <= 0 ||
+                            bankStatus.isLocked ||
+                            bankForm.accountNumber.trim().length !== 10 ||
+                            withdrawing
+                          }
+                          onClick={() => setIsWithdrawConfirmOpen(true)}
+                          className="min-h-[46px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 text-white text-xs sm:text-sm font-bold disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                        >
+                          Withdraw to Bank
+                        </motion.button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-6 pt-5 border-t border-[#EFEAF6] dark:border-white/[0.08]">
+                        <div>
+                          <span className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8] block">
+                            Clearing soon
+                          </span>
+                          <div className="text-xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1">
+                            ₦{payoutBuckets.coolingNgn.toLocaleString()}
+                          </div>
+                          <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
+                            Ready 2 hours after you mark done
+                          </p>
+                        </div>
+
+                        <div>
+                          <span className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8] block">
+                            Sent to bank
+                          </span>
+                          <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1">
+                            ₦{payoutBuckets.paidOutNgn.toLocaleString()}
+                          </div>
+                          <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
+                            Already paid into your account
                           </p>
                         </div>
                       </div>
 
-                      {/* Countdown Visual Progress Bar */}
-                      <div className="mt-6 p-4 bg-amber-500/15 rounded-2xl space-y-2">
-                        <div className="flex justify-between text-xs font-black text-amber-900 dark:text-amber-200">
-                          <span>{bankStatus.daysElapsed} days elapsed</span>
-                          <span>{bankStatus.daysRemaining} days remaining</span>
+                      {payoutBuckets.coolingItems.length > 0 && (
+                        <div className="space-y-2 pt-2">
+                          <p className="text-xs font-bold text-[#191521] dark:text-white">
+                            Clearing shortly
+                          </p>
+                          <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                            {payoutBuckets.coolingItems.map((item) => (
+                              <div
+                                key={item.id}
+                                className="py-2.5 flex items-center justify-between text-xs"
+                              >
+                                <span className="font-semibold text-[#191521] dark:text-white truncate">
+                                  {item.serviceName} · ₦{item.price.toLocaleString()}
+                                </span>
+                                <span className="font-bold text-amber-600 dark:text-amber-400 shrink-0 ml-3 tabular-nums">
+                                  {item.remaining}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                        <div className="w-full h-3 bg-amber-500/20 rounded-full overflow-hidden">
-                          <motion.div
-                            initial={{ width: 0 }}
-                            animate={{ width: `${Math.min(100, Math.max(5, (bankStatus.daysElapsed / 20) * 100))}%` }}
-                            transition={{ duration: 1, ease: 'easeOut' }}
-                            className="h-full bg-amber-500 rounded-full"
+                      )}
+                    </div>
+
+                    {/* 20-Day Payout Check Note (clean left accent bar, no heavy boxed banner) */}
+                    <div className="py-7">
+                      {bankStatus.isLocked ? (
+                        <div className="border-l-2 border-amber-500 pl-4 space-y-4">
+                          <div className="flex items-start gap-3">
+                            <Lock className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                            <div>
+                              <h3 className="font-bold text-base sm:text-lg text-[#191521] dark:text-white">
+                                Your Bank Details Open After 20 Days
+                              </h3>
+                              <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed mt-1">
+                                New accounts wait 20 days before adding a bank account. Once saved, you can update your bank details once every 14 days to keep your money safe.
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 max-w-md">
+                            <div className="flex justify-between text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                              <span>Day {bankStatus.daysElapsed} of 20</span>
+                              <span>{bankStatus.daysRemaining} left</span>
+                            </div>
+                            <div className="w-full h-2 bg-amber-500/15 rounded-full overflow-hidden">
+                              <motion.div
+                                initial={{ width: 0 }}
+                                animate={{ width: `${Math.min(100, Math.max(5, (bankStatus.daysElapsed / 20) * 100))}%` }}
+                                transition={{ type: 'spring', stiffness: 120, damping: 20 }}
+                                className="h-full bg-amber-500 rounded-full"
+                              />
+                            </div>
+                            <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0]">
+                              Opens around <span className="font-semibold text-[#191521] dark:text-white">{bankStatus.unlockDate}</span>
+                            </p>
+                          </div>
+                        </div>
+                      ) : bankStatus.isUpdateCooldownActive ? (
+                        <div className="border-l-2 border-amber-500 pl-4 space-y-2">
+                          <div className="flex items-start gap-3">
+                            <Lock className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                            <div>
+                              <h3 className="font-bold text-base sm:text-lg text-[#191521] dark:text-white">
+                                Bank Account Protected for 14 Days
+                              </h3>
+                              <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed mt-1">
+                                For your safety, payout bank details can only be updated once every 14 days. This protects your earnings if someone ever tries to access your account without permission.
+                              </p>
+                              <p className="text-xs font-semibold text-[#191521] dark:text-white mt-2">
+                                Next change available on{' '}
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {bankStatus.nextUpdateDate}
+                                </span>{' '}
+                                ({bankStatus.cooldownDaysRemaining} day{bankStatus.cooldownDaysRemaining === 1 ? '' : 's'} left)
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="border-l-2 border-emerald-500 pl-4 flex items-start gap-3">
+                          <Unlock className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
+                          <div>
+                            <h3 className="font-bold text-base sm:text-lg text-[#191521] dark:text-white">
+                              Ready for Payouts
+                            </h3>
+                            <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed mt-0.5">
+                              Double-check your account details before saving — to protect your earnings, you can only update your bank account once every 14 days.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Plain-English Payment Protection (Escrow) Guidance */}
+                      <div className="mt-6 pt-5 border-t border-[#EFEAF6] dark:border-white/[0.08] border-l-2 border-l-brand-interactive pl-4">
+                        <div className="flex items-start gap-3">
+                          <ShieldCheck className="w-5 h-5 text-brand-interactive shrink-0 mt-0.5" />
+                          <div className="space-y-1.5">
+                            <h4 className="font-bold text-sm sm:text-base text-[#191521] dark:text-white">
+                              How payment protection works
+                            </h4>
+                            <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed">
+                              Everything Beauty holds every client payment safely in escrow until the service is completed. If a client cancels or you decline a booking, those funds stay held and are refunded fairly according to policy. Once you complete a session, your payout unlocks here 2 hours later so you can withdraw straight to your saved bank account.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bank Details Form — clean open inputs */}
+                    <form onSubmit={handleSaveBankDetails} className="py-7 space-y-5">
+                      <div>
+                        <h3 className="font-bold text-lg sm:text-xl text-[#191521] dark:text-white">
+                          Bank Account
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] mt-0.5">
+                          Where we send the money from your finished bookings.
+                        </p>
+                      </div>
+
+                      {bankError && (
+                        <div className="p-3 bg-rose-500/10 text-rose-600 dark:text-rose-400 rounded-2xl text-xs flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>{bankError}</span>
+                        </div>
+                      )}
+
+                      <div className="space-y-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-1.5">
+                            Bank Name
+                          </label>
+                          <select
+                            disabled={!bankStatus.canEditBankDetails}
+                            value={bankForm.bankName}
+                            onChange={(e) => setBankForm(prev => ({ ...prev, bankName: e.target.value }))}
+                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive disabled:opacity-50 transition-colors"
+                          >
+                            {NIGERIAN_BANKS.map(b => (
+                              <option key={b} value={b}>{b}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-1.5">
+                            Account Number
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            disabled={!bankStatus.canEditBankDetails}
+                            maxLength={10}
+                            placeholder="0123456789"
+                            value={bankForm.accountNumber}
+                            onChange={(e) => setBankForm(prev => ({ ...prev, accountNumber: e.target.value.replace(/\D/g, '') }))}
+                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-bold tracking-wider tabular-nums text-[#191521] dark:text-white outline-none focus:border-brand-interactive disabled:opacity-50 transition-colors"
                           />
                         </div>
-                        <div className="text-[11px] text-amber-800 dark:text-amber-300 pt-1">
-                          Estimated unlock date: <strong className="font-black">{bankStatus.unlockDate}</strong>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-1.5">
+                            Account Name
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!bankStatus.canEditBankDetails}
+                            placeholder="Name on your bank account"
+                            value={bankForm.accountName}
+                            onChange={(e) => setBankForm(prev => ({ ...prev, accountName: e.target.value }))}
+                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive disabled:opacity-50 transition-colors"
+                          />
                         </div>
                       </div>
 
-                      {/* User requirement: Small line of text directing to support for any issues */}
-                      <div className="mt-5 pt-4 border-t border-amber-500/20 flex items-center space-x-2 text-xs text-amber-900 dark:text-amber-200 font-medium">
-                        <HelpCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                        <span>
-                          Have urgent payout questions or need priority verification? Please{' '}
-                          <a
-                            href="mailto:support@everythingbeauty.ng?subject=Urgent Payout Assistance - Agent ID"
-                            className="font-black underline hover:text-amber-700 dark:hover:text-amber-100"
-                          >
-                            contact support
-                          </a>{' '}
-                          or email support@everythingbeauty.ng for early review.
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-6 sm:p-8 bg-green-500/10 border-2 border-green-500/30 rounded-[2.5rem] shadow-xl flex items-start space-x-4">
-                      <div className="w-12 h-12 rounded-2xl bg-green-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-green-500/30">
-                        <Unlock className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <h3 className="font-serif font-black text-xl text-green-900 dark:text-green-200 mb-1">
-                          Payout Registration Unlocked
-                        </h3>
-                        <p className="text-xs text-green-800 dark:text-green-300 leading-relaxed">
-                          Your 20-day security probation is complete. You can now register or update your verified Nigerian bank account for automated booking payouts.
+                      <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-xs text-[#6E657A] dark:text-[#9892A8]">
+                          Message support if you need help with your account or payouts.
                         </p>
-                        <p className="text-[11px] text-green-800/80 dark:text-green-300/80 mt-2">
-                          For assistance, please contact support at support@everythingbeauty.ng.
-                        </p>
-                      </div>
-                    </div>
-                  )}
 
-                  {/* Bank Details Form */}
-                  <form onSubmit={handleSaveBankDetails} className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-6">
-                    <div>
-                      <h3 className="font-serif font-black text-xl text-[#1A1A1A] dark:text-white mb-1">
-                        Nigerian Bank Account (NUBAN)
+                        <motion.button
+                          type="submit"
+                          disabled={!bankStatus.canEditBankDetails || savingBank}
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                          className="w-full sm:w-auto min-h-[46px] px-8 bg-brand-interactive hover:bg-brand-interactive/90 text-white rounded-full font-bold text-sm disabled:opacity-40 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {savingBank ? (
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                          ) : (
+                            <>
+                              <CheckCircle className="w-4 h-4" />
+                              <span>Save Bank Details</span>
+                            </>
+                          )}
+                        </motion.button>
+                      </div>
+                    </form>
+
+                    {/* Recent Withdrawals */}
+                    {withdrawals.length > 0 && (
+                      <div className="pt-7 space-y-3">
+                        <h3 className="font-bold text-lg text-[#191521] dark:text-white">
+                          Recent Withdrawals
+                        </h3>
+                        <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                          {withdrawals.map((w) => (
+                            <div key={w.id} className="py-3.5 flex items-center justify-between gap-3 text-xs">
+                              <div>
+                                <p className="font-bold text-sm text-[#191521] dark:text-white tabular-nums">
+                                  ₦{Math.round(w.amountKobo / 100).toLocaleString()}
+                                </p>
+                                <p className="text-[#6E657A] dark:text-[#9892A8] mt-0.5">
+                                  {w.bankName} ({w.accountNumberMasked}) · {formatHumanDate(w.createdAt)}
+                                </p>
+                              </div>
+                              <span
+                                className={`text-xs font-bold ${w.status === 'success'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : w.status === 'failed' || w.status === 'reversed'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                  }`}
+                              >
+                                {w.status === 'success'
+                                  ? 'Sent'
+                                  : w.status === 'failed' || w.status === 'reversed'
+                                    ? 'Not sent'
+                                    : 'Processing'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 6: CLIENT REVIEWS — clean hairline list */}
+                {view === 'reviews' && (
+                  <div className="max-w-3xl space-y-5">
+                    <div className="pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                      <h3 className="text-xl sm:text-2xl font-bold text-[#191521] dark:text-white">
+                        Client Reviews ({reviews.length})
                       </h3>
-                      <p className="text-xs text-[#6C757D]">
-                        Funds from completed client sessions will be disbursed directly to this account.
+                      <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] mt-0.5">
+                        What clients said after their visit
                       </p>
                     </div>
 
-                    {bankError && (
-                      <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl text-xs flex items-center space-x-2">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{bankError}</span>
-                      </div>
-                    )}
-
-                    <div className="space-y-4">
-                      <div>
-                        <label className="block text-xs font-black text-[#6C757D] uppercase tracking-wider mb-2 flex items-center">
-                          <Building className="w-3.5 h-3.5 mr-1 text-brand-interactive" />
-                          Bank Name
-                        </label>
-                        <select
-                          disabled={bankStatus.isLocked}
-                          value={bankForm.bankName}
-                          onChange={(e) => setBankForm(prev => ({ ...prev, bankName: e.target.value }))}
-                          className="w-full p-3.5 bg-brand-surface dark:bg-[#0D0D0D] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-xs sm:text-sm font-bold text-[#1A1A1A] dark:text-white outline-none focus:border-brand-interactive disabled:opacity-50 transition-all"
-                        >
-                          {NIGERIAN_BANKS.map(b => (
-                            <option key={b} value={b}>{b}</option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-black text-[#6C757D] uppercase tracking-wider mb-2 flex items-center">
-                          <CreditCard className="w-3.5 h-3.5 mr-1 text-brand-interactive" />
-                          10-Digit NUBAN Account Number
-                        </label>
-                        <input
-                          type="text"
-                          disabled={bankStatus.isLocked}
-                          maxLength={10}
-                          placeholder="e.g. 0123456789"
-                          value={bankForm.accountNumber}
-                          onChange={(e) => setBankForm(prev => ({ ...prev, accountNumber: e.target.value.replace(/\D/g, '') }))}
-                          className="w-full p-3.5 bg-brand-surface dark:bg-[#0D0D0D] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-xs sm:text-sm font-black tracking-widest text-[#1A1A1A] dark:text-white outline-none focus:border-brand-interactive disabled:opacity-50 transition-all"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-black text-[#6C757D] uppercase tracking-wider mb-2 flex items-center">
-                          <User className="w-3.5 h-3.5 mr-1 text-brand-interactive" />
-                          Account Holder Full Name
-                        </label>
-                        <input
-                          type="text"
-                          disabled={bankStatus.isLocked}
-                          placeholder="Must match your official bank registration"
-                          value={bankForm.accountName}
-                          onChange={(e) => setBankForm(prev => ({ ...prev, accountName: e.target.value }))}
-                          className="w-full p-3.5 bg-brand-surface dark:bg-[#0D0D0D] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-xs sm:text-sm font-bold text-[#1A1A1A] dark:text-white outline-none focus:border-brand-interactive disabled:opacity-50 transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="pt-4 border-t border-[#E9ECEF] dark:border-[#2D2D2D] flex flex-col sm:flex-row items-center justify-between gap-3">
-                      <div className="text-[11px] text-[#6C757D]">
-                        Contact support for any account issues or early authorization requests.
-                      </div>
-
-                      <motion.button
-                        type="submit"
-                        disabled={bankStatus.isLocked || savingBank}
-                        whileTap={{ scale: 0.95 }}
-                        className="w-full sm:w-auto px-8 py-3.5 bg-brand-interactive text-white rounded-2xl font-black text-xs shadow-xl shadow-brand-interactive/25 hover:scale-105 active:scale-95 disabled:opacity-40 transition-all flex items-center justify-center space-x-2"
-                      >
-                        {savingBank ? (
-                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        ) : (
-                          <>
-                            <CheckCircle className="w-4 h-4" />
-                            <span>Save Bank Details</span>
-                          </>
-                        )}
-                      </motion.button>
-                    </div>
-                  </form>
-
-                  {/* Recent Withdrawal Ledger */}
-                  {withdrawals.length > 0 && (
-                    <div className="p-6 sm:p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl space-y-4">
-                      <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">
-                        Recent Withdrawals
-                      </h3>
-                      <div className="divide-y divide-[#E9ECEF] dark:divide-[#2D2D2D]">
-                        {withdrawals.map((w) => (
-                          <div key={w.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-                            <div>
-                              <p className="font-bold text-sm text-[#1A1A1A] dark:text-white tabular-nums">
-                                ₦{Math.round(w.amountKobo / 100).toLocaleString()}
-                              </p>
-                              <p className="text-[#6C757D]">
-                                {w.bankName} ({w.accountNumberMasked}) ·{' '}
-                                {new Date(w.createdAt).toLocaleDateString('en-NG', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })}
-                              </p>
-                            </div>
-                            <span
-                              className={`px-2.5 py-1 rounded-lg font-bold ${
-                                w.status === 'success'
-                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                  : w.status === 'failed' || w.status === 'reversed'
-                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              }`}
-                            >
-                              {w.status === 'success' ? 'Sent' : w.status}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 6: REVIEWS EXPLORER */}
-              {view === 'reviews' && (
-                <div className="space-y-8">
-                  <div>
-                    <h3 className="text-xl sm:text-2xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                      Verified Client Reviews ({reviews.length})
-                    </h3>
-                    <p className="text-xs text-[#6C757D]">Ratings submitted after appointment completion</p>
-                  </div>
-
-                  {reviews.length > 0 ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {reviews.map(r => (
-                        <div key={r.id} className="p-6 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-lg flex flex-col justify-between">
-                          <div>
-                            <div className="flex items-center justify-between mb-3">
-                              <div className="flex items-center space-x-3">
-                                {r.userAvatar ? (
-                                  <img src={r.userAvatar} className="w-10 h-10 rounded-full aspect-square object-cover" alt={r.userName} />
-                                ) : (
-                                  <div className="w-10 h-10 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-xs">
-                                    {r.userName.charAt(0)}
-                                  </div>
-                                )}
-                                <div>
-                                  <h4 className="font-bold text-sm text-[#1A1A1A] dark:text-white leading-tight">
+                    {reviews.length > 0 ? (
+                      <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                        {reviews.map(r => (
+                          <div key={r.id} className="py-5 space-y-2.5">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <SafeCircleAvatar
+                                  src={r.userAvatar}
+                                  name={r.userName}
+                                  className="w-10 h-10 text-xs"
+                                />
+                                <div className="min-w-0">
+                                  <h4 className="font-bold text-sm text-[#191521] dark:text-white truncate">
                                     {r.userName}
                                   </h4>
-                                  <span className="text-[10px] text-brand-interactive font-bold">
+                                  <span className="text-xs text-brand-interactive font-semibold">
                                     {r.serviceName}
                                   </span>
                                 </div>
                               </div>
-                              <span className="text-[10px] text-[#6C757D] font-medium">{r.date}</span>
+                              <span className="text-xs text-[#7A7288] dark:text-[#8E89A0] shrink-0">
+                                {r.date ? formatHumanDate(r.date) : ''}
+                              </span>
                             </div>
 
-                            <div className="flex items-center space-x-1 mb-2">
+                            <div className="flex items-center gap-0.5">
                               {[1, 2, 3, 4, 5].map(st => (
                                 <Star
                                   key={st}
@@ -1784,36 +2010,51 @@ const AgentDashboard: React.FC = () => {
                               ))}
                             </div>
 
-                            <p className="text-xs sm:text-sm text-[#6C757D] leading-relaxed">
-                              "{r.text || 'Great appointment experience.'}"
+                            <p className="text-sm text-[#4B4457] dark:text-[#CFC9DB] leading-relaxed">
+                              "{r.text || 'Great visit.'}"
                             </p>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-12 sm:p-16 text-center text-[#6C757D] bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                      <AnimatedStarsEmptyState />
-                      <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">No Client Reviews Yet</h4>
-                      <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
-                        Reviews will automatically populate once your clients complete their appointments.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="py-14 text-center">
+                        <AnimatedStarsEmptyState />
+                        <h4 className="font-bold text-base sm:text-lg mb-1 text-[#191521] dark:text-white">No reviews yet</h4>
+                        <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6E657A] dark:text-[#9892A8]">
+                          Reviews will show up here once clients finish their bookings.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
-              {/* TAB 7: PROFILE STUDIO */}
-              {view === 'profile' && (
-                <AgentProfileEditor
-                  services={services}
-                  onOpenCreateService={() => setIsCreateServiceOpen(true)}
-                  onProfileUpdated={loadData}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        )}
+                {/* TAB 2C: INSIGHTS & PROGRESS */}
+                {view === 'insights' && (
+                  <AgentInsightsTab
+                    services={services}
+                    bookings={bookings}
+                    analyticsByService={analyticsByService}
+                    onEditService={(svc) => setEditingService(svc)}
+                    onShareService={(svc) => {
+                      setCreatedServiceForShare(svc);
+                      setIsShareModalOpen(true);
+                    }}
+                    onAddService={() => setIsCreateServiceOpen(true)}
+                  />
+                )}
+
+                {/* TAB 7: EDIT PROFILE */}
+                {view === 'profile' && (
+                  <AgentProfileEditor
+                    services={services}
+                    onOpenCreateService={() => setIsCreateServiceOpen(true)}
+                    onProfileUpdated={loadData}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          )}
+        </LayoutGroup>
 
         {/* MODAL 1: Create Service */}
         <CreateServiceModal
@@ -1847,9 +2088,8 @@ const AgentDashboard: React.FC = () => {
         <ConfirmActionModal
           isOpen={isWithdrawConfirmOpen}
           question={`Are you sure you want to withdraw ₦${payoutBuckets.availableNgn.toLocaleString()} to your bank account?`}
-          description={`Funds will be sent via NIBSS transfer to ${bankForm.bankName} (${
-            bankForm.accountNumber ? `******${bankForm.accountNumber.slice(-4)}` : 'your saved NUBAN'
-          }).`}
+          description={`Your payout will be sent by instant bank transfer to ${bankForm.bankName} (${bankForm.accountNumber ? `******${bankForm.accountNumber.slice(-4)}` : 'your saved account'
+            }).`}
           cancelLabel="Go Back"
           confirmLabel="Yes, Withdraw"
           tone="brand"
@@ -1872,29 +2112,39 @@ const AgentDashboard: React.FC = () => {
           currentUserRole="AGENT"
         />
 
-        {/* Floating Action Button (FAB) - Create New Service */}
-        <div className="fixed bottom-40 right-4 sm:bottom-24 sm:right-8 z-50">
+        {/* SPECIALIST SUPPORT DESK */}
+        <SupportDeskDrawer
+          isOpen={isSupportOpen}
+          onClose={() => setIsSupportOpen(false)}
+          userId={agentId || undefined}
+          userName={currentUser?.name || 'Specialist'}
+          userEmail={currentUser?.email || user?.email || undefined}
+          userRole="AGENT"
+          bookings={bookings}
+          verificationStatus={currentUser?.verificationStatus}
+        />
+
+        {/* Floating Action Button (FAB) - Add a Service */}
+        <div className="fixed bottom-24 right-4 sm:bottom-24 sm:right-8 z-40">
           <div className="relative group">
-            {/* Tooltip Card (NO PILLS - sleek rounded-xl card) */}
             <div
               role="tooltip"
-              className="absolute right-full top-1/2 -translate-y-1/2 mr-3 px-3.5 py-1.5 rounded-xl bg-brand-primary/95 dark:bg-[#1A1A1A]/95 backdrop-blur-xl border border-white/20 dark:border-white/10 text-white text-xs font-black tracking-wide shadow-xl opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 pointer-events-none whitespace-nowrap hidden sm:flex items-center space-x-1.5 translate-x-2 group-hover:translate-x-0"
+              className="absolute right-full top-1/2 -translate-y-1/2 mr-3 px-3.5 py-1.5 rounded-full bg-brand-primary/95 dark:bg-[#1A1A1A]/95 backdrop-blur-xl border border-white/20 dark:border-white/10 text-white text-xs font-bold shadow-xl opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 pointer-events-none whitespace-nowrap hidden sm:flex items-center space-x-1.5 translate-x-2 group-hover:translate-x-0"
             >
               <Plus className="w-3.5 h-3.5 text-brand-accent" />
-              <span>Create New Service</span>
+              <span>Add a Service</span>
             </div>
 
-            {/* Tactile FAB Button */}
             <motion.button
-              onClick={() => navigate('/agent/create-service')}
-              whileHover={{ scale: 1.08, y: -2 }}
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 22 }}
-              aria-label="Create New Service"
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#7B3DB8] text-white shadow-[0_10px_25px_rgba(108,53,166,0.42)] hover:shadow-[0_14px_35px_rgba(108,53,166,0.55)] border border-white/25 flex items-center justify-center cursor-pointer tactile-3d transition-shadow"
+              onClick={() => setIsCreateServiceOpen(true)}
+              whileHover={{ scale: 1.07, y: -2 }}
+              whileTap={{ scale: 0.92 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 22 }}
+              aria-label="Add a Service"
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#7B3DB8] text-white shadow-[0_10px_25px_rgba(108,53,166,0.38)] hover:shadow-[0_14px_32px_rgba(108,53,166,0.5)] border border-white/20 flex items-center justify-center cursor-pointer transition-shadow"
             >
-              <Plus className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2.4] transition-transform duration-300 group-hover:rotate-90" />
-              <span className="sr-only">Create New Service</span>
+              <Plus className="w-6 h-6 stroke-[2.4] transition-transform duration-300 group-hover:rotate-90" />
+              <span className="sr-only">Add a Service</span>
             </motion.button>
           </div>
         </div>
@@ -2078,16 +2328,24 @@ const SidebarItem: React.FC<{
   onClick?: () => void;
 }> = ({ icon, label, active, badge, badgeColor, onClick }) => (
   <motion.button
-    whileTap={{ scale: 0.97 }}
-    whileHover={{ x: 2 }}
+    type="button"
+    whileTap={{ scale: 0.96 }}
+    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
     onClick={onClick}
-    className={`w-full flex items-center justify-between py-4 px-4.5 sm:py-4.5 sm:px-5 rounded-2xl font-bold transition-all text-left cursor-pointer group ${active
-      ? 'bg-[#6C35A6] text-white shadow-xl shadow-[#6C35A6]/30'
-      : 'text-[#6C757D] hover:bg-brand-surface dark:hover:bg-white/5 hover:text-[#1A1A1A] dark:hover:text-white'
+    className={`relative w-full flex items-center justify-between py-3.5 px-4 rounded-full font-bold transition-colors text-left cursor-pointer group ${active
+      ? 'text-white'
+      : 'text-[#5E586B] dark:text-[#A09BAE] hover:bg-brand-surface dark:hover:bg-white/5 hover:text-[#191521] dark:hover:text-white'
       }`}
   >
-    <div className="flex items-center space-x-4 min-w-0">
-      <div className={`w-6 h-6 flex items-center justify-center shrink-0 [&>svg]:w-5 [&>svg]:h-5 transition-transform duration-200 group-hover:scale-110 ${active ? 'text-white' : 'text-[#6C757D] group-hover:text-brand-interactive'
+    {active && (
+      <motion.span
+        layoutId="agent-sidebar-active-pill"
+        transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
+        className="absolute inset-0 rounded-full bg-brand-interactive shadow-md shadow-brand-interactive/25"
+      />
+    )}
+    <div className="relative z-10 flex items-center space-x-3.5 min-w-0">
+      <div className={`w-5 h-5 flex items-center justify-center shrink-0 [&>svg]:w-[18px] [&>svg]:h-[18px] ${active ? 'text-white' : 'text-[#6E657A] group-hover:text-brand-interactive'
         }`}>
         {icon}
       </div>
@@ -2096,12 +2354,37 @@ const SidebarItem: React.FC<{
       </span>
     </div>
     {badge && (
-      <span className={`text-[10px] font-black px-2.5 py-1 rounded-xl ml-2 shrink-0 shadow-sm ${badgeColor ? badgeColor : active ? 'bg-white/20 text-white' : 'bg-brand-interactive/10 text-brand-interactive'}`}>
+      <span className={`relative z-10 text-[10px] font-bold px-2.5 py-0.5 rounded-full ml-2 shrink-0 ${badgeColor ? badgeColor : active ? 'bg-white/20 text-white' : 'bg-brand-interactive/10 text-brand-interactive'}`}>
         {badge}
       </span>
     )}
   </motion.button>
 );
+
+const SafeServiceThumb: React.FC<{
+  src?: string | null;
+  alt: string;
+  fallbackLabel: string;
+}> = ({ src, alt, fallbackLabel }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        onError={() => setFailed(true)}
+        className="w-20 h-16 sm:w-24 sm:h-[72px] rounded-2xl object-cover shrink-0 bg-brand-surface dark:bg-white/10"
+      />
+    );
+  }
+
+  return (
+    <div className="w-20 h-16 sm:w-24 sm:h-[72px] rounded-2xl bg-brand-surface dark:bg-white/10 text-brand-interactive flex items-center justify-center text-[11px] font-bold text-center px-2 shrink-0">
+      {fallbackLabel}
+    </div>
+  );
+};
 
 /**
  * ScrollScaleBox
@@ -2234,7 +2517,45 @@ const StatSquircle: React.FC<{
   );
 };
 
-function extractDispatchNavigation(rawNotes?: string, rawAddress?: string): {
+const SafeCircleAvatar: React.FC<{
+  src?: string | null;
+  name?: string;
+  className?: string;
+}> = ({ src, name = 'Client', className = 'w-12 h-12 text-sm' }) => {
+  const [failed, setFailed] = useState(false);
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('') || 'C';
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        onError={() => setFailed(true)}
+        className={`rounded-full aspect-square object-cover shrink-0 bg-brand-surface dark:bg-white/10 ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-label={name}
+      className={`rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center font-bold shrink-0 select-none ${className}`}
+    >
+      {initials}
+    </div>
+  );
+};
+
+function extractDispatchNavigation(
+  rawNotes?: string,
+  rawAddress?: string,
+  allowExactDetails = false
+): {
   coords: { lat: number; lng: number } | null;
   cleanNotes: string;
   maskedArea: string;
@@ -2246,11 +2567,21 @@ function extractDispatchNavigation(rawNotes?: string, rawAddress?: string): {
     ? { lat: Number(gpsMatch[1]), lng: Number(gpsMatch[2]) }
     : null;
 
-  const cleanNotes = notes
+  const segments = notes
     .split('|')
     .map((part) => part.trim())
-    .filter((part) => part && !/^GPS Pin:/i.test(part))
-    .join(' · ');
+    .filter((part) => part && !/^GPS Pin:/i.test(part));
+
+  // Privacy gate: strip landmarks, street hints, and phone numbers until the booking is confirmed.
+  const filteredParts = allowExactDetails
+    ? segments
+    : segments.filter(
+      (part) =>
+        !/^(gate|landmark|phone|tel|call|whatsapp|address|street)/i.test(part) &&
+        !/(\+234|0[7-9]\d{9}|\b\d{10,}\b)/.test(part)
+    );
+
+  const cleanNotes = sanitizeBookingNotesForDisplay(filteredParts);
 
   const addrParts = (rawAddress || '')
     .split(',')
@@ -2259,7 +2590,7 @@ function extractDispatchNavigation(rawNotes?: string, rawAddress?: string): {
   const maskedArea =
     addrParts.length >= 2
       ? addrParts.slice(-2).join(', ')
-      : addrParts[0] || 'Client area shared after acceptance';
+      : addrParts[0] || 'Area shared after you accept';
 
   const destination = coords
     ? `${coords.lat},${coords.lng}`
@@ -2279,165 +2610,202 @@ const BookingCard: React.FC<{
   onOpenChat: () => void;
 }> = ({ booking, onStatusChange, onOpenChat }) => {
   const [updating, setUpdating] = useState(false);
-  const dispatchInfo = useMemo(
-    () => extractDispatchNavigation(booking.notes, booking.address),
-    [booking.notes, booking.address]
-  );
+  const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
   const canViewExactDetails =
     booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
+
+  const dispatchInfo = useMemo(
+    () => extractDispatchNavigation(booking.notes, booking.address, canViewExactDetails),
+    [booking.notes, booking.address, canViewExactDetails]
+  );
 
   const handleAction = async (newStatus: BookingStatus) => {
     setUpdating(true);
     await onStatusChange(booking.id, newStatus);
     setUpdating(false);
+    setConfirmDeclineOpen(false);
   };
+
+  const whenLabel = [
+    booking.date ? formatHumanDate(booking.date) : 'Flexible date',
+    booking.time ? formatHumanTime(booking.time) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <motion.div
-      whileHover={{ scale: 1.008 }}
-      transition={springTransition}
-      className="bg-brand-background dark:bg-[#1A1A1A] p-5 sm:p-6 rounded-[2rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-lg flex flex-col md:flex-row items-center gap-5 group hover:border-brand-interactive/30 transition-all"
+      layout
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+      className="py-5 sm:py-6 flex flex-col gap-4"
     >
-      {booking.customerAvatar ? (
-        <img src={booking.customerAvatar} className="w-14 h-14 rounded-full aspect-square object-cover shrink-0 shadow-sm" alt={booking.customerName} />
-      ) : (
-        <div className="w-14 h-14 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold text-lg shrink-0">
-          <User className="w-7 h-7" />
-        </div>
-      )}
+      {/* Top row: Circular avatar + name/service + price (no nested cards) */}
+      <div className="flex items-start gap-3.5 sm:gap-4">
+        <SafeCircleAvatar
+          src={booking.customerAvatar}
+          name={booking.customerName}
+          className="w-12 h-12 sm:w-14 sm:h-14 text-sm sm:text-base mt-0.5"
+        />
 
-      <div className="flex-grow text-center md:text-left space-y-2">
-        <div className="flex flex-col md:flex-row md:items-center gap-2">
-          <h4 className="font-bold text-base sm:text-lg text-[#1A1A1A] dark:text-white">{booking.customerName}</h4>
-          <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
-            <span className="text-[10px] bg-gray-100 dark:bg-white/10 px-2.5 py-0.5 rounded-lg text-gray-500 font-bold">
-              #{booking.id.slice(0, 8)}
-            </span>
-            {booking.paymentStatus === 'paid' ? (
-              <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold">
-                <ShieldCheck className="w-3 h-3" />
-                <span>Paid in Escrow</span>
-              </span>
-            ) : booking.status !== BookingStatus.CANCELLED ? (
-              <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
-                <span>Awaiting Client Payment</span>
-              </span>
-            ) : null}
-            {canViewExactDetails && booking.customerPhone && (
-              <a
-                href={`tel:${booking.customerPhone}`}
-                className="inline-flex items-center text-[11px] font-bold text-brand-interactive hover:underline px-2 py-0.5 rounded-lg bg-brand-interactive/10"
-                title="Call client directly"
-              >
-                <Phone className="w-3 h-3 mr-1" />
-                {booking.customerPhone}
-              </a>
-            )}
-          </div>
-        </div>
-
-        <p className="text-xs sm:text-sm text-brand-interactive font-black">{booking.serviceName}</p>
-
-        <div className="flex flex-wrap justify-center md:justify-start gap-4 text-xs text-[#6C757D]">
-          <span className="flex items-center"><Calendar className="w-3.5 h-3.5 mr-1 text-brand-interactive" /> {booking.date || 'Flexible'}</span>
-          <span className="flex items-center"><Clock className="w-3.5 h-3.5 mr-1 text-brand-interactive" /> {booking.time || 'Flexible'}</span>
-          <span className="flex items-center font-black text-green-500"><DollarSign className="w-3.5 h-3.5 mr-1 text-green-500" /> ₦{booking.price?.toLocaleString()}</span>
-        </div>
-
-        {booking.address && (
-          <div className="p-3 bg-brand-surface dark:bg-white/5 rounded-xl border border-[#E9ECEF] dark:border-white/10 text-xs text-[#1A1A1A] dark:text-white flex items-start justify-between gap-3 text-left">
-            <div className="flex items-start min-w-0">
-              <MapPin className="w-4 h-4 mr-2 text-brand-interactive shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <span className="text-[11px] font-bold text-[#6C757D] dark:text-gray-400 block mb-0.5">
-                  {canViewExactDetails ? 'Doorstep address' : 'Approximate area'}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h4 className="font-bold text-[15px] sm:text-base text-[#1A1A1A] dark:text-white leading-snug truncate">
+                {booking.customerName}
+              </h4>
+              <p className="text-xs sm:text-sm font-semibold text-brand-interactive leading-snug mt-0.5">
+                {booking.serviceName}
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-[15px] sm:text-base font-bold text-[#1A1A1A] dark:text-white tabular-nums">
+                ₦{Number(booking.price || 0).toLocaleString()}
+              </div>
+              {booking.paymentStatus === 'paid' ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  <ShieldCheck className="w-3 h-3" />
+                  Paid
                 </span>
-                <span className="font-semibold leading-relaxed break-words block">
+              ) : booking.status !== BookingStatus.CANCELLED ? (
+                <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                  Payment pending
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE]">
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+              <span>{whenLabel}</span>
+            </span>
+
+            {booking.address && (
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                <span className="truncate">
                   {canViewExactDetails ? booking.address : dispatchInfo.maskedArea}
                 </span>
-                {!canViewExactDetails && (
-                  <span className="text-[11px] text-[#6C757D] dark:text-gray-400 block mt-0.5">
-                    Exact street, phone &amp; map route unlock after you accept.
-                  </span>
-                )}
-              </div>
-            </div>
-            {canViewExactDetails && dispatchInfo.directionsUrl && (
-              <a
-                href={dispatchInfo.directionsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3 py-2 rounded-xl bg-brand-interactive text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-sm"
-              >
-                <Navigation className="w-3.5 h-3.5" />
-                <span>Get Directions</span>
-              </a>
+              </span>
             )}
           </div>
-        )}
 
-        {dispatchInfo.cleanNotes && (
-          <div className="p-2.5 bg-brand-interactive/5 dark:bg-brand-interactive/10 rounded-xl border border-brand-interactive/20 text-xs text-[#1A1A1A] dark:text-white flex items-start text-left">
-            <MessageSquare className="w-4 h-4 mr-2 text-brand-interactive shrink-0 mt-0.5" />
-            <div>
-              <span className="text-[11px] font-bold text-brand-interactive dark:text-brand-accent block mb-0.5">Client notes</span>
-              <span className="font-normal leading-relaxed break-words">{dispatchInfo.cleanNotes}</span>
+          {!canViewExactDetails && booking.address && (
+            <p className="mt-1.5 text-[12px] text-[#7A7288] dark:text-[#8E89A0]">
+              Full address and phone number open up once you accept.
+            </p>
+          )}
+
+          {canViewExactDetails && (booking.customerPhone || dispatchInfo.directionsUrl) && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs font-semibold">
+              {booking.customerPhone && (
+                <a
+                  href={`tel:${booking.customerPhone}`}
+                  className="inline-flex items-center gap-1.5 text-brand-interactive hover:underline"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{booking.customerPhone}</span>
+                </a>
+              )}
+              {dispatchInfo.directionsUrl && (
+                <a
+                  href={dispatchInfo.directionsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-brand-interactive hover:underline"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>Get Directions</span>
+                </a>
+              )}
             </div>
+          )}
+
+          {dispatchInfo.cleanNotes && (
+            <p className="mt-2.5 text-xs sm:text-[13px] text-[#3E3749] dark:text-[#D1CCE0] leading-relaxed border-l-2 border-brand-interactive/35 pl-3">
+              {dispatchInfo.cleanNotes}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Action rows — strict max 2 buttons per row; destructive action separated below */}
+      <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
+        <div className="flex items-center gap-2.5">
+          {booking.status === BookingStatus.PENDING ? (
+            <motion.button
+              type="button"
+              disabled={updating}
+              whileTap={{ scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              onClick={() => handleAction(BookingStatus.CONFIRMED)}
+              className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+            >
+              {updating ? 'Accepting...' : 'Accept'}
+            </motion.button>
+          ) : booking.status === BookingStatus.CONFIRMED ? (
+            <motion.button
+              type="button"
+              disabled={updating}
+              whileTap={{ scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              onClick={() => handleAction(BookingStatus.COMPLETED)}
+              className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+            >
+              {updating ? 'Saving...' : 'Mark as Done'}
+            </motion.button>
+          ) : (
+            <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] capitalize pr-2">
+              {booking.status === BookingStatus.CANCELLED ? 'Declined' : 'Done'}
+            </span>
+          )}
+
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+            onClick={onOpenChat}
+            className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+            aria-label={`Message ${booking.customerName}`}
+          >
+            <MessageSquare className="w-4 h-4 text-brand-interactive" />
+            <span>Chat</span>
+          </motion.button>
+        </div>
+
+        {booking.status === BookingStatus.PENDING && (
+          <div className="pt-0.5">
+            <motion.button
+              type="button"
+              disabled={updating}
+              whileTap={{ scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              onClick={() => setConfirmDeclineOpen(true)}
+              className="min-h-[36px] px-1 text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 font-semibold text-xs transition-colors cursor-pointer"
+            >
+              Decline Request
+            </motion.button>
           </div>
         )}
       </div>
 
-      {/* Action Controls & In-App Chat Launcher */}
-      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full md:w-auto">
-        <motion.button
-          whileTap={{ scale: 0.94 }}
-          onClick={onOpenChat}
-          className="p-3 bg-brand-surface dark:bg-white/5 hover:bg-brand-interactive/10 text-brand-interactive rounded-xl border border-brand-interactive/20 text-xs font-bold transition-all flex items-center justify-center space-x-1.5 flex-1 sm:flex-none shadow-sm"
-          title="Open Monitored In-App Chat"
-        >
-          <MessageSquare className="w-4 h-4" />
-          <span className="hidden sm:inline">Chat</span>
-        </motion.button>
-
-        {booking.status === BookingStatus.PENDING ? (
-          <>
-            <motion.button
-              disabled={updating}
-              whileTap={{ scale: 0.94 }}
-              onClick={() => handleAction(BookingStatus.CONFIRMED)}
-              className="flex-1 sm:flex-none px-5 py-3 bg-green-500 text-white rounded-xl font-black text-xs hover:bg-green-600 transition-colors shadow-lg shadow-green-500/20"
-            >
-              {updating ? 'Updating...' : 'Accept'}
-            </motion.button>
-            <motion.button
-              disabled={updating}
-              whileTap={{ scale: 0.94 }}
-              onClick={() => handleAction(BookingStatus.CANCELLED)}
-              className="flex-1 sm:flex-none px-4 py-3 bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-white rounded-xl font-bold text-xs hover:bg-gray-200 transition-colors"
-            >
-              Decline
-            </motion.button>
-          </>
-        ) : booking.status === BookingStatus.CONFIRMED ? (
-          <>
-            <span className="px-3 py-2 bg-green-500/10 text-green-500 rounded-xl text-xs font-black">
-              Confirmed
-            </span>
-            <motion.button
-              disabled={updating}
-              whileTap={{ scale: 0.94 }}
-              onClick={() => handleAction(BookingStatus.COMPLETED)}
-              className="flex-1 sm:flex-none px-5 py-3 bg-[#6C35A6] text-white rounded-xl font-black text-xs hover:bg-[#6C35A6]/90 transition-all shadow-md shadow-[#6C35A6]/20"
-            >
-              {updating ? 'Updating...' : 'Mark Completed'}
-            </motion.button>
-          </>
-        ) : (
-          <span className="px-4 py-2 bg-gray-100 dark:bg-white/5 text-[#6C757D] rounded-xl text-xs font-bold capitalize">
-            {booking.status}
-          </span>
-        )}
-      </div>
+      <ConfirmActionModal
+        isOpen={confirmDeclineOpen}
+        question="Are you sure you want to decline this booking?"
+        description={
+          booking.paymentStatus === 'paid'
+            ? 'The client will be able to get their payment back right away.'
+            : `${booking.customerName} will be notified that you declined this request.`
+        }
+        cancelLabel="Go Back"
+        confirmLabel="Yes, Decline"
+        tone="danger"
+        isLoading={updating}
+        onClose={() => setConfirmDeclineOpen(false)}
+        onConfirm={() => void handleAction(BookingStatus.CANCELLED)}
+      />
     </motion.div>
   );
 };

@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { invalidateCache } from './supabaseService';
+import { humanizeError } from './errorFormatter';
 
 export interface PaystackInitResult {
   success: boolean;
@@ -102,14 +103,17 @@ export async function initializeBookingPaystack(params: {
     if (error) {
       return {
         success: false,
-        error: error.message || 'Could not reach payment service. You can pay later from your dashboard.',
+        error: humanizeError(
+          error,
+          'We could not start Paystack checkout right now. You can reserve and pay later from your dashboard.'
+        ),
       };
     }
 
     if (!data) {
       return {
         success: false,
-        error: 'Empty response from payment service.',
+        error: 'We could not start Paystack checkout right now. Please try again.',
       };
     }
 
@@ -117,7 +121,7 @@ export async function initializeBookingPaystack(params: {
   } catch (err: unknown) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Failed to start Paystack payment.',
+      error: humanizeError(err, 'We could not start Paystack checkout right now. Please try again.'),
     };
   }
 }
@@ -141,7 +145,7 @@ export async function verifyBookingPaystack(params: {
     if (error) {
       return {
         success: false,
-        error: error.message || 'Could not verify payment status right now.',
+        error: humanizeError(error, 'We could not confirm your payment status yet. Please refresh in a moment.'),
       };
     }
 
@@ -150,11 +154,11 @@ export async function verifyBookingPaystack(params: {
       invalidateCache('metrics:platform');
     }
 
-    return data || { success: false, error: 'Verification returned no data.' };
+    return data || { success: false, error: 'We could not confirm your payment status yet. Please refresh in a moment.' };
   } catch (err: unknown) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Payment verification failed.',
+      error: humanizeError(err, 'We could not confirm your payment status yet. Please refresh in a moment.'),
     };
   }
 }
@@ -207,18 +211,18 @@ export async function requestAgentWithdrawal(): Promise<AgentWithdrawalResult> {
     if (error) {
       return {
         success: false,
-        error: error.message || 'Could not reach payout service right now.',
+        error: humanizeError(error, 'We could not send your withdrawal right now. Your balance is still safe.'),
       };
     }
     if (data?.success) {
       invalidateCache('bookings:');
       invalidateCache('agent:');
     }
-    return data || { success: false, error: 'Empty payout response.' };
+    return data || { success: false, error: 'We could not send your withdrawal right now. Please try again.' };
   } catch (err: unknown) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Failed to request withdrawal.',
+      error: humanizeError(err, 'We could not send your withdrawal right now. Please try again.'),
     };
   }
 }
@@ -272,17 +276,17 @@ export async function claimBookingRefund(params: {
     if (error) {
       return {
         success: false,
-        error: error.message || 'Could not process refund request right now.',
+        error: humanizeError(error, 'We could not process your refund right now. Please try again.'),
       };
     }
     if (data?.success) {
       invalidateCache('bookings:');
     }
-    return data || { success: false, error: 'Empty refund response.' };
+    return data || { success: false, error: 'We could not process your refund right now. Please try again.' };
   } catch (err: unknown) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Refund request failed.',
+      error: humanizeError(err, 'We could not process your refund right now. Please try again.'),
     };
   }
 }
@@ -306,7 +310,10 @@ export async function launchBookingPaystackCheckout(params: {
     return {
       outcome: 'error',
       code: initRes.code,
-      message: initRes.error || 'Could not initialize Paystack checkout.',
+      message: humanizeError(
+        initRes.error,
+        'We could not open Paystack checkout right now. You can reserve and pay later from your dashboard.'
+      ),
     };
   }
 
@@ -327,7 +334,7 @@ export async function launchBookingPaystackCheckout(params: {
     }
     return {
       outcome: 'error',
-      message: 'Paystack checkout script could not load. Please check your internet connection.',
+      message: 'We could not open the payment window. Please check your internet connection and try again.',
     };
   }
 
@@ -364,7 +371,7 @@ export async function launchBookingPaystackCheckout(params: {
           }
           resolve({
             outcome: 'error',
-            message: err?.message || 'Paystack window encountered an error.',
+            message: humanizeError(err?.message, 'The payment window ran into a problem. Please try again.'),
           });
         },
       });
@@ -376,7 +383,7 @@ export async function launchBookingPaystackCheckout(params: {
       }
       resolve({
         outcome: 'error',
-        message: 'Could not open Paystack checkout popup.',
+        message: 'We could not open the payment window right now. Please try again.',
       });
     }
   });

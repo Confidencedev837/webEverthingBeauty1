@@ -37,11 +37,12 @@
     <!-- ── Open Graph / Facebook / WhatsApp Sharing ── -->
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Everything Beauty">
-    <meta property="og:url" content="https://everythingbeauty.app/">
+    <meta property="og:url" content="https://www.everythingbeauty.app/">
     <meta property="og:title" content="Everything Beauty | Verified On-Demand Beauty Professionals">
     <meta property="og:description"
         content="Book top-rated makeup artists, hairstylists, and nail specialists directly to your doorstep with guaranteed professional results.">
-    <meta property="og:image" content="/logo.jpg">
+    <meta property="og:image" content="https://www.everythingbeauty.app/logo.jpg">
+    <meta property="og:image:secure_url" content="https://www.everythingbeauty.app/logo.jpg">
     <meta property="og:image:width" content="600">
     <meta property="og:image:height" content="600">
     <meta property="og:image:alt" content="Everything Beauty Official Logo">
@@ -54,7 +55,7 @@
     <meta name="twitter:title" content="Everything Beauty | Verified On-Demand Beauty Professionals">
     <meta name="twitter:description"
         content="Book vetted makeup artists, hairstylists, and nail specialists right to your doorstep.">
-    <meta name="twitter:image" content="/logo.jpg">
+    <meta name="twitter:image" content="https://www.everythingbeauty.app/logo.jpg">
 
     <!-- ── Google Rich Results Structured Data (JSON-LD) ── -->
     <script type="application/ld+json">
@@ -349,17 +350,29 @@
         }
 
         @keyframes glass-sheen {
-            from { transform: translateX(-130%); }
-            to { transform: translateX(130%); }
+            from {
+                transform: translateX(-130%);
+            }
+
+            to {
+                transform: translateX(130%);
+            }
         }
 
         @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-            .glass-search { background: rgba(255, 255, 255, 0.92); }
-            .dark .glass-search { background: rgba(28, 28, 32, 0.94); }
+            .glass-search {
+                background: rgba(255, 255, 255, 0.92);
+            }
+
+            .dark .glass-search {
+                background: rgba(28, 28, 32, 0.94);
+            }
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .glass-search:focus-within::after { animation: none; }
+            .glass-search:focus-within::after {
+                animation: none;
+            }
         }
     </style>
     <script>

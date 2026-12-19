@@ -12,11 +12,14 @@ let activeLenis: Lenis | null = null;
 
 export const getLenis = (): Lenis | null => activeLenis;
 
-/** Read current HashRouter pathname directly from `window.location.hash` to detect mid-transition clamping. */
+/** Read current BrowserRouter pathname (with legacy HashRouter fallback) to detect mid-transition clamping. */
 function getLiveHashPathname(): string {
   if (typeof window === 'undefined') return '/';
-  const rawHash = window.location.hash || '#/';
-  return normalizeRouteScrollKey(rawHash);
+  const rawHash = window.location.hash || '';
+  if (rawHash.startsWith('#/')) {
+    return normalizeRouteScrollKey(rawHash);
+  }
+  return normalizeRouteScrollKey(window.location.pathname || '/');
 }
 
 function jumpScrollImmediate(targetY: number): void {

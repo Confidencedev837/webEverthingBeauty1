@@ -148,6 +148,7 @@ WhatsApp notification (whatsappService.ts)
 - Do NOT use `font-light` for user-visible content
 - Do NOT use inline `style={{}}` for anything achievable with Tailwind
 - Do NOT hardcode pixel values for spacing/sizing — use Tailwind scale
+- Do NOT place 3 or more buttons together on one horizontal row — keep at most 2 buttons per row (primary leading + 1 secondary) and separate any 3rd or destructive action cleanly onto its own row/link below
 - Do NOT introduce new CSS files (use Tailwind utilities; `index.css` and `mobile-scaling.css` exist for global overrides only)
 
 ---

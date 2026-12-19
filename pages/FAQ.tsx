@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ChevronRight, HelpCircle, MessageCircle, ArrowRight } from 'lucide-react';
+import { ChevronRight, HelpCircle, MessageCircle, ArrowRight, Headphones } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import SupportDeskDrawer from '../components/SupportDeskDrawer';
+import { UserRole } from '../types';
 
 // Diagonal twin-corner stepped ribbon cutouts (Top-Right & Bottom-Left) — distinct from About's 3-corner square mosaic
 const FAQ_DIAGONAL_CLIP_PATH = [
@@ -99,6 +102,9 @@ const FaqSteppedShowcase: React.FC = () => {
 };
 
 const FAQ: React.FC = () => {
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const { user, currentUser, role } = useAuth();
+  const prefersReducedMotion = useReducedMotion();
   const faqs = [
     {
       category: "For Customers",
@@ -128,7 +134,7 @@ const FAQ: React.FC = () => {
 
   return (
     <div className="bg-brand-background dark:bg-[#0D0D0D] min-h-screen relative overflow-hidden">
-      
+
       {/* Background Decorative Blur */}
       <div className="absolute top-0 left-0 w-full h-[50vh] bg-gradient-to-b from-brand-interactive/10 to-transparent pointer-events-none" />
       <div className="absolute top-[-10%] right-[-5%] w-[40vw] h-[40vw] bg-brand-interactive/20 rounded-[4rem] blur-[100px] pointer-events-none" />
@@ -162,7 +168,7 @@ const FAQ: React.FC = () => {
       <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-32 relative z-10">
         <div className="space-y-20">
           {faqs.map((section, sIdx) => (
-            <motion.div 
+            <motion.div
               key={sIdx}
               initial={{ opacity: 0, y: 30 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -177,7 +183,7 @@ const FAQ: React.FC = () => {
                   {section.category}
                 </h2>
               </div>
-              
+
               <div className="space-y-6">
                 {section.questions.map((faq, idx) => (
                   <motion.details
@@ -207,14 +213,14 @@ const FAQ: React.FC = () => {
         </div>
 
         {/* Still Have Questions CTA */}
-        <motion.div 
+        <motion.div
           {...fadeInUp}
           className="mt-32 p-8 sm:p-12 bg-brand-interactive text-white rounded-[3rem] text-center shadow-2xl shadow-brand-interactive/30 relative overflow-hidden group"
         >
           {/* Background Decorative Rings */}
           <div className="absolute -top-20 -right-20 w-64 h-64 border-[40px] border-white/10 rounded-[3rem] group-hover:scale-110 transition-transform duration-700" />
           <div className="absolute -bottom-20 -left-20 w-48 h-48 border-[30px] border-white/10 rounded-[3rem] group-hover:scale-110 transition-transform duration-700" />
-          
+
           <div className="relative z-10">
             <div className="w-20 h-20 bg-brand-background text-brand-interactive rounded-3xl flex items-center justify-center mx-auto mb-8 shadow-xl transform group-hover:-translate-y-2 transition-transform duration-500">
               <MessageCircle className="w-10 h-10" />
@@ -223,16 +229,35 @@ const FAQ: React.FC = () => {
             <p className="text-white/80 text-lg mb-10 max-w-lg mx-auto">
               Our support team is available 24/7 to help you with any issues, inquiries, or feedback.
             </p>
-            <Link 
-              to="/contact" 
-              className="inline-flex items-center justify-center space-x-3 bg-[#1A1A1A] hover:bg-black text-white px-8 py-5 rounded-2xl font-black text-lg transition-all transform hover:scale-105 shadow-xl"
-            >
-              <span>Contact Support</span>
-              <ArrowRight className="w-5 h-5" />
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsSupportOpen(true)}
+                className="inline-flex items-center justify-center space-x-2.5 bg-white text-brand-primary hover:bg-white/95 px-7 py-4 rounded-full font-bold text-base transition-all active:scale-95 shadow-xl cursor-pointer"
+              >
+                <Headphones className="w-5 h-5" />
+                <span>Chat with Support</span>
+              </button>
+              <Link
+                to="/contact"
+                className="inline-flex items-center justify-center space-x-2.5 bg-[#1A1A1A] hover:bg-black text-white px-7 py-4 rounded-full font-bold text-base transition-all active:scale-95 shadow-xl"
+              >
+                <span>Contact Us</span>
+                <ArrowRight className="w-5 h-5" />
+              </Link>
+            </div>
           </div>
         </motion.div>
       </section>
+
+      <SupportDeskDrawer
+        isOpen={isSupportOpen}
+        onClose={() => setIsSupportOpen(false)}
+        userId={user?.id || currentUser?.id}
+        userName={currentUser?.name || 'Guest'}
+        userEmail={currentUser?.email || user?.email || undefined}
+        userRole={role === UserRole.AGENT ? 'AGENT' : 'CUSTOMER'}
+      />
     </div>
   );
 };

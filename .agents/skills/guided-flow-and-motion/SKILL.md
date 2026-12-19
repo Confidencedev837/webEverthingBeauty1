@@ -1,0 +1,45 @@
+---
+name: guided-flow-and-motion
+description: >-
+  Use this skill when building or refactoring multi-step forms, modals, bottom sheets,
+  dashboards, category pickers, or interactive flows in Everything Beauty so they share
+  one component, feel tactile with iOS-spring morph animations, and respect the brand's
+  clean unboxed hierarchy.
+---
+
+# Guided Flow, Motion & Clean Hierarchy
+
+Follow these steps whenever creating or redesigning an interactive user flow, modal, or dashboard surface.
+
+## 1. Single Source of Truth (Never Duplicate Flows)
+- Never maintain two separate components for the same task (e.g., a quick-create modal and a full-page wizard).
+- Build **one** shared flow component (reference: `components/agent/ServiceCreatorFlow.tsx`) that accepts `mode?: 'modal' | 'page'`.
+- Wrap it lightly in:
+  - A responsive sheet wrapper (`CreateServiceModal.tsx`) for in-place overlays (locks body scroll, handles Escape/backdrop via `closeRequestTick` so unsaved-work guards always run).
+  - A thin route wrapper (`pages/CreateService.tsx`) for direct URLs.
+
+## 2. Step-by-Step Momentum & 30% Endowed Progress
+- Replace long scrolling forms with 3–5 bite-sized steps.
+- Show a compact circular SVG progress ring in the sticky header that **starts at 30%** on Step 1 so users immediately feel progress.
+- Smoothly interpolate `strokeDashoffset` with a spring transition and shift color gently across stages: royal violet (`#6C35A6`) -> warm amber (`#F59E0B`) -> warm emerald (`#10B981`).
+- Scroll the step body back to the top when moving between steps, and persist text drafts to `sessionStorage` or `localStorage` where helpful.
+
+## 3. Tactile iOS-Spring Motion & Spatial Continuity
+- **Mobile bottom sheets**: `rounded-t-[2rem]`, subtle top grabber bar, `initial={{ opacity: 0, y: 48, scale: 0.97 }}`, `animate={{ opacity: 1, y: 0, scale: 1 }}`, spring `{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }`.
+- **Shared-element morphs**: Use Framer Motion `layoutId` for active tabs, duration chips, and selected category rings so users visually track state changes.
+- **Step transitions**: Use `AnimatePresence mode="wait"` with directional horizontal slides (`enter` / `exit` driven by `direction: 1 | -1`).
+- **Press feedback**: `whileTap={{ scale: 0.95–0.97 }}`, optional feature-detected `navigator.vibrate(10)` haptics, and respect `prefers-reduced-motion`.
+- **Always place conditionals inside `<AnimatePresence>`** (never `if (!isOpen) return null` before it) so exit animations actually run.
+
+## 4. Visual Hierarchy & Anti-Clutter Rules
+- **No card-in-card nesting**: Separate sections with crisp hairlines (`border-b` / `divide-y`) and whitespace rather than stacking bordered boxes.
+- **No dead voids**: Balance odd counts cleanly (e.g., for 5 category tiles, use a `2 + 2 + 1` grid with the 5th spanning `col-span-2`).
+- **Max 2 action buttons per row**: Keep primary action leading + 1 secondary (`Go Back` + `Continue` / `Publish Service`). Place any 3rd or destructive action on a quiet separate row below.
+- **Typography**: Zero `uppercase` classes on headings, labels, or eyebrows; zero `font-light` on visible copy. Pair natural sentence-case headlines with upright `font-editorial` accents (never forced italic) and use Title Case on buttons.
+- **Friendly inline guidance**: Use card-free left-accent notes (`border-l-2 border-amber-400 pl-3.5 py-0.5` with a crisp `Lightbulb` icon) to encourage best practices (e.g., clear upfront pricing, hashtag discovery, one look per service).
+- **In-place insights**: On mobile analytics/insights views, expand details directly underneath the tapped item with photo-first rows and warm-green progress bars so users never have to scroll manually to find what changed.
+
+## 5. Verification Checklist
+1. Inspect layout at `360px` (mobile) and `1280px` (desktop) in both light and dark mode.
+2. Confirm zero emojis, zero `<Sparkles />`, zero `uppercase` labels/eyebrows, zero `font-light`, and at most 2 buttons per horizontal row.
+3. Run `npx tsc --noEmit --pretty false` and `npm run build` and confirm exit code `0`.

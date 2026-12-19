@@ -248,7 +248,7 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
                           onClick={() => {
                             saveRecentSearch(value);
                             setIsOpen(false);
-                            navigate(`/agent/${agent.id}`);
+                            navigate(`/${agent.slug || agent.id}`);
                           }}
                           className="flex items-center p-2.5 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] hover:bg-brand-interactive/10 border border-transparent hover:border-brand-interactive/30 transition-all cursor-pointer group"
                         >

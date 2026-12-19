@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect, ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, CheckCircle, AlertCircle, Info, AlertTriangle } from 'lucide-react';
+import { humanizeError } from '../services/errorFormatter';
 
 export type SnackbarType = 'success' | 'error' | 'info' | 'warning';
 
@@ -65,7 +66,9 @@ export const SnackbarProvider: React.FC<SnackbarProviderProps> = ({ children }) 
         });
     }, [clearTimer]);
 
-    const showSnackbar = useCallback((message: string, type: SnackbarType, options?: SnackbarOptions) => {
+    const showSnackbar = useCallback((rawMessage: string, type: SnackbarType, options?: SnackbarOptions) => {
+        // Automatically humanize error messages so raw database/API jargon never leaks to users
+        const message = type === 'error' ? humanizeError(rawMessage) : rawMessage;
         // Counter-based ids so two snackbars fired in the same millisecond never collide
         counterRef.current += 1;
         const id = `snackbar-${Date.now()}-${counterRef.current}`;

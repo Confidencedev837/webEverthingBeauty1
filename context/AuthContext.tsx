@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { User, UserRole, VerificationStatus } from '../types';
 import { mapVerificationStatus } from '../services/supabaseService';
 import { humanizeError } from '../services/errorFormatter';
-import { getPublicAppOrigin } from '../constants';
+import { getPublicAppOrigin, CURRENT_TERMS_VERSION } from '../constants';
 
 interface AuthContextType {
   user: any | null;
@@ -68,6 +68,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .maybeSingle();
 
       if (data) {
+        const pendingConsent = localStorage.getItem('eb_pending_terms_consent');
+        if (pendingConsent && !data.terms_accepted_at) {
+          const acceptedIso = new Date().toISOString();
+          await supabase
+            .from('profiles')
+            .update({
+              terms_accepted_at: acceptedIso,
+              terms_version: CURRENT_TERMS_VERSION
+            })
+            .eq('id', userId);
+          data.terms_accepted_at = acceptedIso;
+          data.terms_version = CURRENT_TERMS_VERSION;
+          localStorage.removeItem('eb_pending_terms_consent');
+        } else if (pendingConsent) {
+          localStorage.removeItem('eb_pending_terms_consent');
+        }
         setProfile(data);
         const userType = data.user_type?.toLowerCase();
         const targetRole = userType === 'admin' ? UserRole.ADMIN : (userType === 'agent' ? UserRole.AGENT : UserRole.CUSTOMER);
@@ -218,6 +234,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         verification_status: profileData.userType === 'agent' ? 'pending' : 'verified',
         email: user.email || '',
         avatar_url: profile?.avatar_url || user.user_metadata?.avatar_url || '',
+        terms_accepted_at: profile?.terms_accepted_at || new Date().toISOString(),
+        terms_version: CURRENT_TERMS_VERSION,
         updated_at: new Date().toISOString()
       };
 
@@ -298,6 +316,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             bio: profileData.bio || '',
             verification_status: profileData.userType === 'agent' ? 'pending' : 'verified',
             email: email,
+            terms_accepted_at: new Date().toISOString(),
+            terms_version: CURRENT_TERMS_VERSION,
             updated_at: new Date().toISOString()
           });
 

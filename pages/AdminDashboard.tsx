@@ -1,414 +1,1099 @@
-import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { ShieldCheck, Users, Calendar, BarChart, Settings, LogOut, CheckCircle, XCircle, FileText, Search, ArrowRight, RefreshCw, AlertCircle, User, MessageSquare } from 'lucide-react';
-import { VerificationStatus, Agent, ChatThreadSummary, ChatContextTarget } from '../types';
-import { getAgents, updateAgentVerification, getChatThreadsForUser } from '../services/supabaseService';
-import { sendAgentVerificationEmail } from '../services/emailService';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { motion, LayoutGroup, useReducedMotion } from 'framer-motion';
+import {
+  Activity,
+  ShieldCheck,
+  Users,
+  MessageSquare,
+  Headphones,
+  LogOut,
+  CheckCircle,
+  XCircle,
+  Search,
+  RefreshCw,
+  AlertCircle,
+  User,
+  Calendar,
+  CreditCard,
+  Star,
+  Briefcase,
+  X,
+  ChevronRight,
+  Mail,
+  Send,
+} from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import {
+  VerificationStatus,
+  Agent,
+  ChatThreadSummary,
+  ChatContextTarget,
+  UserRole,
+} from '../types';
+import {
+  getAgents,
+  updateAgentVerification,
+  getChatThreadsForUser,
+} from '../services/supabaseService';
+import {
+  fetchAdminLiveSnapshot,
+  AdminLiveSnapshot,
+  fetchAdminBroadcastRecipients,
+  BroadcastAudience,
+  BroadcastRecipient,
+} from '../services/adminOpsService';
+import {
+  SupportThread,
+  listAllSupportThreadsForAdmin,
+} from '../services/supportService';
+import { sendAgentVerificationEmail, sendPromoCampaignEmail } from '../services/emailService';
+import { prepareAuthRedirect } from '../services/navigationState';
+import { formatChatListTimestamp, formatHumanDateTime } from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
+import SupportDeskDrawer from '../components/SupportDeskDrawer';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
+import { useSnackbar } from '../components/Snackbar';
+
+type AdminTab = 'pulse' | 'support' | 'verification' | 'users' | 'audit' | 'broadcast';
 
 const AdminDashboard: React.FC = () => {
-  const { user, currentUser, signOut } = useAuth();
+  const { user, currentUser, role, loading: authLoading, signOut } = useAuth();
+  const { showSnackbar } = useSnackbar();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'verification' | 'users' | 'audit' | 'analytics'>('verification');
+  const location = useLocation();
+  const prefersReducedMotion = useReducedMotion();
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('pulse');
   const [agents, setAgents] = useState<Agent[]>([]);
   const [auditThreads, setAuditThreads] = useState<ChatThreadSummary[]>([]);
+  const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
+  const [snapshot, setSnapshot] = useState<AdminLiveSnapshot | null>(null);
+
   const [selectedAuditTarget, setSelectedAuditTarget] = useState<ChatContextTarget | null>(null);
+  const [selectedSupportThread, setSelectedSupportThread] = useState<SupportThread | null>(null);
+  const [agentPendingReject, setAgentPendingReject] = useState<Agent | null>(null);
+  const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
+
+  const [bookingQuery, setBookingQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [broadcastRecipients, setBroadcastRecipients] = useState<BroadcastRecipient[]>([]);
+  const [broadcastAudience, setBroadcastAudience] = useState<BroadcastAudience>('all');
+  const [broadcastSubject, setBroadcastSubject] = useState('');
+  const [broadcastHeading, setBroadcastHeading] = useState('');
+  const [broadcastMessage, setBroadcastMessage] = useState('');
+  const [broadcastCtaLabel, setBroadcastCtaLabel] = useState('Explore Services');
+  const [broadcastCtaPath, setBroadcastCtaPath] = useState('/services?all=true');
+  const [isBroadcastConfirmOpen, setIsBroadcastConfirmOpen] = useState(false);
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+  const [broadcastProgress, setBroadcastProgress] = useState<{ sent: number; total: number } | null>(null);
 
-  const loadAgents = async () => {
-    setLoading(true);
-    setError(null);
-    const [res, threadsRes] = await Promise.all([
-      getAgents(),
-      user?.id ? getChatThreadsForUser(user.id, 'admin') : Promise.resolve({ data: [], tableAvailable: true })
-    ]);
-    if (res.error) {
-      setError(res.error);
-    } else {
-      setAgents(res.data);
+  // Strict route guard: only authenticated ADMIN users may view AdminDashboard
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      navigate(prepareAuthRedirect(`${location.pathname}${location.search}${location.hash}`), {
+        replace: true,
+      });
+      return;
     }
-    if (threadsRes.data) {
-      setAuditThreads(threadsRes.data);
+    if (role !== UserRole.ADMIN) {
+      navigate(role === UserRole.AGENT ? '/agent/dashboard' : '/dashboard', {
+        replace: true,
+      });
     }
-    setLoading(false);
-  };
+  }, [authLoading, user, role, navigate]);
+
+  const loadAdminData = useCallback(
+    async (isManual = false) => {
+      if (!user || role !== UserRole.ADMIN) return;
+      if (isManual) setRefreshing(true);
+      else if (!snapshot) setLoading(true);
+      setError(null);
+
+      try {
+        const [agentsRes, threadsRes, liveRes, supportRes, recipientsRes] = await Promise.all([
+          getAgents(),
+          getChatThreadsForUser(user.id, 'admin'),
+          fetchAdminLiveSnapshot(),
+          listAllSupportThreadsForAdmin(),
+          fetchAdminBroadcastRecipients(),
+        ]);
+
+        if (agentsRes.error) setError(agentsRes.error);
+        else setAgents(agentsRes.data);
+
+        if (threadsRes.data) setAuditThreads(threadsRes.data);
+        setSnapshot(liveRes);
+        setSupportThreads(supportRes);
+        setBroadcastRecipients(recipientsRes);
+      } catch {
+        setError('Could not load live company data right now. Please refresh.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [user, role, snapshot]
+  );
 
   useEffect(() => {
-    loadAgents();
-  }, []);
+    if (!authLoading && user && role === UserRole.ADMIN) {
+      void loadAdminData(false);
+      const timer = setInterval(() => {
+        void loadAdminData(false);
+      }, 30_000);
+      return () => clearInterval(timer);
+    }
+  }, [authLoading, user, role]);
 
   const handleVerify = async (agentId: string) => {
     setProcessingId(agentId);
-    const target = agents.find(a => a.id === agentId);
+    const target = agents.find((a) => a.id === agentId);
     const ok = await updateAgentVerification(agentId, 'verified');
     if (ok) {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, verificationStatus: VerificationStatus.VERIFIED } : a));
+      setAgents((prev) =>
+        prev.map((a) =>
+          a.id === agentId ? { ...a, verificationStatus: VerificationStatus.VERIFIED } : a
+        )
+      );
       void sendAgentVerificationEmail({
         agentId,
         agentName: target?.name || 'Specialist',
-        status: 'verified'
+        status: 'verified',
       });
+      showSnackbar(`${target?.name || 'Specialist'} verified and notified.`, 'success');
+    } else {
+      showSnackbar('Could not verify specialist right now.', 'error');
     }
     setProcessingId(null);
   };
 
-  const handleReject = async (agentId: string) => {
-    setProcessingId(agentId);
-    const target = agents.find(a => a.id === agentId);
-    const ok = await updateAgentVerification(agentId, 'rejected');
+  const handleConfirmReject = async () => {
+    if (!agentPendingReject) return;
+    const target = agentPendingReject;
+    setProcessingId(target.id);
+    const ok = await updateAgentVerification(target.id, 'rejected');
+    setProcessingId(null);
+    setAgentPendingReject(null);
+
     if (ok) {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, verificationStatus: VerificationStatus.REJECTED } : a));
+      setAgents((prev) =>
+        prev.map((a) =>
+          a.id === target.id ? { ...a, verificationStatus: VerificationStatus.REJECTED } : a
+        )
+      );
       void sendAgentVerificationEmail({
-        agentId,
-        agentName: target?.name || 'Specialist',
-        status: 'rejected'
+        agentId: target.id,
+        agentName: target.name || 'Specialist',
+        status: 'rejected',
       });
+      showSnackbar(`${target.name} application declined.`, 'info');
+    } else {
+      showSnackbar('Could not decline application right now.', 'error');
     }
-    setProcessingId(null);
   };
 
-  const handleLogout = async () => {
+  const handleConfirmLogout = async () => {
     await signOut();
+    setIsSignOutModalOpen(false);
     navigate('/auth');
   };
 
-  const pendingAgents = agents.filter(a => a.verificationStatus === VerificationStatus.PENDING);
-  const verifiedAgents = agents.filter(a => a.verificationStatus === VerificationStatus.VERIFIED);
+  const pendingAgents = useMemo(
+    () => agents.filter((a) => a.verificationStatus === VerificationStatus.PENDING),
+    [agents]
+  );
+
+  const openSupportThreads = useMemo(
+    () => supportThreads.filter((t) => t.status !== 'resolved' || t.unreadForAdmin > 0),
+    [supportThreads]
+  );
+
+  const matchingBookings = useMemo(() => {
+    const list = snapshot?.bookings || [];
+    const q = bookingQuery.trim().toLowerCase();
+    if (!q) return list.slice(0, 12);
+    return list
+      .filter(
+        (b) =>
+          b.shortCode.toLowerCase().includes(q) ||
+          b.id.toLowerCase().includes(q) ||
+          b.customerName.toLowerCase().includes(q) ||
+          b.agentName.toLowerCase().includes(q) ||
+          b.serviceName.toLowerCase().includes(q) ||
+          (b.paymentReference || '').toLowerCase().includes(q)
+      )
+      .slice(0, 20);
+  }, [snapshot?.bookings, bookingQuery]);
+
+  if (authLoading || (!user && loading) || (user && role !== UserRole.ADMIN)) {
+    return (
+      <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] pt-24 px-4 sm:px-8">
+        <div className="max-w-6xl mx-auto space-y-5 animate-pulse">
+          <div className="h-10 w-56 rounded-xl bg-brand-interactive/10" />
+          <div className="h-44 rounded-3xl bg-white dark:bg-white/[0.04]" />
+        </div>
+      </div>
+    );
+  }
+
+  const navItems: Array<{
+    id: AdminTab;
+    label: string;
+    mobileLabel: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    {
+      id: 'pulse',
+      label: 'Live Pulse',
+      mobileLabel: 'Pulse',
+      icon: <Activity className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: 'support',
+      label: 'Support Desk',
+      mobileLabel: 'Support',
+      icon: <Headphones className="w-[18px] h-[18px]" />,
+      badge: openSupportThreads.length > 0 ? openSupportThreads.length : undefined,
+    },
+    {
+      id: 'verification',
+      label: 'Verification',
+      mobileLabel: 'Verify',
+      icon: <ShieldCheck className="w-[18px] h-[18px]" />,
+      badge: pendingAgents.length > 0 ? pendingAgents.length : undefined,
+    },
+    {
+      id: 'users',
+      label: 'Specialists',
+      mobileLabel: 'Pros',
+      icon: <Users className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: 'audit',
+      label: 'Chat Audit',
+      mobileLabel: 'Chats',
+      icon: <MessageSquare className="w-[18px] h-[18px]" />,
+    },
+    {
+      id: 'broadcast',
+      label: 'Email Broadcast',
+      mobileLabel: 'Email',
+      icon: <Mail className="w-[18px] h-[18px]" />,
+    },
+  ];
+
+  const targetRecipients = useMemo(() => {
+    if (broadcastAudience === 'all') return broadcastRecipients;
+    return broadcastRecipients.filter((r) => r.userType === broadcastAudience);
+  }, [broadcastRecipients, broadcastAudience]);
+
+  const handleConfirmSendBroadcast = async () => {
+    const subject = broadcastSubject.trim();
+    const heading = broadcastHeading.trim();
+    const message = broadcastMessage.trim();
+    if (!subject || !heading || !message || targetRecipients.length === 0) {
+      setIsBroadcastConfirmOpen(false);
+      return;
+    }
+
+    setSendingBroadcast(true);
+    setBroadcastProgress({ sent: 0, total: targetRecipients.length });
+
+    let sentCount = 0;
+    let failedCount = 0;
+    const batchSize = 5;
+
+    for (let i = 0; i < targetRecipients.length; i += batchSize) {
+      const batch = targetRecipients.slice(i, i + batchSize);
+      const results = await Promise.all(
+        batch.map((recipient) =>
+          sendPromoCampaignEmail({
+            to: recipient.email,
+            name: recipient.name,
+            subject,
+            heading,
+            message,
+            ctaLabel: broadcastCtaLabel.trim() || undefined,
+            ctaUrl: broadcastCtaPath.trim() || '/services?all=true',
+          })
+        )
+      );
+      for (const res of results) {
+        if (res.sent) sentCount += 1;
+        else failedCount += 1;
+      }
+      setBroadcastProgress({ sent: sentCount + failedCount, total: targetRecipients.length });
+    }
+
+    setSendingBroadcast(false);
+    setBroadcastProgress(null);
+    setIsBroadcastConfirmOpen(false);
+
+    if (failedCount === 0) {
+      showSnackbar(`Email sent cleanly to ${sentCount} recipient${sentCount === 1 ? '' : 's'}.`, 'success');
+      setBroadcastSubject('');
+      setBroadcastHeading('');
+      setBroadcastMessage('');
+    } else {
+      showSnackbar(`Sent to ${sentCount} recipients (${failedCount} could not be delivered).`, 'info');
+    }
+  };
+
+  const stats = snapshot?.stats;
 
   return (
-    <div className="min-h-screen bg-brand-surface dark:bg-[#0D0D0D] flex pt-20">
-      {/* Admin Sidebar */}
-      <aside className="w-80 bg-[#111] p-10 hidden lg:flex flex-col text-white">
-        <div className="flex items-center space-x-3 mb-16">
-          <div className="w-12 h-12 bg-brand-interactive rounded-2xl flex items-center justify-center shadow-lg shadow-brand-interactive/30">
-            <span className="text-2xl font-serif font-bold italic">EB</span>
-          </div>
-          <span className="text-xl font-serif font-bold tracking-tight">Admin Panel</span>
-        </div>
-        
-        <nav className="space-y-4 flex-grow">
-          <button 
-            onClick={() => setActiveTab('verification')} 
-            className={`w-full flex items-center space-x-5 p-5 rounded-2xl font-bold transition-all ${activeTab === 'verification' ? 'bg-brand-interactive shadow-lg shadow-brand-interactive/30' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
-          >
-            <ShieldCheck className="w-6 h-6" />
-            <span className="text-sm">Verification ({pendingAgents.length})</span>
-          </button>
-          <button 
-            onClick={() => setActiveTab('users')} 
-            className={`w-full flex items-center space-x-5 p-5 rounded-2xl font-bold transition-all ${activeTab === 'users' ? 'bg-brand-interactive shadow-lg shadow-brand-interactive/30' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
-          >
-            <Users className="w-6 h-6" />
-            <span className="text-sm">All Specialists ({agents.length})</span>
-          </button>
-          <button 
-            onClick={() => setActiveTab('audit')} 
-            className={`w-full flex items-center space-x-5 p-5 rounded-2xl font-bold transition-all ${activeTab === 'audit' ? 'bg-brand-interactive shadow-lg shadow-brand-interactive/30' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
-          >
-            <MessageSquare className="w-6 h-6" />
-            <span className="text-sm">Chat &amp; Escrow Audit ({auditThreads.length})</span>
-          </button>
-          <button 
-            onClick={() => setActiveTab('analytics')} 
-            className={`w-full flex items-center space-x-5 p-5 rounded-2xl font-bold transition-all ${activeTab === 'analytics' ? 'bg-brand-interactive shadow-lg shadow-brand-interactive/30' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
-          >
-            <BarChart className="w-6 h-6" />
-            <span className="text-sm">Platform Stats</span>
-          </button>
-        </nav>
-
-        <button 
-          onClick={handleLogout}
-          className="flex items-center space-x-4 p-5 text-brand-interactive font-black text-[10px] mt-auto hover:bg-brand-interactive/10 rounded-2xl transition-all"
-        >
-          <LogOut className="w-5 h-5" />
-          <span>Exit Admin Panel</span>
-        </button>
-      </aside>
-
-      {/* Admin Main */}
-      <main className="flex-grow p-8 sm:p-20 overflow-y-auto">
-        <div className="flex justify-between items-center mb-12">
-          <div>
-            <h1 className="text-4xl sm:text-5xl font-serif font-bold mb-2">
-              {activeTab === 'verification' ? 'Verification Center' : activeTab === 'users' ? 'Specialist Directory' : 'Platform Analytics'}
-            </h1>
-            <p className="text-[#6C757D] font-medium">
-              {activeTab === 'verification' 
-                ? `${pendingAgents.length} Specialists awaiting credential and profile verification.`
-                : `Managing ${agents.length} registered specialists across the platform.`}
-            </p>
-          </div>
-          <button
-            onClick={loadAgents}
-            className="p-4 bg-brand-background dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-[#6C757D] hover:text-brand-interactive transition-all"
-            title="Refresh"
-          >
-            <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-
-        {error && (
-          <div className="mb-8 p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 text-red-500 rounded-2xl text-sm flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 flex-shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {activeTab === 'verification' && (
-          <div className="space-y-10">
-            {loading ? (
-              <div className="space-y-6">
-                {[1, 2].map(i => (
-                  <div key={i} className="h-64 bg-brand-background dark:bg-[#1A1A1A] rounded-[3rem] animate-pulse border border-[#E9ECEF] dark:border-[#2D2D2D]" />
-                ))}
-              </div>
-            ) : pendingAgents.length > 0 ? (
-              pendingAgents.map((agent, i) => (
-                <motion.div 
-                  key={agent.id}
-                  initial={{ opacity: 0, x: -30 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: i * 0.1 }}
-                  className="bg-brand-background dark:bg-[#1A1A1A] rounded-[4rem] p-12 shadow-2xl border border-[#E9ECEF] dark:border-[#2D2D2D]"
-                >
-                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-16">
-                    <div>
-                      <div className="flex items-center space-x-6 mb-10">
-                        {agent.image ? (
-                          <img src={agent.image} className="w-24 h-24 rounded-[2rem] object-cover shadow-xl" alt="" />
-                        ) : (
-                          <div className="w-24 h-24 rounded-[2rem] bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold">
-                            <User className="w-10 h-10" />
-                          </div>
-                        )}
-                        <div>
-                          <h3 className="text-3xl font-serif font-bold mb-1">{agent.name}</h3>
-                          <div className="text-brand-interactive font-black text-[10px]">{agent.specialty}</div>
-                          <div className="text-xs text-[#6C757D] mt-1 font-mono">ID: {agent.id.slice(0, 8)}</div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-8">
-                         {agent.bio && (
-                           <div>
-                              <div className="text-[10px] font-black text-[#6C757D] mb-2">Specialist Bio</div>
-                              <p className="text-base italic text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed">"{agent.bio}"</p>
-                           </div>
-                         )}
-                         <div className="grid grid-cols-2 gap-6">
-                            <div className="p-6 bg-brand-surface dark:bg-[#0D0D0D] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                               <div className="font-bold mb-1 text-xs text-[#6C757D]">Experience</div>
-                               <div className="text-brand-interactive font-black text-xl">{agent.experience} Years</div>
-                            </div>
-                            <div className="p-6 bg-brand-surface dark:bg-[#0D0D0D] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                               <div className="font-bold mb-1 text-xs text-[#6C757D]">Location</div>
-                               <div className="text-brand-interactive font-black text-xl truncate">{agent.location || 'Nigeria'}</div>
-                            </div>
-                         </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col justify-between">
-                      <div>
-                        <div className="text-[10px] font-black text-[#6C757D] mb-6">Credential Review</div>
-                        <div className="space-y-3 mb-10">
-                          <ChecklistItem label="Professional Identity & Profile Complete" />
-                          <ChecklistItem label="Service Location / Mode Specified" />
-                          <ChecklistItem label="Experience Declared" />
-                        </div>
-                      </div>
-
-                      <div className="flex gap-4">
-                        <button 
-                          disabled={processingId === agent.id}
-                          onClick={() => handleVerify(agent.id)}
-                          className="flex-1 py-5 bg-green-600 text-white rounded-2xl font-black text-xs flex items-center justify-center space-x-3 shadow-xl shadow-green-600/20 hover:bg-green-700 transition-all disabled:opacity-50"
-                        >
-                          <CheckCircle className="w-5 h-5" />
-                          <span>{processingId === agent.id ? 'Updating...' : 'Approve & Verify'}</span>
-                        </button>
-                        <button 
-                          disabled={processingId === agent.id}
-                          onClick={() => handleReject(agent.id)}
-                          className="flex-1 py-5 bg-brand-surface dark:bg-[#0D0D0D] text-red-500 border border-red-500/20 rounded-2xl font-black text-xs flex items-center justify-center space-x-3 hover:bg-red-500 hover:text-white transition-all disabled:opacity-50"
-                        >
-                          <XCircle className="w-5 h-5" />
-                          <span>Reject</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              ))
-            ) : (
-              <div className="bg-brand-background dark:bg-[#1A1A1A] rounded-[3rem] p-16 text-center border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                <ShieldCheck className="w-16 h-16 text-green-500 mx-auto mb-4" />
-                <h3 className="text-2xl font-serif font-bold mb-2">No Pending Verifications</h3>
-                <p className="text-[#6C757D]">All registered beauty specialists are verified or handled.</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'users' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {agents.map(agent => (
-              <div key={agent.id} className="bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] p-8 border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center space-x-4 mb-6">
-                    {agent.image ? (
-                      <img src={agent.image} className="w-16 h-16 rounded-full aspect-square object-cover" alt={agent.name} />
-                    ) : (
-                      <div className="w-16 h-16 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center font-bold">
-                        <User className="w-8 h-8" />
-                      </div>
-                    )}
-                    <div>
-                      <h4 className="text-lg font-bold">{agent.name}</h4>
-                      <span className={`text-[10px] px-2 py-1 rounded-lg font-black ${agent.verificationStatus === VerificationStatus.VERIFIED ? 'bg-green-100 text-green-600' : 'bg-orange-100 text-orange-600'}`}>
-                        {agent.verificationStatus}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-xs text-[#6C757D] space-y-2 mb-6">
-                    <div><strong>Specialty:</strong> {agent.specialty}</div>
-                    <div><strong>Location:</strong> {agent.location}</div>
-                    <div><strong>Experience:</strong> {agent.experience} years</div>
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  {agent.verificationStatus !== VerificationStatus.VERIFIED && (
-                    <button 
-                      onClick={() => handleVerify(agent.id)}
-                      className="flex-1 py-3 bg-green-500 text-white rounded-xl font-bold text-xs"
-                    >
-                      Approve
-                    </button>
-                  )}
-                  {agent.verificationStatus !== VerificationStatus.REJECTED && (
-                    <button 
-                      onClick={() => handleReject(agent.id)}
-                      className="flex-1 py-3 bg-gray-100 dark:bg-white/10 text-red-500 rounded-xl font-bold text-xs hover:bg-red-500 hover:text-white transition-all"
-                    >
-                      Reject / Suspend
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activeTab === 'audit' && (
-          <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-brand-interactive/10 border border-brand-interactive/20 text-xs text-[#1A1A1A] dark:text-white">
-              Immutable chat transcripts and Paystack escrow payment statuses for dispute resolution. Messages cannot be edited or deleted by clients or specialists.
-            </div>
-            {auditThreads.length > 0 ? (
-              auditThreads.map((thread) => (
+    <LayoutGroup id="admin-ops-v2">
+      <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] text-[#191521] dark:text-white pt-16 lg:pt-24 pb-24 lg:pb-16">
+        {/* Mobile Sticky 5-Tab Bar */}
+        <div className="lg:hidden sticky top-16 z-30 bg-[#FAF8FD]/90 dark:bg-[#0D0C11]/90 backdrop-blur-xl border-b border-[#E7DFF3] dark:border-white/[0.08]">
+          <nav aria-label="Admin sections" className="grid grid-cols-5 max-w-xl mx-auto px-2 py-1.5">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
                 <button
-                  key={thread.id}
+                  key={item.id}
                   type="button"
-                  onClick={() =>
-                    setSelectedAuditTarget({
-                      threadId: thread.id,
-                      customerId: thread.customerId,
-                      customerName: thread.customerName,
-                      customerAvatar: thread.customerAvatar,
-                      agentId: thread.agentId,
-                      agentName: thread.agentName,
-                      agentAvatar: thread.agentAvatar,
-                      serviceId: thread.lastServiceId,
-                      serviceName: thread.lastServiceName,
-                    })
-                  }
-                  className="w-full p-6 rounded-3xl bg-brand-background dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 shadow-md flex items-center justify-between gap-4 text-left cursor-pointer transition-all"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer ${
+                    active ? 'text-brand-primary dark:text-white' : 'text-[#6D667B] dark:text-[#9690A6]'
+                  }`}
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-base text-[#1A1A1A] dark:text-white">
-                        {thread.customerName} &harr; {thread.agentName}
+                  {active && (
+                    <motion.span
+                      layoutId="admin-mobile-tab"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0.5 rounded-xl bg-brand-interactive/[0.12] dark:bg-brand-interactive/25"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center justify-center">
+                    <span className={active ? 'text-brand-interactive dark:text-brand-accent' : ''}>
+                      {item.icon}
+                    </span>
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center tabular-nums">
+                        {item.badge > 9 ? '9+' : item.badge}
                       </span>
-                      {thread.lastBookingStatus && (
-                        <span className="text-[11px] px-2.5 py-0.5 rounded-lg bg-brand-interactive/10 text-brand-interactive font-bold">
-                          {thread.lastBookingStatus}
-                        </span>
-                      )}
-                      {thread.lastBookingPaymentStatus === 'paid' && (
-                        <span className="text-[11px] px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold">
-                          Paid in Escrow
-                        </span>
-                      )}
-                    </div>
-                    {thread.lastServiceName && (
-                      <p className="text-xs font-semibold text-brand-interactive">
-                        Service: {thread.lastServiceName}
-                      </p>
                     )}
-                    <p className="text-xs text-[#6C757D] truncate max-w-2xl">
-                      Latest: {thread.lastMessagePreview}
-                    </p>
-                  </div>
-                  <span className="shrink-0 px-4 py-2 rounded-xl bg-brand-interactive text-white text-xs font-bold">
-                    Inspect Evidence
+                  </span>
+                  <span className="relative z-10 text-[10.5px] font-semibold leading-none">
+                    {item.mobileLabel}
                   </span>
                 </button>
-              ))
-            ) : (
-              <div className="bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] p-14 text-center border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                <MessageSquare className="w-12 h-12 text-brand-interactive/50 mx-auto mb-3" />
-                <h3 className="text-xl font-serif font-bold mb-1">No Recorded Chat Threads Yet</h3>
-                <p className="text-sm text-[#6C757D]">
-                  Conversations between clients and specialists will appear here automatically for audit review.
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 lg:pt-0 flex items-start gap-8">
+          {/* Desktop Sidebar */}
+          <aside className="hidden lg:flex flex-col justify-between sticky top-24 w-64 shrink-0 p-5 rounded-3xl bg-[#160A24] text-white border border-white/10 min-h-[calc(100vh-8rem)]">
+            <div className="space-y-6">
+              <div className="flex items-center gap-3 px-2">
+                <div className="w-10 h-10 rounded-full aspect-square bg-brand-interactive flex items-center justify-center font-bold text-sm">
+                  EB
+                </div>
+                <div className="min-w-0">
+                  <p className="font-bold text-sm truncate">Company Ops</p>
+                  <p className="text-[11px] text-white/60 truncate">
+                    {currentUser?.email || user?.email}
+                  </p>
+                </div>
+              </div>
+
+              <nav className="space-y-1.5">
+                {navItems.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full px-3.5 py-3 rounded-2xl text-sm font-semibold flex items-center justify-between transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-brand-interactive text-white shadow-md'
+                          : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-3">
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </span>
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10.5px] font-bold tabular-nums">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsSignOutModalOpen(true)}
+              className="w-full px-3.5 py-3 rounded-2xl text-sm font-semibold text-rose-300 hover:bg-rose-500/15 flex items-center gap-3 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          </aside>
+
+          {/* Main Workspace */}
+          <main className="flex-1 min-w-0 space-y-7">
+            <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#191521] dark:text-white">
+                  {activeTab === 'pulse'
+                    ? 'Company Live Pulse'
+                    : activeTab === 'support'
+                      ? 'Support Desk'
+                      : activeTab === 'verification'
+                        ? 'Specialist Verification'
+                        : activeTab === 'users'
+                          ? 'All Specialists'
+                          : activeTab === 'broadcast'
+                            ? 'Email Broadcast'
+                            : 'Client & Specialist Chats'}
+                </h1>
+                <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                  Real-time bookings, Paystack escrow, refunds, signups, and customer support.
                 </p>
               </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void loadAdminData(true)}
+                  disabled={refreshing}
+                  className="min-h-[42px] px-4 py-2 rounded-full bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 text-xs font-bold inline-flex items-center gap-2 cursor-pointer active:scale-95 transition-all"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSignOutModalOpen(true)}
+                  className="lg:hidden min-h-[42px] px-4 py-2 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </header>
+
+            {error && (
+              <div className="p-3.5 rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs sm:text-sm flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
             )}
-          </div>
-        )}
 
-        {activeTab === 'analytics' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="p-10 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl">
-              <div className="text-xs font-black text-[#6C757D] mb-4">Total Registered Specialists</div>
-              <div className="text-5xl font-black font-serif text-brand-interactive">{agents.length}</div>
-            </div>
-            <div className="p-10 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl">
-              <div className="text-xs font-black text-[#6C757D] mb-4">Verified Specialists</div>
-              <div className="text-5xl font-black font-serif text-green-500">{verifiedAgents.length}</div>
-            </div>
-            <div className="p-10 bg-brand-background dark:bg-[#1A1A1A] rounded-[2.5rem] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl">
-              <div className="text-xs font-black text-[#6C757D] mb-4">Pending Review</div>
-              <div className="text-5xl font-black font-serif text-orange-500">{pendingAgents.length}</div>
-            </div>
-          </div>
-        )}
-      </main>
+            {/* TAB 1: LIVE PULSE (Stats + Booking Lookup + Chronological Activity Stream) */}
+            {activeTab === 'pulse' && (
+              <div className="space-y-8">
+                {/* Financial & Operations Unboxed Metric Grid */}
+                <section
+                  aria-label="Live company metrics"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-y border-[#E5DCF2] dark:border-white/[0.08]"
+                >
+                  <div>
+                    <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white">
+                      ₦{(stats?.grossPaidNgn || 0).toLocaleString()}
+                    </div>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                      Gross paid volume
+                    </p>
+                  </div>
+                  <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                    <div className="text-xl sm:text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      ₦{(stats?.protectedEscrowNgn || 0).toLocaleString()}
+                    </div>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                      Active in escrow
+                    </p>
+                  </div>
+                  <div className="sm:pl-4 sm:border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                    <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white">
+                      ₦{(stats?.releasedPayoutsNgn || 0).toLocaleString()}
+                    </div>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                      Paid to specialists
+                    </p>
+                  </div>
+                  <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                    <div className="text-xl sm:text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                      ₦{(stats?.refundedNgn || 0).toLocaleString()}
+                    </div>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                      Refunded · ₦{(stats?.pendingRefundsNgn || 0).toLocaleString()} pending
+                    </p>
+                  </div>
+                </section>
 
-      <BookingChatDrawer
-        target={selectedAuditTarget}
-        isOpen={Boolean(selectedAuditTarget)}
-        onClose={() => setSelectedAuditTarget(null)}
-        currentUserId={user?.id || currentUser?.id || ''}
-        currentUserName={currentUser?.name || 'Admin'}
-        currentUserRole="ADMIN"
-        readOnly
-      />
-    </div>
+                {/* Operational Counts */}
+                <section className="grid grid-cols-2 sm:grid-cols-5 gap-4 pb-5 border-b border-[#E5DCF2] dark:border-white/[0.08] text-sm">
+                  <div>
+                    <div className="text-lg font-bold tabular-nums">{stats?.todayBookings || 0}</div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Visits today</div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-bold tabular-nums">
+                      {stats?.pendingBookings || 0} / {stats?.confirmedBookings || 0}
+                    </div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Pending / Confirmed</div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-bold tabular-nums">{stats?.completedBookings || 0}</div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Completed visits</div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-bold tabular-nums">
+                      {stats?.totalCustomers || 0} / {stats?.verifiedSpecialists || 0}
+                    </div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Customers / Verified Pros</div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-bold tabular-nums">
+                      {stats?.totalServices || 0} · {stats?.averageRating || 0} avg
+                    </div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Services &amp; Rating</div>
+                  </div>
+                </section>
+
+                {/* Booking Code & Reference Lookup (EB-XXXXXXXX) */}
+                <section className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <h2 className="text-base font-bold">Booking Lookup (`EB-XXXXXXXX`)</h2>
+                    <div className="relative w-full sm:w-72">
+                      <Search className="w-3.5 h-3.5 text-[#8C859B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={bookingQuery}
+                        onChange={(e) => setBookingQuery(e.target.value)}
+                        placeholder="Search EB-code, name, or ref..."
+                        className="w-full min-h-[40px] pl-9 pr-8 py-1.5 rounded-full bg-white dark:bg-white/[0.05] border border-[#E5DCF2] dark:border-white/10 text-xs font-medium outline-none focus:border-brand-interactive"
+                      />
+                      {bookingQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setBookingQuery('')}
+                          aria-label="Clear search"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8C859B] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                    {matchingBookings.length > 0 ? (
+                      matchingBookings.map((b) => (
+                        <div
+                          key={b.id}
+                          className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold tabular-nums text-brand-interactive">
+                                {b.shortCode}
+                              </span>
+                              <span className="font-bold text-[#191521] dark:text-white truncate">
+                                {b.serviceName}
+                              </span>
+                              <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                · {b.status} · {b.paymentStatus}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                              {b.customerName} with {b.agentName} · {formatHumanDateTime(b.date, b.time)}
+                              {b.paymentReference ? ` · Ref: ${b.paymentReference}` : ''}
+                            </p>
+                          </div>
+                          <div className="font-bold tabular-nums shrink-0">
+                            ₦{b.amountNgn.toLocaleString()}
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="py-8 text-xs text-[#6E677D] text-center">
+                        No bookings matched that search.
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Real-Time Company Activity Feed */}
+                <section className="space-y-3">
+                  <h2 className="text-base font-bold">Live Company Activity</h2>
+                  <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                    {(snapshot?.activity || []).map((item) => (
+                      <div
+                        key={item.id}
+                        className="py-3 flex items-start justify-between gap-3 text-xs sm:text-sm"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span className="w-8 h-8 rounded-full bg-brand-interactive/10 text-brand-interactive flex items-center justify-center shrink-0 mt-0.5">
+                            {item.kind === 'payment' ? (
+                              <CreditCard className="w-3.5 h-3.5" />
+                            ) : item.kind === 'booking' ? (
+                              <Calendar className="w-3.5 h-3.5" />
+                            ) : item.kind === 'review' ? (
+                              <Star className="w-3.5 h-3.5" />
+                            ) : item.kind === 'service' ? (
+                              <Briefcase className="w-3.5 h-3.5" />
+                            ) : item.kind === 'support' ? (
+                              <Headphones className="w-3.5 h-3.5" />
+                            ) : (
+                              <User className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#191521] dark:text-white truncate">
+                              {item.title}
+                            </p>
+                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
+                              {item.detail}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          {typeof item.amountNgn === 'number' && item.amountNgn > 0 && (
+                            <div className="text-xs font-bold tabular-nums">
+                              ₦{item.amountNgn.toLocaleString()}
+                            </div>
+                          )}
+                          <span className="text-[11px] text-[#8C859B]">
+                            {formatChatListTimestamp(item.timestamp)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* TAB 2: SUPPORT DESK INBOX */}
+            {activeTab === 'support' && (
+              <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                {supportThreads.length > 0 ? (
+                  supportThreads.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setSelectedSupportThread(st)}
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left hover:bg-brand-interactive/[0.04] px-2 -mx-2 rounded-2xl transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive font-bold text-sm flex items-center justify-center shrink-0">
+                          {st.userName.slice(0, 1).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm truncate">{st.userName}</span>
+                            <span className="text-[11px] font-semibold text-brand-interactive">
+                              · {st.userRole === 'AGENT' ? 'Specialist' : 'Customer'}
+                            </span>
+                            {st.unreadForAdmin > 0 && (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                                Needs reply
+                              </span>
+                            )}
+                            {st.status === 'resolved' && (
+                              <span className="text-[11px] text-emerald-600 font-semibold">
+                                · Resolved
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
+                            {st.lastMessagePreview}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-xs text-[#8C859B]">
+                        <span>{formatChatListTimestamp(st.lastMessageAt)}</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </div>
+                    </button>
+                  ))
+                ) : (
+                  <div className="py-12 text-center text-sm text-[#5E586B]">
+                    No support conversations yet.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: AGENT VERIFICATION */}
+            {activeTab === 'verification' && (
+              <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                {pendingAgents.length > 0 ? (
+                  pendingAgents.map((agent) => (
+                    <div
+                      key={agent.id}
+                      className="py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center font-bold shrink-0 overflow-hidden">
+                          {agent.image ? (
+                            <img
+                              src={agent.image}
+                              alt={agent.name}
+                              className="w-full h-full rounded-full aspect-square object-cover"
+                            />
+                          ) : (
+                            <User className="w-5 h-5" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-base truncate">{agent.name}</h3>
+                          <p className="text-xs text-brand-interactive font-semibold truncate">
+                            {agent.specialty} · {agent.location}
+                          </p>
+                          {agent.bio && (
+                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] line-clamp-2 mt-1">
+                              {agent.bio}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={processingId === agent.id}
+                          onClick={() => void handleVerify(agent.id)}
+                          className="min-h-[40px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                        >
+                          <CheckCircle className="w-4 h-4" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={processingId === agent.id}
+                          onClick={() => setAgentPendingReject(agent)}
+                          className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>Decline</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-12 text-center text-sm text-[#5E586B]">
+                    All specialist applications have been reviewed.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 4: ALL SPECIALISTS */}
+            {activeTab === 'users' && (
+              <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                {agents.map((agent) => (
+                  <div
+                    key={agent.id}
+                    className="py-4 flex items-center justify-between gap-3 text-sm"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0 overflow-hidden">
+                        {agent.image ? (
+                          <img
+                            src={agent.image}
+                            alt={agent.name}
+                            className="w-full h-full rounded-full aspect-square object-cover"
+                          />
+                        ) : (
+                          <User className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{agent.name}</p>
+                        <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate">
+                          {agent.specialty} · {agent.location}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-xs font-bold shrink-0 ${
+                        agent.verificationStatus === VerificationStatus.VERIFIED
+                          ? 'text-emerald-600'
+                          : agent.verificationStatus === VerificationStatus.PENDING
+                            ? 'text-amber-600'
+                            : 'text-rose-600'
+                      }`}
+                    >
+                      {agent.verificationStatus}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* TAB 5: CHAT AUDIT */}
+            {activeTab === 'audit' && (
+              <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                {auditThreads.length > 0 ? (
+                  auditThreads.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedAuditTarget({
+                          threadId: t.id,
+                          customerId: t.customerId,
+                          customerName: t.customerName,
+                          customerAvatar: t.customerAvatar,
+                          agentId: t.agentId,
+                          agentName: t.agentName,
+                          agentAvatar: t.agentAvatar,
+                          serviceId: t.lastServiceId,
+                          serviceName: t.lastServiceName,
+                        })
+                      }
+                      className="w-full py-4 flex items-center justify-between gap-3 text-left hover:bg-brand-interactive/[0.04] px-2 -mx-2 rounded-2xl cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm truncate">
+                          {t.customerName} &amp; {t.agentName}
+                        </p>
+                        <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
+                          {t.lastServiceName ? `${t.lastServiceName} · ` : ''}
+                          {t.lastMessagePreview}
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#8C859B] shrink-0" />
+                    </button>
+                  ))
+                ) : (
+                  <div className="py-12 text-center text-sm text-[#5E586B]">
+                    No conversations recorded yet.
+                  </div>
+                )}
+              </div>
+            )}
+            {/* TAB 6: EMAIL BROADCAST */}
+            {activeTab === 'broadcast' && (
+              <div className="max-w-2xl space-y-6">
+                <div>
+                  <p className="text-sm font-semibold text-[#191521] dark:text-white mb-2.5">
+                    Audience
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      {
+                        id: 'all' as BroadcastAudience,
+                        label: `All Users (${broadcastRecipients.length})`,
+                      },
+                      {
+                        id: 'customer' as BroadcastAudience,
+                        label: `Customers Only (${broadcastRecipients.filter((r) => r.userType === 'customer').length})`,
+                      },
+                      {
+                        id: 'agent' as BroadcastAudience,
+                        label: `Specialists Only (${broadcastRecipients.filter((r) => r.userType === 'agent').length})`,
+                      },
+                    ].map((opt) => {
+                      const active = broadcastAudience === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBroadcastAudience(opt.id)}
+                          className={`min-h-[42px] px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer active:scale-95 ${
+                            active
+                              ? 'bg-brand-interactive text-white shadow-sm'
+                              : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#C5BFD6] border border-[#E5DCF2] dark:border-white/10'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-[#5E586B] dark:text-[#A09BAE] mb-1.5">
+                      Email Subject *
+                    </label>
+                    <input
+                      type="text"
+                      value={broadcastSubject}
+                      onChange={(e) => setBroadcastSubject(e.target.value)}
+                      placeholder="e.g. Weekend glow slots are open near you"
+                      className="w-full px-4 py-3 rounded-2xl bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-brand-interactive/40"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#5E586B] dark:text-[#A09BAE] mb-1.5">
+                      Headline *
+                    </label>
+                    <input
+                      type="text"
+                      value={broadcastHeading}
+                      onChange={(e) => setBroadcastHeading(e.target.value)}
+                      placeholder="e.g. Book your next beauty session at home"
+                      className="w-full px-4 py-3 rounded-2xl bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-brand-interactive/40"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#5E586B] dark:text-[#A09BAE] mb-1.5">
+                      Message *
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={broadcastMessage}
+                      onChange={(e) => setBroadcastMessage(e.target.value)}
+                      placeholder="Write a warm, clear note to your selected audience..."
+                      className="w-full px-4 py-3 rounded-2xl bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-brand-interactive/40"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-[#5E586B] dark:text-[#A09BAE] mb-1.5">
+                        Button Label
+                      </label>
+                      <input
+                        type="text"
+                        value={broadcastCtaLabel}
+                        onChange={(e) => setBroadcastCtaLabel(e.target.value)}
+                        placeholder="Explore Services"
+                        className="w-full px-4 py-3 rounded-2xl bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-brand-interactive/40"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#5E586B] dark:text-[#A09BAE] mb-1.5">
+                        Button Destination
+                      </label>
+                      <select
+                        value={broadcastCtaPath}
+                        onChange={(e) => setBroadcastCtaPath(e.target.value)}
+                        className="w-full px-4 py-3 rounded-2xl bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-brand-interactive/40"
+                      >
+                        <option value="/services?all=true">Services Catalog (/services?all=true)</option>
+                        <option value="/agents">Verified Specialists (/agents)</option>
+                        <option value="/dashboard">Customer Dashboard (/dashboard)</option>
+                        <option value="/agent/dashboard">Specialist Studio (/agent/dashboard)</option>
+                        <option value="/">Home Page (/)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex items-center justify-between gap-4">
+                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
+                    Ready to send to <span className="font-bold text-[#191521] dark:text-white">{targetRecipients.length}</span> recipient{targetRecipients.length === 1 ? '' : 's'}.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={
+                      sendingBroadcast ||
+                      !broadcastSubject.trim() ||
+                      !broadcastHeading.trim() ||
+                      !broadcastMessage.trim() ||
+                      targetRecipients.length === 0
+                    }
+                    onClick={() => setIsBroadcastConfirmOpen(true)}
+                    className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-45 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer active:scale-95 transition-all"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>
+                      {broadcastProgress
+                        ? `Sending ${broadcastProgress.sent}/${broadcastProgress.total}...`
+                        : 'Send Broadcast'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+
+        {/* Read-Only Chat Audit Drawer */}
+        <BookingChatDrawer
+          target={selectedAuditTarget}
+          isOpen={Boolean(selectedAuditTarget)}
+          onClose={() => setSelectedAuditTarget(null)}
+          currentUserId={user?.id || currentUser?.id || ''}
+          currentUserName={currentUser?.name || 'Admin'}
+          currentUserRole="ADMIN"
+          readOnly
+        />
+
+        {/* Support Inbox Reply Drawer */}
+        <SupportDeskDrawer
+          isOpen={Boolean(selectedSupportThread)}
+          onClose={() => setSelectedSupportThread(null)}
+          userId={user?.id || currentUser?.id}
+          userName="Everything Beauty Support"
+          userRole="ADMIN"
+          adminTargetThread={selectedSupportThread}
+          onAdminThreadUpdated={() => void loadAdminData(false)}
+        />
+
+        {/* Custom Confirmation: Decline Specialist */}
+        <ConfirmActionModal
+          isOpen={Boolean(agentPendingReject)}
+          question="Are you sure you want to decline this specialist?"
+          description={
+            agentPendingReject
+              ? `We will notify ${agentPendingReject.name} that their application was not approved.`
+              : undefined
+          }
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Decline"
+          tone="danger"
+          isLoading={Boolean(processingId)}
+          onClose={() => setAgentPendingReject(null)}
+          onConfirm={() => void handleConfirmReject()}
+        />
+
+        {/* Custom Confirmation: Send Broadcast Email */}
+        <ConfirmActionModal
+          isOpen={isBroadcastConfirmOpen}
+          question={`Are you sure you want to send this email to ${targetRecipients.length} ${
+            broadcastAudience === 'all'
+              ? 'users'
+              : broadcastAudience === 'agent'
+                ? 'specialists'
+                : 'customers'
+          }?`}
+          description={`Subject: "${broadcastSubject.trim()}"`}
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Send Email"
+          tone="brand"
+          isLoading={sendingBroadcast}
+          onClose={() => setIsBroadcastConfirmOpen(false)}
+          onConfirm={() => void handleConfirmSendBroadcast()}
+        />
+
+        {/* Custom Confirmation: Sign Out */}
+        <ConfirmActionModal
+          isOpen={isSignOutModalOpen}
+          question="Are you sure you want to sign out?"
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Sign Out"
+          tone="danger"
+          onClose={() => setIsSignOutModalOpen(false)}
+          onConfirm={() => void handleConfirmLogout()}
+        />
+      </div>
+    </LayoutGroup>
   );
 };
-
-const ChecklistItem: React.FC<{ label: string }> = ({ label }) => (
-  <div className="flex items-center space-x-4 p-4 bg-brand-surface dark:bg-[#0D0D0D] rounded-2xl border border-[#E9ECEF] dark:border-[#2D2D2D]">
-    <div className="w-5 h-5 rounded-lg bg-green-500/10 text-green-500 flex items-center justify-center flex-shrink-0">
-      <CheckCircle className="w-3.5 h-3.5" />
-    </div>
-    <span className="text-xs font-bold">{label}</span>
-  </div>
-);
 
 export default AdminDashboard;

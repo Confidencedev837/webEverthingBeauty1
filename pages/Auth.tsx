@@ -74,6 +74,7 @@ const Auth: React.FC = () => {
   const { user, profile, loading: authLoading, signIn, signInWithGoogle, signInWithGoogleIdToken, signUp, completeProfile } = useAuth();
   const googleBtnOverlayRef = useRef<HTMLDivElement | null>(null);
   const userTypeRef = useRef<'customer' | 'agent'>('customer');
+  const acceptedTermsRef = useRef(false);
   const authSubmittingRef = useRef(false);
   const hasNavigatedRef = useRef(false);
   const navigate = useNavigate();
@@ -93,6 +94,8 @@ const Auth: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsErrorFlash, setTermsErrorFlash] = useState(false);
 
   const isLogin = view === 'login';
   const [fullName, setFullName] = useState('');
@@ -127,7 +130,7 @@ const Auth: React.FC = () => {
     const pending = queryRedirect || storedRedirect;
 
     if (normalized === 'admin') {
-      return '/admin/dashboard';
+      return pending || '/admin/dashboard';
     }
     if (normalized === 'agent') {
       if (pending && !pending.startsWith('/book')) {
@@ -163,6 +166,20 @@ const Auth: React.FC = () => {
   }, [userType]);
 
   useEffect(() => {
+    acceptedTermsRef.current = acceptedTerms;
+    if (acceptedTerms) {
+      setTermsErrorFlash(false);
+    }
+  }, [acceptedTerms]);
+
+  const requireTermsAcceptance = (): boolean => {
+    if (acceptedTermsRef.current) return true;
+    setTermsErrorFlash(true);
+    setErrorMsg('Please agree to the Terms of Service and Privacy Policy to continue.');
+    return false;
+  };
+
+  useEffect(() => {
     const clientId =
       (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) ||
       '227620297415-39hj5pd3k35m05posl97l3c0cgjua945.apps.googleusercontent.com';
@@ -182,6 +199,12 @@ const Auth: React.FC = () => {
         client_id: clientId,
         callback: async (response: { credential?: string }) => {
           if (!response?.credential) return;
+          if (!acceptedTermsRef.current) {
+            setTermsErrorFlash(true);
+            setErrorMsg('Please agree to the Terms of Service and Privacy Policy to continue.');
+            return;
+          }
+          localStorage.setItem('eb_pending_terms_consent', '1');
           setErrorMsg(null);
           setGoogleLoading(true);
           try {
@@ -213,6 +236,8 @@ const Auth: React.FC = () => {
   }, [isLogin, agentStep, signInWithGoogleIdToken]);
 
   const handleGoogleAuth = async () => {
+    if (!requireTermsAcceptance()) return;
+    localStorage.setItem('eb_pending_terms_consent', '1');
     setErrorMsg(null);
     setGoogleLoading(true);
     try {
@@ -250,6 +275,7 @@ const Auth: React.FC = () => {
 
   const handleAgentStep1Continue = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireTermsAcceptance()) return;
     if (validateAgentStep1()) {
       setAgentStep(2);
     }
@@ -258,6 +284,8 @@ const Auth: React.FC = () => {
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (!requireTermsAcceptance()) return;
 
     if (!isLogin && userType === 'agent' && agentStep === 1) {
       if (validateAgentStep1()) {
@@ -358,6 +386,7 @@ const Auth: React.FC = () => {
   // Step-wise Onboarding Submission for Google Users
   const handleCompleteOnboarding = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireTermsAcceptance()) return;
     if (!fullName.trim()) {
       setErrorMsg('Please enter your full name.');
       return;
@@ -449,7 +478,7 @@ const Auth: React.FC = () => {
     setErrorMsg(null);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
-        redirectTo: `${getPublicAppOrigin()}/#/reset-password`,
+        redirectTo: `${getPublicAppOrigin()}/reset-password`,
       });
       if (error) {
         setErrorMsg(humanizeError(error, 'Failed to send password reset email.'));
@@ -655,19 +684,17 @@ const Auth: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div
                         onClick={() => setUserType('customer')}
-                        className={`tactile-3d p-4 rounded-2xl border-2 transition-all cursor-pointer ${
-                          userType === 'customer'
-                            ? 'bg-brand-interactive/10 dark:bg-brand-interactive/20 border-brand-interactive shadow-md'
-                            : 'bg-brand-surface/40 dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
-                        }`}
+                        className={`tactile-3d p-4 rounded-2xl border-2 transition-all cursor-pointer ${userType === 'customer'
+                          ? 'bg-brand-interactive/10 dark:bg-brand-interactive/20 border-brand-interactive shadow-md'
+                          : 'bg-brand-surface/40 dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
+                          }`}
                       >
                         <div className="flex items-center space-x-3 mb-1.5">
                           <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                              userType === 'customer'
-                                ? 'bg-brand-interactive text-white'
-                                : 'bg-black/5 dark:bg-white/5 text-[#6C757D]'
-                            }`}
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${userType === 'customer'
+                              ? 'bg-brand-interactive text-white'
+                              : 'bg-black/5 dark:bg-white/5 text-[#6C757D]'
+                              }`}
                           >
                             <UserIcon className="w-4 h-4" />
                           </div>
@@ -683,19 +710,17 @@ const Auth: React.FC = () => {
 
                       <div
                         onClick={() => setUserType('agent')}
-                        className={`tactile-3d p-4 rounded-2xl border-2 transition-all cursor-pointer ${
-                          userType === 'agent'
-                            ? 'bg-brand-interactive/10 dark:bg-brand-interactive/20 border-brand-interactive shadow-md'
-                            : 'bg-brand-surface/40 dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
-                        }`}
+                        className={`tactile-3d p-4 rounded-2xl border-2 transition-all cursor-pointer ${userType === 'agent'
+                          ? 'bg-brand-interactive/10 dark:bg-brand-interactive/20 border-brand-interactive shadow-md'
+                          : 'bg-brand-surface/40 dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
+                          }`}
                       >
                         <div className="flex items-center space-x-3 mb-1.5">
                           <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                              userType === 'agent'
-                                ? 'bg-brand-interactive text-white'
-                                : 'bg-black/5 dark:bg-white/5 text-[#6C757D]'
-                            }`}
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${userType === 'agent'
+                              ? 'bg-brand-interactive text-white'
+                              : 'bg-black/5 dark:bg-white/5 text-[#6C757D]'
+                              }`}
                           >
                             <Briefcase className="w-4 h-4" />
                           </div>
@@ -859,15 +884,71 @@ const Auth: React.FC = () => {
                     </motion.div>
                   )}
 
+                  {/* Completion Terms Consent (covers Google users finishing onboarding) */}
+                  <label
+                    className={`flex items-start gap-2.5 px-3 py-2.5 rounded-2xl cursor-pointer select-none transition-colors border ${termsErrorFlash && !acceptedTerms
+                      ? 'border-amber-500 bg-amber-500/10'
+                      : 'border-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
+                      }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (e.target.checked && errorMsg?.includes('Terms of Service')) {
+                          setErrorMsg(null);
+                        }
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded border-[#CFC2E2] dark:border-white/25 text-brand-interactive focus:ring-brand-interactive cursor-pointer shrink-0"
+                    />
+                    <span className="text-xs text-[#5E566B] dark:text-[#A9A2B8] leading-snug">
+                      I agree to the{' '}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-semibold text-brand-interactive hover:underline"
+                      >
+                        Terms of Service
+                      </a>{' '}
+                      and{' '}
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-semibold text-brand-interactive hover:underline"
+                      >
+                        Privacy Policy
+                      </a>
+                      {userType === 'agent' && (
+                        <>
+                          {' '}and{' '}
+                          <a
+                            href="/partner-agreement"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-semibold text-brand-interactive hover:underline"
+                          >
+                            Partner Agreement
+                          </a>
+                        </>
+                      )}
+                      .
+                    </span>
+                  </label>
+
                   {/* Completion Submit Button */}
                   <button
                     type="submit"
                     disabled={loading}
-                    className={`tactile-3d relative overflow-hidden w-full py-4 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${
-                      submitSuccess
-                        ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
-                        : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
-                    }`}
+                    className={`tactile-3d relative overflow-hidden w-full py-4 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${submitSuccess
+                      ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
+                      : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
+                      }`}
                   >
                     {loading && !submitSuccess && (
                       <div
@@ -919,19 +1000,19 @@ const Auth: React.FC = () => {
                     {isLogin
                       ? 'Welcome Back'
                       : userType === 'agent'
-                      ? agentStep === 1
-                        ? 'Join Nigeria’s Elite Specialists'
-                        : 'Your Specialist Profile'
-                      : 'Experience Doorstep Beauty'}
+                        ? agentStep === 1
+                          ? 'Join Nigeria’s Elite Specialists'
+                          : 'Your Specialist Profile'
+                        : 'Experience Doorstep Beauty'}
                   </h2>
                   <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] font-medium max-w-sm mx-auto leading-relaxed">
                     {isLogin
                       ? 'Continue to your appointments, favorite artists, and saved looks.'
                       : userType === 'agent'
-                      ? agentStep === 1
-                        ? 'Step 1 of 2: Create your specialist login and WhatsApp contact.'
-                        : 'Step 2 of 2: Tell clients about your craft, location, and coverage.'
-                      : 'Book verified beauty specialists delivered straight to your home or studio across Nigeria.'}
+                        ? agentStep === 1
+                          ? 'Step 1 of 2: Create your specialist login and WhatsApp contact.'
+                          : 'Step 2 of 2: Tell clients about your craft, location, and coverage.'
+                        : 'Book verified beauty specialists delivered straight to your home or studio across Nigeria.'}
                   </p>
                 </div>
 
@@ -946,9 +1027,8 @@ const Auth: React.FC = () => {
                 {!isLogin && (
                   <div className="relative flex p-1.5 bg-brand-surface dark:bg-[#1A1A1A] rounded-2xl shadow-inner border border-[#E9ECEF] dark:border-[#2D2D2D] mb-5">
                     <div
-                      className={`absolute inset-1.5 w-[calc(50%-6px)] bg-brand-interactive rounded-xl transition-all duration-300 shadow-md ${
-                        userType === 'agent' ? 'translate-x-full' : ''
-                      }`}
+                      className={`absolute inset-1.5 w-[calc(50%-6px)] bg-brand-interactive rounded-xl transition-all duration-300 shadow-md ${userType === 'agent' ? 'translate-x-full' : ''
+                        }`}
                     />
                     <button
                       type="button"
@@ -957,9 +1037,8 @@ const Auth: React.FC = () => {
                         setAgentStep(1);
                         setErrorMsg(null);
                       }}
-                      className={`relative z-10 flex-1 flex items-center justify-center space-x-2 py-3 rounded-xl transition-colors font-bold text-xs sm:text-sm cursor-pointer ${
-                        userType === 'customer' ? 'text-white' : 'text-[#6C757D]'
-                      }`}
+                      className={`relative z-10 flex-1 flex items-center justify-center space-x-2 py-3 rounded-xl transition-colors font-bold text-xs sm:text-sm cursor-pointer ${userType === 'customer' ? 'text-white' : 'text-[#6C757D]'
+                        }`}
                     >
                       <UserIcon className="w-4 h-4" />
                       <span>Customer</span>
@@ -970,14 +1049,72 @@ const Auth: React.FC = () => {
                         setUserType('agent');
                         setErrorMsg(null);
                       }}
-                      className={`relative z-10 flex-1 flex items-center justify-center space-x-2 py-3 rounded-xl transition-colors font-bold text-xs sm:text-sm cursor-pointer ${
-                        userType === 'agent' ? 'text-white' : 'text-[#6C757D]'
-                      }`}
+                      className={`relative z-10 flex-1 flex items-center justify-center space-x-2 py-3 rounded-xl transition-colors font-bold text-xs sm:text-sm cursor-pointer ${userType === 'agent' ? 'text-white' : 'text-[#6C757D]'
+                        }`}
                     >
                       <Briefcase className="w-4 h-4" />
                       <span>Beauty Agent</span>
                     </button>
                   </div>
+                )}
+
+                {/* Clean Big-Company Terms & Privacy Consent (required for Google & Email) */}
+                {(isLogin || (!isLogin && agentStep === 1)) && (
+                  <label
+                    className={`mb-4 flex items-start gap-2.5 px-3 py-2.5 rounded-2xl cursor-pointer select-none transition-colors border ${termsErrorFlash && !acceptedTerms
+                      ? 'border-amber-500 bg-amber-500/10'
+                      : 'border-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
+                      }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (e.target.checked && errorMsg?.includes('Terms of Service')) {
+                          setErrorMsg(null);
+                        }
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded border-[#CFC2E2] dark:border-white/25 text-brand-interactive focus:ring-brand-interactive cursor-pointer shrink-0"
+                    />
+                    <span className="text-xs text-[#5E566B] dark:text-[#A9A2B8] leading-snug">
+                      I agree to the{' '}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-semibold text-brand-interactive hover:underline"
+                      >
+                        Terms of Service
+                      </a>{' '}
+                      and{' '}
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-semibold text-brand-interactive hover:underline"
+                      >
+                        Privacy Policy
+                      </a>
+                      {!isLogin && userType === 'agent' && (
+                        <>
+                          {' '}and{' '}
+                          <a
+                            href="/partner-agreement"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-semibold text-brand-interactive hover:underline"
+                          >
+                            Partner Agreement
+                          </a>
+                        </>
+                      )}
+                      .
+                    </span>
+                  </label>
                 )}
 
                 {/* Google Sign In Button (Shown on Login and on Step 1 of Signup) */}
@@ -988,7 +1125,8 @@ const Auth: React.FC = () => {
                         type="button"
                         onClick={handleGoogleAuth}
                         disabled={googleLoading}
-                        className="tactile-3d w-full py-3.5 sm:py-4 px-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 text-[#1A1A1A] dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-3 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-70"
+                        className={`tactile-3d w-full py-3.5 sm:py-4 px-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 text-[#1A1A1A] dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-3 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-70 ${!acceptedTerms ? 'opacity-80' : ''
+                          }`}
                       >
                         {googleLoading ? (
                           <div className="w-5 h-5 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
@@ -999,8 +1137,8 @@ const Auth: React.FC = () => {
                               {isLogin
                                 ? 'Sign in with Google'
                                 : userType === 'agent'
-                                ? 'Join as Agent with Google'
-                                : 'Sign up with Google'}
+                                  ? 'Join as Agent with Google'
+                                  : 'Sign up with Google'}
                             </span>
                           </>
                         )}
@@ -1008,7 +1146,8 @@ const Auth: React.FC = () => {
                       <div
                         ref={googleBtnOverlayRef}
                         aria-hidden="true"
-                        className="absolute inset-0 opacity-0 overflow-hidden flex items-center justify-center cursor-pointer"
+                        className={`absolute inset-0 opacity-0 overflow-hidden flex items-center justify-center ${acceptedTerms ? 'cursor-pointer' : 'pointer-events-none'
+                          }`}
                       />
                     </div>
 
@@ -1352,11 +1491,10 @@ const Auth: React.FC = () => {
                       <button
                         type="submit"
                         disabled={loading}
-                        className={`tactile-3d relative overflow-hidden flex-1 py-4 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${
-                          submitSuccess
-                            ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
-                            : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
-                        }`}
+                        className={`tactile-3d relative overflow-hidden flex-1 py-4 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${submitSuccess
+                          ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
+                          : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
+                          }`}
                       >
                         {loading && !submitSuccess && (
                           <div
@@ -1379,8 +1517,8 @@ const Auth: React.FC = () => {
                               {isLogin
                                 ? 'Welcome Back!'
                                 : userType === 'agent'
-                                ? 'Agent Account Ready!'
-                                : 'Account Created!'}
+                                  ? 'Agent Account Ready!'
+                                  : 'Account Created!'}
                             </span>
                           </motion.div>
                         ) : loading ? (
@@ -1396,8 +1534,8 @@ const Auth: React.FC = () => {
                               {isLogin
                                 ? 'Sign In Now'
                                 : userType === 'agent'
-                                ? 'Complete Specialist Registration'
-                                : 'Create My Account'}
+                                  ? 'Complete Specialist Registration'
+                                  : 'Create My Account'}
                             </span>
                             <ArrowRight className="w-5 h-5" />
                           </>

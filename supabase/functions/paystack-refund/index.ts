@@ -196,7 +196,7 @@ serve(async (req: Request) => {
               sender_role: "AGENT",
               sender_name: "Everything Beauty Escrow",
               message_type: "system",
-              message: `Booking declined. Full escrow refund of NGN ${refundNgn} is unlocked in the client's dashboard for instant NIBSS bank transfer (including OPay, PalmPay, Kuda, or any Nigerian bank).`,
+              message: `Booking declined. Your full refund of NGN ${refundNgn} is ready in your dashboard for instant bank transfer (including OPay, PalmPay, Kuda, or any Nigerian bank).`,
               client_message_id: `refund_unlocked_${booking.id}`,
             },
             { onConflict: "sender_id,client_message_id", ignoreDuplicates: true }
@@ -281,9 +281,7 @@ serve(async (req: Request) => {
         return new Response(
           JSON.stringify({
             success: false,
-            error:
-              recipientJson?.message ||
-              "Could not verify that 10-digit account number with your bank. Please double-check it.",
+            error: "Could not verify that 10-digit account number with your bank. Please double-check it.",
           }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );

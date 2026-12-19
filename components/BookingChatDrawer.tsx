@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import {
+  ArrowLeft,
   X,
   Send,
-  ShieldCheck,
-  Lock,
   Clock,
   Calendar,
   Check,
@@ -14,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   ArrowUpRight,
+  MessageCircle,
 } from 'lucide-react';
 import { Booking, BookingMessage, ChatContextTarget } from '../types';
 import {
@@ -22,6 +22,11 @@ import {
   subscribeToChatThread,
   markChatThreadRead,
 } from '../services/supabaseService';
+import { humanizeError } from '../services/errorFormatter';
+import {
+  formatHumanDateTime,
+  formatChatDayDivider,
+} from '../services/dateFormatter';
 
 interface BookingChatDrawerProps {
   /** Backwards-compatible prop when opened directly from a Booking card */
@@ -33,7 +38,7 @@ interface BookingChatDrawerProps {
   currentUserId: string;
   currentUserName: string;
   currentUserRole: 'CUSTOMER' | 'AGENT' | 'ADMIN';
-  /** Read-only evidence audit mode for Admin dispute resolution */
+  /** Read-only mode for Admin review */
   readOnly?: boolean;
 }
 
@@ -45,6 +50,16 @@ interface QueuedOutboxItem {
 }
 
 const OUTBOX_STORAGE_PREFIX = 'eb_chat_outbox_v1_';
+
+const triggerHaptic = (ms = 10) => {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore browser haptic blocks
+    }
+  }
+};
 
 function readOutbox(key: string): QueuedOutboxItem[] {
   if (!key || typeof window === 'undefined') return [];
@@ -71,7 +86,7 @@ function writeOutbox(key: string, items: QueuedOutboxItem[]): void {
   }
 }
 
-/** Detects raw 10-digit NUBAN account numbers or off-platform payment requests for inline escrow warning. */
+/** Detects raw 10-digit account numbers or off-platform payment requests for a gentle safety hint. */
 function containsOffPlatformPaymentHint(text: string): boolean {
   if (!text) return false;
   if (/\b\d{10}\b/.test(text)) return true;
@@ -81,9 +96,9 @@ function containsOffPlatformPaymentHint(text: string): boolean {
 }
 
 const PRE_BOOKING_PROMPTS = [
-  'Hi, are you available for an appointment this week?',
-  'Do I need to provide hair extensions or products?',
-  'Can you travel to my area for a home session?',
+  'Hi! Can I send you a photo of the exact look I want?',
+  'Do I need to prep or have anything ready before you come?',
+  'Can we tweak the style or length a little bit?',
 ] as const;
 
 const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
@@ -96,6 +111,8 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
   currentUserRole,
   readOnly = false,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+
   const resolvedContext = useMemo(() => {
     if (target) {
       const b = target.booking;
@@ -171,9 +188,24 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToBottom = useCallback((instant = false) => {
+    messagesEndRef.current?.scrollIntoView({ behavior: instant ? 'auto' : 'smooth' });
   }, []);
+
+  // Lock background scroll & support Escape to close
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
 
   const syncOutbox = useCallback(
     (updater: (prev: QueuedOutboxItem[]) => QueuedOutboxItem[]) => {
@@ -210,7 +242,6 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
 
         setServerMessages(res.messages);
 
-        // Prune any outbox item that has now been confirmed in serverMessages
         const confirmedClientIds = new Set(
           res.messages
             .map((m) => m.clientMessageId)
@@ -224,7 +255,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
       } catch (err: unknown) {
         if (!isBackground) {
           setError(
-            err instanceof Error ? err.message : 'Failed to load conversation history.'
+            humanizeError(err, 'We could not load your messages right now. Please tap refresh.')
           );
         }
       } finally {
@@ -240,7 +271,6 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
       setOutbox(readOutbox(outboxKey));
       void loadMessages(false);
 
-      // Fallback background sync every 6 seconds alongside instant Realtime subscription
       const pollTimer = setInterval(() => {
         void loadMessages(true);
       }, 6000);
@@ -255,7 +285,6 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     }
   }, [isOpen, outboxKey]);
 
-  // Live Supabase Realtime subscription on chat_messages for instant bidirectional delivery & read receipts
   useEffect(() => {
     if (!isOpen || !threadId) return;
 
@@ -290,7 +319,6 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     return unsubscribe;
   }, [isOpen, threadId, currentUserId, readOnly, syncOutbox]);
 
-  // Merge confirmed server messages with any still-sending / failed local outbox items so zero messages vanish
   const combinedMessages = useMemo<BookingMessage[]>(() => {
     const confirmedClientIds = new Set(
       serverMessages
@@ -335,7 +363,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
   ]);
 
   useEffect(() => {
-    scrollToBottom();
+    scrollToBottom(false);
   }, [combinedMessages.length, scrollToBottom]);
 
   const dispatchMessageItem = async (item: QueuedOutboxItem) => {
@@ -392,7 +420,10 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
         )
       );
       setError(
-        res.error || 'Message could not reach the server. Tap Retry on your message to resend.'
+        humanizeError(
+          res.error,
+          'Your message could not be sent right now. Tap retry on your message.'
+        )
       );
     }
   };
@@ -402,10 +433,11 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     if (!resolvedContext || !clean || readOnly) return;
 
     if (!resolvedContext.customerId || !resolvedContext.agentId) {
-      setError('Participant details are incomplete. Please refresh and try again.');
+      setError('Chat details are still loading. Please refresh and try again.');
       return;
     }
 
+    triggerHaptic(10);
     const clientMessageId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     const newItem: QueuedOutboxItem = {
       clientMessageId,
@@ -426,6 +458,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
 
   const handleRetryItem = async (clientMessageId?: string) => {
     if (!clientMessageId) return;
+    triggerHaptic(12);
     const found = outbox.find((item) => item.clientMessageId === clientMessageId);
     if (!found) return;
     syncOutbox((prev) =>
@@ -436,340 +469,371 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     await dispatchMessageItem({ ...found, failed: false });
   };
 
-  if (!isOpen || !resolvedContext) return null;
-
   const isAdminAudit = readOnly || currentUserRole === 'ADMIN';
-  const counterpartName = isAdminAudit
-    ? `${resolvedContext.customerName} & ${resolvedContext.agentName}`
-    : currentUserRole === 'AGENT'
-      ? resolvedContext.customerName
-      : resolvedContext.agentName;
-  const counterpartAvatar =
-    currentUserRole === 'AGENT'
+  const counterpartName = resolvedContext
+    ? isAdminAudit
+      ? `${resolvedContext.customerName} & ${resolvedContext.agentName}`
+      : currentUserRole === 'AGENT'
+        ? resolvedContext.customerName
+        : resolvedContext.agentName
+    : 'Messages';
+  const counterpartAvatar = resolvedContext
+    ? currentUserRole === 'AGENT'
       ? resolvedContext.customerAvatar
-      : resolvedContext.agentAvatar;
+      : resolvedContext.agentAvatar
+    : '';
 
-  const isPreBookingInquiry = !resolvedContext.bookingId;
+  const isPreBookingInquiry = Boolean(resolvedContext && !resolvedContext.bookingId);
   const showOffPlatformHint = containsOffPlatformPaymentHint(inputText);
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm"
-        />
-
-        {/* Drawer Container */}
-        <motion.aside
-          initial={{ x: '100%' }}
-          animate={{ x: 0 }}
-          exit={{ x: '100%' }}
-          transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-          className="relative w-full max-w-lg h-full bg-brand-background dark:bg-[#121212] border-l border-[#E9ECEF] dark:border-[#2D2D2D] shadow-2xl flex flex-col z-10"
+      {isOpen && resolvedContext && (
+        <div
+          key="whatsapp-chat-drawer"
+          className="fixed inset-0 z-[80] flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Chat with ${counterpartName}`}
         >
-          {/* Header — Strictly circular avatar ring */}
-          <div className="p-4 sm:p-5 border-b border-[#E9ECEF] dark:border-[#2D2D2D] bg-brand-surface dark:bg-[#161616] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {counterpartAvatar ? (
-                <img
-                  src={counterpartAvatar}
-                  alt={counterpartName}
-                  className="w-11 h-11 rounded-full aspect-square object-cover border-2 border-brand-interactive/25 shrink-0"
-                />
-              ) : (
-                <div className="w-11 h-11 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive font-bold text-base flex items-center justify-center shrink-0">
-                  {counterpartName ? counterpartName.charAt(0).toUpperCase() : 'S'}
-                </div>
-              )}
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
+          />
 
-              <div className="min-w-0">
-                <h3 className="font-serif font-bold text-base sm:text-lg text-[#1A1A1A] dark:text-white leading-tight truncate">
-                  {counterpartName || 'Conversation'}
-                </h3>
-                <div className="flex items-center flex-wrap gap-1.5 text-xs text-[#6C757D] dark:text-[#A0A0A0] font-medium mt-0.5">
-                  {resolvedContext.serviceName && (
-                    <span className="text-brand-interactive font-semibold truncate max-w-[175px]">
-                      {resolvedContext.serviceName}
-                    </span>
-                  )}
-                  {resolvedContext.bookingStatus ? (
-                    <>
-                      {resolvedContext.serviceName && <span>·</span>}
-                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-brand-interactive/10 text-brand-interactive font-bold">
-                        {resolvedContext.bookingStatus}
-                      </span>
-                    </>
+          {/* Responsive WhatsApp-style Panel (Full-screen on phone, sleek side pane on desktop) */}
+          <motion.aside
+            initial={prefersReducedMotion ? { opacity: 1 } : { x: '100%' }}
+            animate={{ x: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { x: '100%' }}
+            transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+            className="relative w-full sm:max-w-md md:max-w-[460px] h-[100dvh] sm:h-full bg-[#EFEAE2] dark:bg-[#0B141A] sm:border-l border-black/10 dark:border-white/10 shadow-2xl flex flex-col z-10 overflow-hidden"
+          >
+            {/* 1. WhatsApp-Style Top Header */}
+            <header className="px-3 sm:px-4 py-2.5 sm:py-3 bg-white dark:bg-[#202C33] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onClose();
+                  }}
+                  aria-label="Back"
+                  className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#3B4A54] dark:text-[#D1D7DB] flex items-center justify-center shrink-0 transition-colors active:scale-90 cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+
+                {/* Strictly circular avatar */}
+                <div className="relative w-10 h-10 rounded-full aspect-square shrink-0">
+                  {counterpartAvatar ? (
+                    <img
+                      src={counterpartAvatar}
+                      alt={counterpartName}
+                      className="w-full h-full rounded-full aspect-square object-cover"
+                    />
                   ) : (
-                    <>
-                      {resolvedContext.serviceName && <span>·</span>}
-                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-brand-interactive/10 text-brand-interactive font-semibold">
-                        Inquiry thread
-                      </span>
-                    </>
+                    <div className="w-full h-full rounded-full aspect-square bg-brand-interactive text-white font-bold text-sm flex items-center justify-center">
+                      {counterpartName ? counterpartName.charAt(0).toUpperCase() : 'S'}
+                    </div>
                   )}
-                  {resolvedContext.paymentStatus === 'paid' && (
-                    <span className="text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 font-semibold">
-                      Paid in Escrow
-                    </span>
-                  )}
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202C33]"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <h3 className="font-bold text-[15px] sm:text-base text-[#111B21] dark:text-[#E9EDEF] leading-tight truncate">
+                    {counterpartName}
+                  </h3>
+                  <p className="text-[11.5px] text-[#667781] dark:text-[#8696A0] truncate mt-0.5">
+                    {resolvedContext.serviceName
+                      ? resolvedContext.serviceName
+                      : resolvedContext.bookingId
+                        ? formatHumanDateTime(resolvedContext.date, resolvedContext.time)
+                        : 'Verified specialist'}
+                  </p>
                 </div>
               </div>
-            </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => void loadMessages(false)}
-                title="Refresh conversation"
-                aria-label="Refresh conversation"
-                className="w-10 h-10 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 text-[#6C757D] hover:text-brand-interactive flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close chat"
-                className="w-10 h-10 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 text-[#6C757D] hover:text-[#1A1A1A] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    void loadMessages(false);
+                  }}
+                  title="Refresh messages"
+                  aria-label="Refresh messages"
+                  className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#AEBAC1] flex items-center justify-center transition-colors active:scale-90 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close chat"
+                  className="hidden sm:flex w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#AEBAC1] items-center justify-center transition-colors active:scale-90 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </header>
 
-          {/* Context Bar: Booking Date/Time OR Pre-Booking Conversion Strip */}
-          {resolvedContext.bookingId ? (
-            <div className="px-5 py-2.5 bg-brand-interactive/5 border-b border-brand-interactive/10 flex items-center justify-between text-xs text-[#6C757D] dark:text-[#A0A0A0]">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-brand-interactive" />
-                  <span>{resolvedContext.date || 'Scheduled'}</span>
+            {/* 2. Subtle Context Strip (Appointment Date OR Quick Book Action) */}
+            {resolvedContext.bookingId ? (
+              <div className="px-4 py-2 bg-white/80 dark:bg-[#182229]/90 backdrop-blur-sm border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs text-[#54656F] dark:text-[#AEBAC1] shrink-0">
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                  <span className="truncate">
+                    {formatHumanDateTime(resolvedContext.date, resolvedContext.time)}
+                  </span>
                 </span>
-                {resolvedContext.time && (
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-brand-interactive" />
-                    <span>{resolvedContext.time}</span>
+                {typeof resolvedContext.price === 'number' && resolvedContext.price > 0 && (
+                  <span className="font-bold text-[#111B21] dark:text-white tabular-nums shrink-0 ml-2">
+                    ₦{resolvedContext.price.toLocaleString()}
                   </span>
                 )}
               </div>
-              {typeof resolvedContext.price === 'number' && resolvedContext.price > 0 && (
-                <span className="font-bold text-brand-primary dark:text-white tabular-nums">
-                  ₦{resolvedContext.price.toLocaleString()}
-                </span>
-              )}
-            </div>
-          ) : (
-            currentUserRole === 'CUSTOMER' &&
-            resolvedContext.serviceId && (
-              <div className="px-5 py-2.5 bg-brand-interactive/[0.06] border-b border-brand-interactive/12 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#1A1A1A] dark:text-white truncate">
-                    Ready to lock in your slot?
-                  </p>
-                  {typeof resolvedContext.price === 'number' && resolvedContext.price > 0 && (
-                    <p className="text-[11px] text-[#6C757D] dark:text-[#A0A0A0] tabular-nums">
-                      Service starts at ₦{resolvedContext.price.toLocaleString()}
+            ) : (
+              currentUserRole === 'CUSTOMER' &&
+              resolvedContext.serviceId && (
+                <div className="px-4 py-2 bg-white/85 dark:bg-[#182229]/95 backdrop-blur-sm border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#111B21] dark:text-white truncate">
+                      {resolvedContext.serviceName || 'Ready to book?'}
                     </p>
+                    {typeof resolvedContext.price === 'number' && resolvedContext.price > 0 && (
+                      <p className="text-[11px] text-[#667781] dark:text-[#8696A0] tabular-nums">
+                        From ₦{resolvedContext.price.toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+                  <Link
+                    to={`/book/${resolvedContext.serviceId}`}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      onClose();
+                    }}
+                    className="shrink-0 min-h-[36px] px-4 py-1.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center gap-1 transition-all active:scale-95"
+                  >
+                    <span>Book Now</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              )
+            )}
+
+            {/* 3. WhatsApp-Style Messages Stream */}
+            <div
+              data-lenis-prevent
+              className="flex-1 px-3 sm:px-4 py-4 overflow-y-auto overscroll-contain space-y-1.5 relative"
+              style={{
+                backgroundImage:
+                  'radial-gradient(rgba(108, 53, 166, 0.05) 1px, transparent 1px)',
+                backgroundSize: '20px 20px',
+              }}
+            >
+              {loading && combinedMessages.length === 0 ? (
+                <div className="h-full flex items-center justify-center">
+                  <div className="w-7 h-7 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
+                </div>
+              ) : combinedMessages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-5">
+                  <div className="w-12 h-12 rounded-full aspect-square bg-white dark:bg-[#202C33] text-brand-interactive shadow-sm flex items-center justify-center mb-3">
+                    <MessageCircle className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-bold text-[15px] text-[#111B21] dark:text-[#E9EDEF] mb-1">
+                    {isPreBookingInquiry
+                      ? `Say hello to ${resolvedContext.agentName}`
+                      : `Message ${counterpartName}`}
+                  </h4>
+                  <p className="text-xs text-[#667781] dark:text-[#8696A0] max-w-xs leading-relaxed">
+                    {isPreBookingInquiry
+                      ? 'Ask about styling details, hair or product prep, or open time slots before you book.'
+                      : 'Share arrival notes, gate access codes, or styling preferences directly here.'}
+                  </p>
+
+                  {isPreBookingInquiry && currentUserRole === 'CUSTOMER' && !isAdminAudit && (
+                    <div className="mt-5 w-full max-w-xs space-y-2">
+                      {PRE_BOOKING_PROMPTS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => void handleSendText(prompt)}
+                          className="w-full text-left px-4 py-2.5 rounded-full bg-white dark:bg-[#202C33] hover:bg-brand-interactive/10 text-xs font-medium text-[#111B21] dark:text-[#E9EDEF] shadow-sm transition-all active:scale-[0.98] cursor-pointer"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
-                <Link
-                  to={`/book/${resolvedContext.serviceId}`}
-                  onClick={onClose}
-                  className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <span>Book Now</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-            )
-          )}
+              ) : (
+                combinedMessages.map((msg, idx) => {
+                  const currentDayLabel = formatChatDayDivider(msg.createdAt);
+                  const prevDayLabel =
+                    idx > 0 ? formatChatDayDivider(combinedMessages[idx - 1].createdAt) : '';
+                  const showDayDivider = currentDayLabel && currentDayLabel !== prevDayLabel;
 
-          {/* Permanent Evidence Notice */}
-          <div className="px-4 py-2.5 mx-4 mt-3 bg-amber-500/10 dark:bg-amber-500/[0.07] border border-amber-500/20 rounded-2xl flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <p className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
-              <strong className="font-bold">Permanent Platform Record:</strong> Messages cannot be edited or deleted and serve as official booking evidence. Keep all payments inside Everything Beauty for escrow protection.
-            </p>
-          </div>
-
-          {/* Messages Stream */}
-          <div
-            data-lenis-prevent
-            className="flex-grow p-4 sm:p-5 overflow-y-auto space-y-3.5 overscroll-contain"
-          >
-            {loading && combinedMessages.length === 0 ? (
-              <div className="h-full flex items-center justify-center">
-                <div className="w-7 h-7 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
-              </div>
-            ) : combinedMessages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center p-5 text-[#6C757D] dark:text-[#A0A0A0]">
-                <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/10 text-brand-interactive flex items-center justify-center mb-3">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <h4 className="font-serif font-bold text-base text-[#1A1A1A] dark:text-white mb-1">
-                  {isPreBookingInquiry
-                    ? `Ask ${resolvedContext.agentName} a Question`
-                    : 'Protected Session Thread'}
-                </h4>
-                <p className="text-xs max-w-xs leading-relaxed">
-                  {isPreBookingInquiry
-                    ? 'Ask about styling details, preparation, or availability. Your full conversation stays saved when you book.'
-                    : 'Coordinate arrival notes, gate access codes, or styling preferences safely in one permanent record.'}
-                </p>
-
-                {isPreBookingInquiry && currentUserRole === 'CUSTOMER' && !isAdminAudit && (
-                  <div className="mt-5 w-full max-w-xs space-y-2">
-                    {PRE_BOOKING_PROMPTS.map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => void handleSendText(prompt)}
-                        className="w-full text-left px-3.5 py-2.5 rounded-xl bg-brand-surface dark:bg-[#1C1C1C] hover:bg-brand-interactive/10 border border-[#E6DFEE] dark:border-[#2A2A2A] text-xs font-medium text-[#1A1A1A] dark:text-white transition-colors cursor-pointer"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              combinedMessages.map((msg) => {
-                if (msg.messageType === 'system') {
-                  return (
-                    <div key={msg.id} className="flex justify-center my-2">
-                      <div className="max-w-[90%] px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-800 dark:text-emerald-300 text-center leading-relaxed">
-                        {msg.message}
-                      </div>
-                    </div>
-                  );
-                }
-
-                const isMe = !isAdminAudit && msg.senderId === currentUserId;
-                const formattedTime = new Date(msg.createdAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-                const isFailed = msg.deliveryState === 'failed';
-                const isSending = msg.deliveryState === 'sending';
-
-                return (
-                  <motion.div
-                    key={msg.id}
-                    initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ type: 'spring', stiffness: 450, damping: 28 }}
-                    className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
-                  >
-                    <div className="flex items-center gap-1.5 mb-1 px-1">
-                      <span className="text-[11px] font-bold text-[#6C757D] dark:text-[#9CA3AF]">
-                        {isMe
-                          ? 'You'
-                          : msg.senderName ||
-                            (msg.senderRole === 'AGENT' ? 'Specialist' : 'Client')}
+                  const dayPill = showDayDivider ? (
+                    <div className="flex justify-center my-3">
+                      <span className="px-3 py-1 rounded-full bg-white/90 dark:bg-[#182229] text-[11px] font-semibold text-[#54656F] dark:text-[#8696A0] shadow-sm">
+                        {currentDayLabel}
                       </span>
-                      {isAdminAudit && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-brand-interactive/10 text-brand-interactive font-semibold">
-                          {msg.senderRole}
-                        </span>
-                      )}
-                      <span className="text-[10px] text-[#9CA3AF]">· {formattedTime}</span>
                     </div>
+                  ) : null;
 
-                    <div
-                      className={`max-w-[85%] sm:max-w-[78%] px-3.5 py-3 rounded-2xl text-xs sm:text-sm leading-relaxed break-words ${
-                        isFailed
-                          ? 'bg-rose-500/12 text-rose-800 dark:text-rose-200 border border-rose-500/30 rounded-tr-none'
-                          : isMe
-                            ? 'bg-[#6C35A6] text-white rounded-tr-none shadow-[0_4px_14px_rgba(108,53,166,0.24)]'
-                            : 'bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-tl-none'
-                      }`}
-                    >
-                      {msg.message}
-                    </div>
+                  if (msg.messageType === 'system') {
+                    return (
+                      <React.Fragment key={msg.id}>
+                        {dayPill}
+                        <div className="flex justify-center my-2">
+                          <div className="max-w-[88%] px-3.5 py-1.5 rounded-xl bg-white/90 dark:bg-[#182229] text-[11.5px] font-medium text-[#54656F] dark:text-[#AEBAC1] text-center shadow-sm leading-relaxed">
+                            {msg.message}
+                          </div>
+                        </div>
+                      </React.Fragment>
+                    );
+                  }
 
-                    {isMe && (
-                      <div className="flex items-center gap-1.5 text-[10px] text-[#8E8E93] mt-1 mr-1">
-                        {isFailed ? (
+                  const isMe = !isAdminAudit && msg.senderId === currentUserId;
+                  const prevMsg = idx > 0 ? combinedMessages[idx - 1] : null;
+                  const sameSenderAsPrev =
+                    Boolean(prevMsg) &&
+                    prevMsg?.messageType !== 'system' &&
+                    prevMsg?.senderId === msg.senderId &&
+                    !showDayDivider;
+
+                  const formattedTime = new Date(msg.createdAt).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  });
+                  const isFailed = msg.deliveryState === 'failed';
+                  const isSending = msg.deliveryState === 'sending';
+
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {dayPill}
+                      <motion.div
+                        initial={
+                          prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.98 }
+                        }
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                        className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} ${
+                          sameSenderAsPrev ? 'mt-0.5' : 'mt-2.5'
+                        }`}
+                      >
+                        <div
+                          className={`relative max-w-[82%] sm:max-w-[78%] px-3.5 pt-2 pb-2 text-[13.5px] sm:text-sm leading-relaxed break-words shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] ${
+                            isFailed
+                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-100 rounded-2xl rounded-tr-sm'
+                              : isMe
+                                ? `bg-[#EAE0FA] dark:bg-[#4B2675] text-[#111B21] dark:text-white rounded-2xl ${
+                                    sameSenderAsPrev ? '' : 'rounded-tr-sm'
+                                  }`
+                                : `bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl ${
+                                    sameSenderAsPrev ? '' : 'rounded-tl-sm'
+                                  }`
+                          }`}
+                        >
+                          {isAdminAudit && !sameSenderAsPrev && (
+                            <span className="block text-[10.5px] font-bold text-brand-interactive dark:text-brand-accent mb-0.5">
+                              {msg.senderName || msg.senderRole} ({msg.senderRole})
+                            </span>
+                          )}
+
+                          <span>{msg.message}</span>
+
+                          {/* WhatsApp-style inline timestamp + read ticks */}
+                          <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 translate-y-0.5 text-[10px] leading-none select-none text-[#667781] dark:text-white/60">
+                            <span className="tabular-nums">{formattedTime}</span>
+                            {isMe &&
+                              (isFailed ? (
+                                <AlertCircle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
+                              ) : isSending ? (
+                                <Clock className="w-3 h-3 opacity-70" />
+                              ) : msg.readAt ? (
+                                <CheckCheck className="w-3.5 h-3.5 text-[#34B7F1] dark:text-[#53BDEB]" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 opacity-75" />
+                              ))}
+                          </span>
+                        </div>
+
+                        {isMe && isFailed && (
                           <button
                             type="button"
                             onClick={() => void handleRetryItem(msg.clientMessageId)}
-                            className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold hover:underline cursor-pointer"
+                            className="mt-1 mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                           >
                             <RotateCcw className="w-3 h-3" />
-                            <span>Not delivered · Tap to retry</span>
+                            <span>Tap to retry</span>
                           </button>
-                        ) : isSending ? (
-                          <span>Saving...</span>
-                        ) : msg.readAt ? (
-                          <span className="inline-flex items-center gap-1 text-brand-interactive dark:text-brand-accent font-medium">
-                            <CheckCheck className="w-3.5 h-3.5" />
-                            <span>Read</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1">
-                            <Check className="w-3 h-3 text-[#8E8E93]" />
-                            <span>Recorded</span>
-                          </span>
                         )}
-                      </div>
-                    )}
-                  </motion.div>
-                );
-              })
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {showOffPlatformHint && !isAdminAudit && (
-            <div className="mx-4 mb-2 px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-500/25 text-amber-800 dark:text-amber-200 text-[11px] leading-snug">
-              Safety reminder: Direct bank transfers outside Everything Beauty are not covered by platform escrow or refund protection.
+                      </motion.div>
+                    </React.Fragment>
+                  );
+                })
+              )}
+              <div ref={messagesEndRef} />
             </div>
-          )}
 
-          {error && (
-            <div className="mx-4 mb-2 p-2.5 bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-300 rounded-xl text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {/* Chat Input (Hidden in Admin Read-Only Evidence Mode) */}
-          {isAdminAudit ? (
-            <div className="p-4 border-t border-[#E9ECEF] dark:border-[#2D2D2D] bg-brand-surface dark:bg-[#161616] text-center text-xs font-semibold text-[#6C757D]">
-              Read-only Admin Dispute Evidence Transcript
-            </div>
-          ) : (
-            <form
-              onSubmit={handleSend}
-              className="p-3.5 sm:p-4 border-t border-[#E9ECEF] dark:border-[#2D2D2D] bg-brand-surface dark:bg-[#161616]"
-            >
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  maxLength={2000}
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  placeholder={`Message ${counterpartName || 'specialist'}...`}
-                  className="flex-grow min-h-[44px] px-3.5 py-2.5 bg-brand-background dark:bg-[#0D0D0D] border border-[#E9ECEF] dark:border-[#2D2D2D] rounded-2xl text-xs sm:text-sm outline-none focus:border-brand-interactive transition-colors text-[#1A1A1A] dark:text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={!inputText.trim()}
-                  aria-label="Send message"
-                  className="min-w-[44px] min-h-[44px] p-3 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-2xl active:scale-95 disabled:opacity-40 transition-all shadow-md shadow-brand-interactive/25 flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
+            {/* Subtle inline hint only when user types off-platform bank info */}
+            {showOffPlatformHint && !isAdminAudit && (
+              <div className="mx-3 mb-2 px-3.5 py-2 rounded-2xl bg-amber-500/15 text-amber-900 dark:text-amber-200 text-[11px] leading-snug shrink-0">
+                Keep payments inside Everything Beauty so your booking stays protected.
               </div>
-            </form>
-          )}
-        </motion.aside>
-      </div>
+            )}
+
+            {error && (
+              <div className="mx-3 mb-2 p-2.5 bg-rose-500/15 text-rose-700 dark:text-rose-200 rounded-2xl text-xs flex items-center gap-2 shrink-0">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {/* 4. WhatsApp-Style Floating Pill Composer */}
+            {isAdminAudit ? (
+              <div className="px-4 py-3 bg-[#F0F2F5] dark:bg-[#202C33] text-center text-xs font-semibold text-[#667781] dark:text-[#8696A0] shrink-0">
+                Read-only view
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSend}
+                className="px-2.5 sm:px-3 py-2.5 bg-[#EFEAE2] dark:bg-[#0B141A] shrink-0"
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={2000}
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    placeholder={`Message ${counterpartName}...`}
+                    className="flex-1 min-h-[46px] px-4 py-2.5 bg-white dark:bg-[#202C33] rounded-full text-sm text-[#111B21] dark:text-[#E9EDEF] placeholder:text-[#667781] dark:placeholder:text-[#8696A0] shadow-sm outline-none focus:ring-2 focus:ring-brand-interactive/30"
+                  />
+                  <motion.button
+                    type="submit"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                    disabled={!inputText.trim()}
+                    aria-label="Send message"
+                    className="w-11 h-11 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white disabled:opacity-40 transition-all shadow-md flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <Send className="w-4 h-4 translate-x-[0.5px]" />
+                  </motion.button>
+                </div>
+              </form>
+            )}
+          </motion.aside>
+        </div>
+      )}
     </AnimatePresence>
   );
 };

@@ -13,12 +13,13 @@ import {
   setServiceLike,
   getFavoriteServiceIds,
   setServiceFavorite,
-  getServiceLikeCount
+  getServiceLikeCount,
+  incrementServiceView
 } from '../services/supabaseService';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import { buildPublicShareUrl } from '../constants';
-import { notifyServiceLiked } from '../services/emailService';
+import { notifyServiceLiked, notifyServiceMilestone } from '../services/emailService';
 import BookingModal from '../components/BookingModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import {
@@ -98,32 +99,57 @@ const ServiceDetail: React.FC = () => {
   const loadData = async () => {
     if (!id) return;
     const cached = getCached<Service>(`service:${id}`);
-    if (!cached && (!service || service.id !== id)) {
+    if (!cached && (!service || (service.id !== id && service.slug !== id))) {
       setLoading(true);
     }
     setError(null);
-    const [serviceRes, reviewsRes] = await Promise.all([
-      getServiceById(id),
-      getReviewsForService(id)
-    ]);
+    const serviceRes = await getServiceById(id);
 
     if (serviceRes.error || !serviceRes.data) {
       setError(serviceRes.error || 'Service not found');
       clearLastServiceId();
-    } else {
-      setService(serviceRes.data);
-      setLastServiceId(id);
+      setLoading(false);
+      return;
+    }
+
+    const realService = serviceRes.data;
+    const realId = realService.id;
+    setService(realService);
+    setLastServiceId(realService.slug || realId);
+
+    // Upgrade legacy UUID URL silently to clean slug URL (e.g. /services/medium-knotless-braids)
+    if (realService.slug && id !== realService.slug) {
+      navigate(`/services/${realService.slug}${location.search}${location.hash}`, { replace: true });
+    }
+
+    const reviewsRes = await getReviewsForService(realId);
+
+    // Track a real view once per session (ignoring the owning specialist viewing their own listing)
+    if (!user || user.id !== realService.agentId) {
+      void incrementServiceView(realId).then((newCount) => {
+        if (newCount && newCount > 0) {
+          void notifyServiceMilestone({
+            agentId: realService.agentId,
+            agentName: realService.agentName || 'Specialist',
+            serviceId: realId,
+            serviceName: realService.name,
+            serviceImage: realService.image,
+            metric: 'views',
+            count: newCount,
+          });
+        }
+      });
     }
 
     if (reviewsRes.data) {
       setReviews(reviewsRes.data);
     }
 
-    // Load like count, liked status, and favorite status independently
-    getServiceLikeCount(id).then(setLikesCount);
+    // Load like count, liked status, and favorite status using real UUID
+    getServiceLikeCount(realId).then(setLikesCount);
     const effectiveUserId = user?.id || 'guest_user';
-    getLikedServiceIds(effectiveUserId).then((ids) => setIsLiked(ids.includes(id)));
-    getFavoriteServiceIds(effectiveUserId).then((ids) => setIsFavorite(ids.includes(id)));
+    getLikedServiceIds(effectiveUserId).then((ids) => setIsLiked(ids.includes(realId)));
+    getFavoriteServiceIds(effectiveUserId).then((ids) => setIsFavorite(ids.includes(realId)));
 
     setLoading(false);
   };
@@ -214,7 +240,7 @@ const ServiceDetail: React.FC = () => {
 
   const handleShare = async () => {
     if (!service) return;
-    const shareUrl = buildPublicShareUrl(`/services/${service.id}`);
+    const shareUrl = buildPublicShareUrl(`/services/${service.slug || service.id}`);
     const shareData = {
       title: service.name,
       text: `Check out ${service.name} on Everything Beauty`,
@@ -226,12 +252,12 @@ const ServiceDetail: React.FC = () => {
       } catch (err: any) {
         if (err.name !== 'AbortError') {
           navigator.clipboard.writeText(shareUrl);
-          showSnackbar('Service link copied to clipboard!', 'info');
+          showSnackbar('Link copied! Ready to share.', 'info');
         }
       }
     } else {
       navigator.clipboard.writeText(shareUrl);
-      showSnackbar('Service link copied to clipboard!', 'info');
+      showSnackbar('Link copied! Ready to share.', 'info');
     }
   };
 
@@ -448,7 +474,7 @@ const ServiceDetail: React.FC = () => {
         <div className="max-w-md mx-auto p-8 bg-brand-background dark:bg-[#1A1A1A] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl">
           <AlertCircle className="w-12 h-12 text-brand-interactive mx-auto mb-4" />
           <h2 className="text-2xl font-serif font-bold mb-2">Service not found</h2>
-          <p className="text-sm text-[#6C757D] mb-6">This service record could not be found in the database.</p>
+          <p className="text-sm text-[#6C757D] mb-6">We could not find this service. It may have been removed or updated.</p>
           <div className="flex justify-center gap-4">
             <button
               onClick={loadData}
@@ -900,7 +926,7 @@ const ServiceDetail: React.FC = () => {
               {service.agentId && (
                 <div className="mb-8 p-3.5 sm:p-4 rounded-2xl bg-brand-surface/75 dark:bg-white/[0.04] border border-[#E6DFEE] dark:border-white/[0.08] flex items-center justify-between gap-3">
                   <Link
-                    to={`/agent/${service.agentId}`}
+                    to={`/${service.agentSlug || service.agentId}`}
                     className="flex items-center gap-3 min-w-0 group/spec"
                   >
                     <div className="w-11 h-11 rounded-full aspect-square p-[2px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shrink-0">
@@ -1181,7 +1207,7 @@ const ServiceDetail: React.FC = () => {
                       <div className="text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0]">{service.agentSpecialty}</div>
                     </div>
                   </div>
-                  <Link to={`/agent/${service.agentId}`} className="flex items-center text-xs font-bold text-brand-interactive group">
+                  <Link to={`/${service.agentSlug || service.agentId}`} className="flex items-center text-xs font-bold text-brand-interactive group">
                     View Full Artist Profile <ArrowRight className="ml-1.5 w-4 h-4 group-hover:translate-x-1 transition-transform" />
                   </Link>
                 </motion.div>
@@ -1287,16 +1313,16 @@ const ServiceDetail: React.FC = () => {
         target={
           isInquiryChatOpen && user
             ? {
-                agentId: service.agentId,
-                agentName: service.agentName || 'Specialist',
-                agentAvatar: service.agentImage,
-                serviceId: service.id,
-                serviceName: service.name,
-                servicePrice: service.price,
-                customerId: user.id,
-                customerName: currentUser?.name || 'Client',
-                customerAvatar: currentUser?.avatar,
-              }
+              agentId: service.agentId,
+              agentName: service.agentName || 'Specialist',
+              agentAvatar: service.agentImage,
+              serviceId: service.id,
+              serviceName: service.name,
+              servicePrice: service.price,
+              customerId: user.id,
+              customerName: currentUser?.name || 'Client',
+              customerAvatar: currentUser?.avatar,
+            }
             : null
         }
         isOpen={isInquiryChatOpen}

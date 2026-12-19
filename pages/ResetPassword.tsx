@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Lock, Eye, EyeOff, Check, AlertCircle, KeyRound, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { humanizeError } from '../services/errorFormatter';
 
 const ResetPassword: React.FC = () => {
   const navigate = useNavigate();
@@ -79,7 +80,7 @@ const ResetPassword: React.FC = () => {
       });
 
       if (error) {
-        setErrorMsg(error.message);
+        setErrorMsg(humanizeError(error, 'We could not update your password right now. Please try again.'));
         setLoading(false);
         return;
       }
@@ -92,7 +93,7 @@ const ResetPassword: React.FC = () => {
         navigate('/auth');
       }, 3500);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to update password');
+      setErrorMsg(humanizeError(err, 'We could not update your password right now. Please try again.'));
       setLoading(false);
     }
   };
@@ -132,7 +133,7 @@ const ResetPassword: React.FC = () => {
                 Password Updated!
               </h2>
               <p className="text-sm text-[#6C757D] dark:text-[#A0A0A0] leading-relaxed mb-6">
-                Your new password has been securely saved in Supabase. You can now use it to log in to your account.
+                Your new password is saved and ready. You can now sign in to your account.
               </p>
               <Link
                 to="/auth"
@@ -242,7 +243,7 @@ const ResetPassword: React.FC = () => {
                 {/* Password strength hint */}
                 <div className="flex items-center space-x-1.5 text-[11px] text-[#6C757D] pt-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-brand-interactive" />
-                  <span>Encrypted and secured by Supabase Auth</span>
+                  <span>Your password is kept private and protected</span>
                 </div>
 
                 {/* Submit button */}

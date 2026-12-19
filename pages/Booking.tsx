@@ -535,11 +535,6 @@ const Booking: React.FC = () => {
   const [paymentActionLoading, setPaymentActionLoading] = useState<'paystack' | 'later' | null>(null);
   const [verifiedPaymentRef, setVerifiedPaymentRef] = useState<string>('');
   const [chatTarget, setChatTarget] = useState<ChatContextTarget | null>(null);
-  const [createdWhatsAppUrls, setCreatedWhatsAppUrls] = useState<{
-    clientWhatsAppUrl: string;
-    agentWhatsAppUrl: string;
-    conciergeWhatsAppUrl: string;
-  } | null>(null);
 
   // Preload Paystack script when user reaches Step 3 or 4 so checkout popup opens instantaneously
   useEffect(() => {
@@ -673,9 +668,12 @@ const Booking: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isServicePreviewOpen]);
 
+  const hasRedirectedToAuthRef = useRef(false);
+
   // Redirect unauthenticated users straight to Auth while preserving this booking action
   useEffect(() => {
-    if (!authLoading && !user && id) {
+    if (!authLoading && !user && id && !hasRedirectedToAuthRef.current) {
+      hasRedirectedToAuthRef.current = true;
       showSnackbar('Please sign in or register to continue your booking.', 'info');
       navigate(prepareAuthRedirect(`/book/${id}`), { replace: true });
     }
@@ -993,7 +991,7 @@ const Booking: React.FC = () => {
         setDetectedAddressLabel('');
         setLocationMode('manual');
         setErrorMessage(
-          'Detected location is outside our current launch areas (Lagos, Abuja, Port Harcourt & South-West states) — or your laptop/ISP routed outside Nigeria. Select your city and search your street above.'
+          'Your detected location looks outside our current launch cities (Lagos, Abuja, Port Harcourt & South-West). Pick your city and search your street above.'
         );
         return;
       }
@@ -1050,7 +1048,7 @@ const Booking: React.FC = () => {
         setDetectedAddressLabel('');
         setLocationMode('manual');
         setErrorMessage(
-          'Your browser reported a network location outside our launch regions. Select your city and search your street above.'
+          'Your device location looks outside our current launch cities. Pick your city and search your street above.'
         );
         return;
       }
@@ -1060,7 +1058,7 @@ const Booking: React.FC = () => {
       setDetectedAddressLabel(labelBuilt);
       setLocationMode('gps_confirm');
     } catch {
-      showSnackbar('Could not access GPS signal. Search your street or type your address below.', 'info');
+      showSnackbar('We could not detect your exact spot. Search your street or type your address below.', 'info');
       setLocationMode('manual');
     } finally {
       setLocating(false);
@@ -1268,7 +1266,7 @@ const Booking: React.FC = () => {
     setConfirmedBookingId(refId);
     if (paymentRef) setVerifiedPaymentRef(paymentRef);
 
-    const whatsappLinks = await dispatchBookingCreatedAlert({
+    void dispatchBookingCreatedAlert({
       booking: bookingRow,
       serviceName: service.name,
       agentName: service.agentName || 'Specialist',
@@ -1280,7 +1278,6 @@ const Booking: React.FC = () => {
       address: fullAddress,
       totalAmount,
     });
-    setCreatedWhatsAppUrls(whatsappLinks);
 
     void sendBookingCreatedEmails({
       bookingId,
@@ -1320,7 +1317,7 @@ const Booking: React.FC = () => {
       return;
     }
 
-    const callbackUrl = `${window.location.origin}/#/book/${service.id}?bookingId=${reserved.bookingId}`;
+    const callbackUrl = `${window.location.origin}/book/${service.id}?bookingId=${reserved.bookingId}`;
     const outcome = await launchBookingPaystackCheckout({
       bookingId: reserved.bookingId,
       callbackUrl,
@@ -1709,10 +1706,10 @@ const Booking: React.FC = () => {
                                 if (errorMessage) setErrorMessage('');
                               }}
                               className={`shrink-0 min-w-[66px] px-3 py-2.5 rounded-2xl text-center transition-all active:scale-95 cursor-pointer ${isSelected
-                                  ? 'bg-[#191817] text-white dark:bg-white dark:text-[#0B0B0E] shadow-md'
-                                  : isOffDay
-                                    ? 'bg-[#F4F4F0] dark:bg-[#1B1B22] text-[#A5A39D] dark:text-[#55545E] opacity-55 hover:opacity-85'
-                                    : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#191817] dark:text-white hover:bg-[#E4E4DC] dark:hover:bg-[#282832]'
+                                ? 'bg-[#191817] text-white dark:bg-white dark:text-[#0B0B0E] shadow-md'
+                                : isOffDay
+                                  ? 'bg-[#F4F4F0] dark:bg-[#1B1B22] text-[#A5A39D] dark:text-[#55545E] opacity-55 hover:opacity-85'
+                                  : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#191817] dark:text-white hover:bg-[#E4E4DC] dark:hover:bg-[#282832]'
                                 }`}
                             >
                               <span className="block text-[11px] font-medium opacity-75">
@@ -1768,10 +1765,10 @@ const Booking: React.FC = () => {
                                 if (errorMessage) setErrorMessage('');
                               }}
                               className={`h-12 sm:h-13 rounded-2xl text-sm font-bold tabular-nums transition-all flex items-center justify-center active:scale-95 ${!isOpen
-                                  ? 'bg-[#F4F4F0] dark:bg-[#1A1A20] text-[#B0AEA8] dark:text-[#4D4C57] cursor-not-allowed line-through opacity-55'
-                                  : isSelected
-                                    ? 'bg-brand-interactive text-white shadow-md shadow-brand-interactive/25 cursor-pointer'
-                                    : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#191817] dark:text-white hover:bg-[#E4E4DC] dark:hover:bg-[#2A2A34] cursor-pointer'
+                                ? 'bg-[#F4F4F0] dark:bg-[#1A1A20] text-[#B0AEA8] dark:text-[#4D4C57] cursor-not-allowed line-through opacity-55'
+                                : isSelected
+                                  ? 'bg-brand-interactive text-white shadow-md shadow-brand-interactive/25 cursor-pointer'
+                                  : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#191817] dark:text-white hover:bg-[#E4E4DC] dark:hover:bg-[#2A2A34] cursor-pointer'
                                 }`}
                             >
                               {slot}
@@ -1813,8 +1810,8 @@ const Booking: React.FC = () => {
                               type="button"
                               onClick={() => setStateName(reg.id)}
                               className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${active
-                                  ? 'bg-[#191817] text-white dark:bg-white dark:text-[#0B0B0E]'
-                                  : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#6E6C68] dark:text-[#9694A2] hover:text-[#191817] dark:hover:text-white'
+                                ? 'bg-[#191817] text-white dark:bg-white dark:text-[#0B0B0E]'
+                                : 'bg-[#EFEFEA] dark:bg-[#202028] text-[#6E6C68] dark:text-[#9694A2] hover:text-[#191817] dark:hover:text-white'
                                 }`}
                             >
                               {reg.shortLabel}
@@ -1987,8 +1984,8 @@ const Booking: React.FC = () => {
                         <div className="p-4 rounded-2xl bg-[#F4F4F0] dark:bg-[#202028] flex items-start gap-3">
                           <div
                             className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${coords && coords.accuracy > 800
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'bg-emerald-500 text-white'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              : 'bg-emerald-500 text-white'
                               }`}
                           >
                             {coords && coords.accuracy > 800 ? (
@@ -2000,8 +1997,8 @@ const Booking: React.FC = () => {
                           <div className="min-w-0 flex-1">
                             <p
                               className={`text-xs font-semibold ${coords && coords.accuracy > 800
-                                  ? 'text-amber-700 dark:text-amber-400'
-                                  : 'text-emerald-700 dark:text-emerald-400'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
                                 }`}
                             >
                               {coords && coords.accuracy > 800
@@ -2374,7 +2371,7 @@ const Booking: React.FC = () => {
                     <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[#6E6C68] dark:text-[#8E8C99]">
                       <span className="inline-flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                        <span>256-bit TLS encrypted via Paystack</span>
+                        <span>Securely protected by Paystack</span>
                       </span>
                       <button
                         type="button"
@@ -2449,46 +2446,36 @@ const Booking: React.FC = () => {
                       customerAvatar: currentUser?.avatar,
                       booking: pendingBookingId
                         ? {
-                            id: pendingBookingId,
-                            serviceId: service.id,
-                            serviceName: service.name,
-                            serviceImage: service.image,
-                            customerId: user.id,
-                            customerName: currentUser?.name || 'Client',
-                            agentId: service.agentId,
-                            agentName: service.agentName || 'Specialist',
-                            agentAvatar: service.agentImage,
-                            date,
-                            time,
-                            price: totalAmount,
-                            status: 'PENDING' as any,
-                            paymentStatus: verifiedPaymentRef ? 'paid' : 'unpaid',
-                            address: resolvedAddressSummary || `${streetLine}, ${area}`,
-                          }
+                          id: pendingBookingId,
+                          serviceId: service.id,
+                          serviceName: service.name,
+                          serviceImage: service.image,
+                          customerId: user.id,
+                          customerName: currentUser?.name || 'Client',
+                          agentId: service.agentId,
+                          agentName: service.agentName || 'Specialist',
+                          agentAvatar: service.agentImage,
+                          date,
+                          time,
+                          price: totalAmount,
+                          status: 'PENDING' as any,
+                          paymentStatus: verifiedPaymentRef ? 'paid' : 'unpaid',
+                          address: resolvedAddressSummary || `${streetLine}, ${area}`,
+                        }
                         : undefined,
                     })
                   }
-                  className="w-full py-4 px-5 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-2xl font-bold text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                  className="w-full py-4 px-5 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-full font-bold text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md"
                 >
                   <MessageSquare className="w-4 h-4" />
-                  <span>Message {service.agentName} in App</span>
+                  <span>Message {service.agentName}</span>
                 </button>
               )}
 
-              {createdWhatsAppUrls && (
-                <a
-                  href={createdWhatsAppUrls.clientWhatsAppUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-4 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-bold text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2"
-                >
-                  <MessageSquare className="w-4 h-4" />
-                  <span>Open WhatsApp Update</span>
-                </a>
-              )}
               <button
-                onClick={() => navigate('/customer/dashboard')}
-                className="w-full py-4 px-5 bg-white dark:bg-[#16161B] text-[#191817] dark:text-white border border-black/[0.06] dark:border-white/[0.08] rounded-2xl font-bold text-sm hover:opacity-90 transition-all cursor-pointer"
+                type="button"
+                onClick={() => navigate('/dashboard')}
+                className="w-full py-4 px-5 bg-white dark:bg-[#16161B] text-[#191817] dark:text-white border border-black/[0.06] dark:border-white/[0.08] rounded-full font-bold text-sm hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer"
               >
                 View in Dashboard
               </button>

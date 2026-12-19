@@ -6,6 +6,7 @@ import {
   SUPPORTED_NIGERIAN_BANKS,
   claimBookingRefund,
 } from '../../services/paymentService';
+import { humanizeError } from '../../services/errorFormatter';
 
 interface ClaimRefundModalProps {
   booking: Booking | null;
@@ -42,7 +43,7 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
 
     if (mode === 'instant_bank_transfer') {
       if (accountNumber.trim().length !== 10) {
-        setError('Enter your exact 10-digit Nigerian NUBAN account number.');
+        setError('Please enter your exact 10-digit bank account number.');
         return;
       }
       if (accountName.trim().length < 3) {
@@ -65,7 +66,9 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
       onRefundCompleted(booking.id, res.refundReference || 'REFUNDED');
       onClose();
     } else {
-      setError(res.error || 'Could not complete refund right now. Please try again.');
+      setError(
+        humanizeError(res.error, 'We could not complete your refund right now. Please try again.')
+      );
     }
   };
 
@@ -116,11 +119,10 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                   setMode('instant_bank_transfer');
                   setError('');
                 }}
-                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                  mode === 'instant_bank_transfer'
-                    ? 'border-brand-interactive bg-brand-interactive/[0.07] dark:bg-brand-interactive/15'
-                    : 'border-[#E5DDF2] dark:border-white/10 hover:border-brand-interactive/40'
-                }`}
+                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${mode === 'instant_bank_transfer'
+                  ? 'border-brand-interactive bg-brand-interactive/[0.07] dark:bg-brand-interactive/15'
+                  : 'border-[#E5DDF2] dark:border-white/10 hover:border-brand-interactive/40'
+                  }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-[#191521] dark:text-white">
@@ -131,7 +133,7 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1 leading-relaxed">
-                  Sends cash directly via NIBSS NIP to your PalmPay, OPay, Kuda, Moniepoint, GTBank, or any Nigerian bank account without hanging in card-reversal queues.
+                  Sends your money straight to your PalmPay, OPay, Kuda, Moniepoint, GTBank, or any Nigerian bank account without waiting on slow card reversals.
                 </p>
               </button>
 
@@ -141,11 +143,10 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                   setMode('original_channel');
                   setError('');
                 }}
-                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                  mode === 'original_channel'
-                    ? 'border-brand-interactive bg-brand-interactive/[0.07] dark:bg-brand-interactive/15'
-                    : 'border-[#E5DDF2] dark:border-white/10 hover:border-brand-interactive/40'
-                }`}
+                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${mode === 'original_channel'
+                  ? 'border-brand-interactive bg-brand-interactive/[0.07] dark:bg-brand-interactive/15'
+                  : 'border-[#E5DDF2] dark:border-white/10 hover:border-brand-interactive/40'
+                  }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-[#191521] dark:text-white">
@@ -156,7 +157,7 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1 leading-relaxed">
-                  Reverses the original Paystack transaction. Virtual debit cards on fintech apps can take up to 10–15 working days to settle card reversals.
+                  Sends the refund back to the card you paid with. Virtual debit cards on fintech apps can take 10–15 working days to reflect.
                 </p>
               </button>
             </div>
@@ -164,11 +165,15 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
             {mode === 'instant_bank_transfer' && (
               <div className="space-y-3 pt-1">
                 <div>
-                  <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] flex items-center gap-1.5 mb-1.5">
+                  <label
+                    htmlFor="refund-bank-select"
+                    className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] flex items-center gap-1.5 mb-1.5"
+                  >
                     <Building className="w-3.5 h-3.5 text-brand-interactive" />
                     <span>Your Nigerian Bank or Wallet</span>
                   </label>
                   <select
+                    id="refund-bank-select"
                     value={bankName}
                     onChange={(e) => setBankName(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#F6F3FB] dark:bg-[#201D29] border border-[#E5DDF2] dark:border-white/10 text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive"
@@ -182,11 +187,15 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] flex items-center gap-1.5 mb-1.5">
+                  <label
+                    htmlFor="refund-account-number"
+                    className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] flex items-center gap-1.5 mb-1.5"
+                  >
                     <CreditCard className="w-3.5 h-3.5 text-brand-interactive" />
                     <span>10-Digit Account Number</span>
                   </label>
                   <input
+                    id="refund-account-number"
                     type="text"
                     inputMode="numeric"
                     maxLength={10}
@@ -198,11 +207,15 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] flex items-center gap-1.5 mb-1.5">
+                  <label
+                    htmlFor="refund-account-name"
+                    className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] flex items-center gap-1.5 mb-1.5"
+                  >
                     <User className="w-3.5 h-3.5 text-brand-interactive" />
                     <span>Account Holder Full Name</span>
                   </label>
                   <input
+                    id="refund-account-name"
                     type="text"
                     placeholder="Exact name on your bank account"
                     value={accountName}
@@ -222,7 +235,7 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
 
             <div className="p-3 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/20 flex items-center gap-2.5 text-[11.5px] text-emerald-800 dark:text-emerald-200">
               <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>100% of your ₦{refundNgn.toLocaleString()} escrow payment is returned with zero deduction.</span>
+              <span>100% of your ₦{refundNgn.toLocaleString()} protected payment is returned with zero deduction.</span>
             </div>
 
             <div className="pt-1 flex items-center gap-2.5">
