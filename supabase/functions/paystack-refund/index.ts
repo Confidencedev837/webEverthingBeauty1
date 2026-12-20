@@ -38,6 +38,84 @@ interface RefundPayload {
   accountName?: string;
 }
 
+const ADMIN_ALERT_EMAIL = "ebeautyuniversal@gmail.com";
+
+async function recordAndEmailAdminAlert(params: {
+  admin: ReturnType<typeof createClient>;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  serviceRoleKey: string;
+  category: "refund_unlocked" | "refund_claimed" | "booking_declined";
+  categoryLabel: string;
+  severity: "info" | "warning" | "urgent";
+  title: string;
+  message: string;
+  bookingId: string;
+  agentId?: string | null;
+  customerId?: string | null;
+  serviceName: string;
+  customerName: string;
+  agentName: string;
+  amountNgn: number;
+  extraNote?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  const shortCode = `EB-${params.bookingId.slice(0, 8).toUpperCase()}`;
+
+  try {
+    await params.admin.from("admin_alerts").insert({
+      category: params.category,
+      severity: params.severity,
+      title: params.title,
+      message: params.message,
+      booking_id: params.bookingId,
+      agent_id: params.agentId || null,
+      customer_id: params.customerId || null,
+      amount_ngn: params.amountNgn,
+      metadata: {
+        shortCode,
+        serviceName: params.serviceName,
+        customerName: params.customerName,
+        agentName: params.agentName,
+        ...(params.metadata || {}),
+      },
+    });
+  } catch (alertErr) {
+    console.warn("Could not write admin_alerts row:", alertErr);
+  }
+
+  try {
+    await fetch(`${params.supabaseUrl}/functions/v1/send-email`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${params.serviceRoleKey}`,
+        apikey: params.supabaseAnonKey,
+      },
+      body: JSON.stringify({
+        to: ADMIN_ALERT_EMAIL,
+        template: "ADMIN_ALERT",
+        data: {
+          bookingId: params.bookingId,
+          shortCode,
+          category: params.category,
+          categoryLabel: params.categoryLabel,
+          severity: params.severity,
+          title: params.title,
+          message: params.message,
+          serviceName: params.serviceName,
+          customerName: params.customerName,
+          agentName: params.agentName,
+          totalAmount: params.amountNgn,
+          extraNote: params.extraNote,
+        },
+      }),
+    });
+  } catch (emailErr) {
+    console.warn("Could not dispatch admin alert email:", emailErr);
+  }
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -113,10 +191,20 @@ serve(async (req: Request) => {
         payment_status,
         payment_reference,
         payout_status,
-        refund_reference
+        refund_reference,
+        service:service_id ( name ),
+        customer:customer_id ( full_name ),
+        agent:agent_id ( full_name )
       `)
       .eq("id", bookingId)
       .maybeSingle();
+
+    const serviceObj = Array.isArray(booking?.service) ? booking?.service[0] : booking?.service;
+    const customerObj = Array.isArray(booking?.customer) ? booking?.customer[0] : booking?.customer;
+    const agentObj = Array.isArray(booking?.agent) ? booking?.agent[0] : booking?.agent;
+    const serviceName = String(serviceObj?.name || "Beauty Service");
+    const customerName = String(customerObj?.full_name || "Customer");
+    const agentName = String(agentObj?.full_name || "Specialist");
 
     if (bookingErr || !booking) {
       return new Response(
@@ -203,6 +291,32 @@ serve(async (req: Request) => {
           );
         }
       }
+
+      const numericRefundNgn = Math.round(
+        (booking.amount_paid_kobo > 0 ? booking.amount_paid_kobo : Number(booking.total_amount || 0) * 100) / 100
+      );
+      const shortCode = `EB-${booking.id.slice(0, 8).toUpperCase()}`;
+
+      await recordAndEmailAdminAlert({
+        admin,
+        supabaseUrl,
+        supabaseAnonKey,
+        serviceRoleKey,
+        category: "refund_unlocked",
+        categoryLabel: "Refund unlocked",
+        severity: "warning",
+        title: `Paid booking declined — ₦${refundNgn} refund unlocked (${shortCode})`,
+        message: `${agentName} declined paid booking ${shortCode} for ${serviceName}. Customer ${customerName} now has an unlocked full refund of ₦${refundNgn} ready to claim from their dashboard.`,
+        bookingId: booking.id,
+        agentId: booking.agent_id,
+        customerId: booking.customer_id,
+        serviceName,
+        customerName,
+        agentName,
+        amountNgn: numericRefundNgn,
+        extraNote: "Awaiting customer bank claim in Wallet & Transactions",
+        metadata: { trigger: "unlock_on_decline", triggeredBy: caller.id },
+      });
 
       return new Response(
         JSON.stringify({ success: true, status: "refund_pending" }),
@@ -335,12 +449,36 @@ serve(async (req: Request) => {
           .eq("reference", booking.payment_reference);
       }
 
+      const refundedAmountNgn = Math.round(refundKobo / 100);
+      const shortCode = `EB-${booking.id.slice(0, 8).toUpperCase()}`;
+
+      await recordAndEmailAdminAlert({
+        admin,
+        supabaseUrl,
+        supabaseAnonKey,
+        serviceRoleKey,
+        category: "refund_claimed",
+        categoryLabel: "Instant refund sent",
+        severity: "info",
+        title: `Refund sent — ₦${refundedAmountNgn.toLocaleString("en-NG")} (${shortCode})`,
+        message: `${customerName} claimed their ₦${refundedAmountNgn.toLocaleString("en-NG")} refund for ${serviceName} via instant transfer to ${bankName} (******${accountNumber.slice(-4)}). Ref: ${refundRef}.`,
+        bookingId: booking.id,
+        agentId: booking.agent_id,
+        customerId: booking.customer_id,
+        serviceName,
+        customerName,
+        agentName,
+        amountNgn: refundedAmountNgn,
+        extraNote: `Instant bank transfer · ${bankName} (******${accountNumber.slice(-4)}) · Ref ${refundRef}`,
+        metadata: { method: "instant_bank_transfer", refundRef, bankName },
+      });
+
       return new Response(
         JSON.stringify({
           success: true,
           method: "instant_bank_transfer",
           refundReference: refundRef,
-          amountNgn: Math.round(refundKobo / 100),
+          amountNgn: refundedAmountNgn,
           bankName,
           maskedAccount: `******${accountNumber.slice(-4)}`,
         }),
@@ -400,12 +538,36 @@ serve(async (req: Request) => {
       })
       .eq("reference", booking.payment_reference);
 
+    const refundedOrigNgn = Math.round(refundKobo / 100);
+    const origShortCode = `EB-${booking.id.slice(0, 8).toUpperCase()}`;
+
+    await recordAndEmailAdminAlert({
+      admin,
+      supabaseUrl,
+      supabaseAnonKey,
+      serviceRoleKey,
+      category: "refund_claimed",
+      categoryLabel: "Paystack refund initiated",
+      severity: "info",
+      title: `Card reversal started — ₦${refundedOrigNgn.toLocaleString("en-NG")} (${origShortCode})`,
+      message: `${customerName} initiated a Paystack original-channel refund of ₦${refundedOrigNgn.toLocaleString("en-NG")} for ${serviceName}. Refund ID: ${refundIdStr}.`,
+      bookingId: booking.id,
+      agentId: booking.agent_id,
+      customerId: booking.customer_id,
+      serviceName,
+      customerName,
+      agentName,
+      amountNgn: refundedOrigNgn,
+      extraNote: `Original channel reversal · Ref ${refundIdStr}`,
+      metadata: { method: "original_channel", refundIdStr },
+    });
+
     return new Response(
       JSON.stringify({
         success: true,
         method: "original_channel",
         refundReference: refundIdStr,
-        amountNgn: Math.round(refundKobo / 100),
+        amountNgn: refundedOrigNgn,
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );

@@ -57,7 +57,8 @@ import {
   Navigation,
   Smile,
   Coins,
-  Palette
+  Palette,
+  Receipt
 } from 'lucide-react';
 import {
   VerificationStatus,
@@ -93,6 +94,8 @@ import {
   ServiceRowAnalyticsDrawer,
   AgentInsightsTab,
 } from '../components/agent/ServiceInsightsPanel';
+import { CompletionPinFlow } from '../components/agent/CompletionPinFlow';
+import { AgentTransactionsTab } from '../components/agent/AgentTransactionsTab';
 import {
   requestAgentWithdrawal,
   unlockBookingRefundOnDecline
@@ -244,7 +247,7 @@ const AgentDashboard: React.FC = () => {
   const { showSnackbar } = useSnackbar();
 
   // Navigation tab
-  type AgentTabId = 'overview' | 'bookings' | 'insights' | 'messages' | 'availability' | 'services' | 'payouts' | 'reviews' | 'profile';
+  type AgentTabId = 'overview' | 'bookings' | 'insights' | 'messages' | 'availability' | 'services' | 'transactions' | 'payouts' | 'reviews' | 'profile';
   const TAB_ORDER: readonly AgentTabId[] = [
     'overview',
     'bookings',
@@ -252,6 +255,7 @@ const AgentDashboard: React.FC = () => {
     'messages',
     'availability',
     'services',
+    'transactions',
     'payouts',
     'reviews',
     'profile',
@@ -264,6 +268,7 @@ const AgentDashboard: React.FC = () => {
     if (tabParam === 'insights') return 'insights';
     if (tabParam === 'messages') return 'messages';
     if (tabParam === 'availability') return 'availability';
+    if (tabParam === 'transactions') return 'transactions';
     if (tabParam === 'payouts') return 'payouts';
     if (tabParam === 'services') return 'services';
     if (tabParam === 'reviews') return 'reviews';
@@ -410,7 +415,7 @@ const AgentDashboard: React.FC = () => {
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
-    const id = setInterval(() => setNowTick(Date.now()), 30_000);
+    const id = setInterval(() => setNowTick(Date.now()), 10_000);
     return () => clearInterval(id);
   }, []);
 
@@ -420,7 +425,7 @@ const AgentDashboard: React.FC = () => {
   // Sync tab from query param if changed
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam && ['overview', 'bookings', 'insights', 'messages', 'availability', 'services', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
+    if (tabParam && ['overview', 'bookings', 'insights', 'messages', 'availability', 'services', 'transactions', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
       setView(tabParam as AgentTabId);
     }
   }, [searchParams]);
@@ -577,6 +582,36 @@ const AgentDashboard: React.FC = () => {
     }
   };
 
+  // Called immediately after the 4-digit client completion code verifies in Postgres
+  const handleCompletionVerified = (bookingId: string, completedAtIso: string) => {
+    const targetBooking = bookings.find(b => b.id === bookingId);
+    setBookings(prev =>
+      prev.map(b =>
+        b.id === bookingId
+          ? {
+            ...b,
+            status: BookingStatus.COMPLETED,
+            completedAt: completedAtIso,
+          }
+          : b
+      )
+    );
+    setNowTick(Date.now());
+
+    if (targetBooking) {
+      void sendBookingStatusEmail({
+        bookingId: targetBooking.id,
+        status: BookingStatus.COMPLETED,
+        customerId: targetBooking.customerId,
+        customerName: targetBooking.customerName,
+        agentName: targetBooking.agentName || currentUser?.name || 'Specialist',
+        serviceName: targetBooking.serviceName,
+        date: targetBooking.date,
+        time: targetBooking.time,
+      });
+    }
+  };
+
   // Toggle single day of the week
   const toggleDay = (day: string) => {
     setAvailability(prev => {
@@ -652,9 +687,8 @@ const AgentDashboard: React.FC = () => {
   const pendingBookings = bookings.filter(b => b.status === BookingStatus.PENDING);
   const confirmedBookings = bookings.filter(b => b.status === BookingStatus.CONFIRMED);
   const completedBookings = bookings.filter(b => b.status === BookingStatus.COMPLETED);
-  const totalRevenue = completedBookings.reduce((sum, b) => sum + (b.price || 0), 0);
 
-  // 2-hour post-completion manual withdrawal buckets (never automatic on completion)
+  // 2-hour post-completion escrow & withdrawal buckets (strictly verified paid bookings only)
   const payoutBuckets = useMemo(() => {
     let availableNgn = 0;
     let availableCount = 0;
@@ -691,6 +725,9 @@ const AgentDashboard: React.FC = () => {
 
     return { availableNgn, availableCount, coolingNgn, coolingItems, paidOutNgn };
   }, [completedBookings, nowTick]);
+
+  // Real verified balance (completed & paid escrow clearing + ready to withdraw; never includes unpaid bookings)
+  const yourBalanceNgn = payoutBuckets.coolingNgn + payoutBuckets.availableNgn;
 
   const handleConfirmWithdrawal = async () => {
     setWithdrawing(true);
@@ -830,6 +867,14 @@ const AgentDashboard: React.FC = () => {
                 onClick={() => switchView('services')}
               />
               <SidebarItem
+                icon={<Receipt />}
+                label="Transactions"
+                badge={payoutBuckets.coolingItems.length > 0 ? '2h clearing' : undefined}
+                badgeColor={view === 'transactions' ? 'bg-amber-400 text-[#191521]' : 'bg-amber-400/20 text-amber-800 dark:text-amber-300'}
+                active={view === 'transactions'}
+                onClick={() => switchView('transactions')}
+              />
+              <SidebarItem
                 icon={<CreditCard />}
                 label="Payouts & Bank"
                 badge={bankStatus.isLocked ? `${bankStatus.daysRemaining}d` : 'Ready'}
@@ -883,6 +928,7 @@ const AgentDashboard: React.FC = () => {
                 {view === 'messages' && 'Your Messages'}
                 {view === 'availability' && 'When You Are Available'}
                 {view === 'services' && 'Your Services'}
+                {view === 'transactions' && 'Transactions'}
                 {view === 'payouts' && 'Payouts & Bank'}
                 {view === 'reviews' && 'Client Reviews'}
                 {view === 'profile' && 'Edit Profile'}
@@ -956,6 +1002,7 @@ const AgentDashboard: React.FC = () => {
                   { id: 'messages', label: 'Messages', count: unreadChatTotal },
                   { id: 'availability', label: 'Hours' },
                   { id: 'services', label: 'Services' },
+                  { id: 'transactions', label: 'Transactions' },
                   { id: 'payouts', label: 'Payouts' },
                   { id: 'reviews', label: 'Reviews' },
                   { id: 'profile', label: 'Profile' },
@@ -1026,15 +1073,38 @@ const AgentDashboard: React.FC = () => {
                   <div className="space-y-10">
                     {/* Open Hairline Summary Row (clean, card-free hierarchy) */}
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-5 gap-x-6 py-6 border-y border-[#EFEAF6] dark:border-white/[0.08]">
-                      <div>
-                        <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8]">Earned</p>
-                        <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 text-[#191521] dark:text-white">
-                          ₦{totalRevenue.toLocaleString()}
+                      <button
+                        type="button"
+                        onClick={() => switchView('transactions')}
+                        className="text-left group cursor-pointer"
+                        title="View Your Balance, 2-hour clearing timer, and receipts"
+                      >
+                        <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8] inline-flex items-center gap-1.5">
+                          <span>Your Balance</span>
+                          <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 group-hover:underline">
+                            Details
+                          </span>
                         </p>
-                        <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
-                          From finished bookings
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 text-[#191521] dark:text-white group-hover:text-brand-interactive transition-colors">
+                          ₦{yourBalanceNgn.toLocaleString()}
                         </p>
-                      </div>
+                        <p className="text-[11px] mt-0.5 leading-snug">
+                          {payoutBuckets.coolingNgn > 0 ? (
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">
+                              ₦{payoutBuckets.coolingNgn.toLocaleString()} clearing ·{' '}
+                              {payoutBuckets.coolingItems[0]?.remaining || '2h escrow'}
+                            </span>
+                          ) : payoutBuckets.availableNgn > 0 ? (
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              Ready to withdraw to your bank
+                            </span>
+                          ) : (
+                            <span className="text-[#7A7288] dark:text-[#8E89A0]">
+                              Verified escrow balance
+                            </span>
+                          )}
+                        </p>
+                      </button>
                       <div>
                         <p className="text-xs font-medium text-[#6E657A] dark:text-[#9892A8]">Rating</p>
                         <p className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-1 inline-flex items-center gap-1.5 text-[#191521] dark:text-white">
@@ -1138,6 +1208,7 @@ const AgentDashboard: React.FC = () => {
                             key={b.id}
                             booking={b}
                             onStatusChange={handleStatusChange}
+                            onCompletedWithPin={handleCompletionVerified}
                             onOpenChat={() => setActiveChatBooking(b)}
                           />
                         ))}
@@ -1206,6 +1277,7 @@ const AgentDashboard: React.FC = () => {
                             key={b.id}
                             booking={b}
                             onStatusChange={handleStatusChange}
+                            onCompletedWithPin={handleCompletionVerified}
                             onOpenChat={() => setActiveChatBooking(b)}
                           />
                         ))
@@ -1658,6 +1730,21 @@ const AgentDashboard: React.FC = () => {
                         </motion.button>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* TAB 4B: TRANSACTIONS — immutable specialist escrow & payout ledger */}
+                {view === 'transactions' && (
+                  <div className="max-w-3xl">
+                    <AgentTransactionsTab
+                      bookings={bookings}
+                      withdrawals={withdrawals}
+                      availableNgn={payoutBuckets.availableNgn}
+                      coolingNgn={payoutBuckets.coolingNgn}
+                      paidOutNgn={payoutBuckets.paidOutNgn}
+                      nowTick={nowTick}
+                      onGoToPayouts={() => switchView('payouts')}
+                    />
                   </div>
                 )}
 
@@ -2607,8 +2694,9 @@ function extractDispatchNavigation(
 const BookingCard: React.FC<{
   booking: Booking;
   onStatusChange: (id: string, status: BookingStatus) => void;
+  onCompletedWithPin: (bookingId: string, completedAtIso: string) => void;
   onOpenChat: () => void;
-}> = ({ booking, onStatusChange, onOpenChat }) => {
+}> = ({ booking, onStatusChange, onCompletedWithPin, onOpenChat }) => {
   const [updating, setUpdating] = useState(false);
   const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
   const canViewExactDetails =
@@ -2732,64 +2820,85 @@ const BookingCard: React.FC<{
       </div>
 
       {/* Action rows — strict max 2 buttons per row; destructive action separated below */}
-      <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
-        <div className="flex items-center gap-2.5">
-          {booking.status === BookingStatus.PENDING ? (
-            <motion.button
-              type="button"
-              disabled={updating}
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-              onClick={() => handleAction(BookingStatus.CONFIRMED)}
-              className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
-            >
-              {updating ? 'Accepting...' : 'Accept'}
-            </motion.button>
-          ) : booking.status === BookingStatus.CONFIRMED ? (
-            <motion.button
-              type="button"
-              disabled={updating}
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-              onClick={() => handleAction(BookingStatus.COMPLETED)}
-              className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
-            >
-              {updating ? 'Saving...' : 'Mark as Done'}
-            </motion.button>
-          ) : (
-            <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] capitalize pr-2">
-              {booking.status === BookingStatus.CANCELLED ? 'Declined' : 'Done'}
-            </span>
+      {booking.status === BookingStatus.CONFIRMED && booking.paymentStatus === 'paid' ? (
+        <CompletionPinFlow
+          booking={booking}
+          onOpenChat={onOpenChat}
+          onCompleted={onCompletedWithPin}
+        />
+      ) : (
+        <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
+          {booking.status === BookingStatus.PENDING && booking.paymentStatus === 'paid' && (
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 pb-1 inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                ₦{Number(
+                  typeof booking.amountPaidKobo === 'number' && booking.amountPaidKobo > 0
+                    ? Math.round(booking.amountPaidKobo / 100)
+                    : booking.price || 0
+                ).toLocaleString()}{' '}
+                paid &amp; held for you in escrow
+              </span>
+            </p>
           )}
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-            onClick={onOpenChat}
-            className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
-            aria-label={`Message ${booking.customerName}`}
-          >
-            <MessageSquare className="w-4 h-4 text-brand-interactive" />
-            <span>Chat</span>
-          </motion.button>
-        </div>
+          <div className="flex items-center gap-2.5">
+            {booking.status === BookingStatus.PENDING ? (
+              booking.paymentStatus === 'paid' ? (
+                <motion.button
+                  type="button"
+                  disabled={updating}
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                  onClick={() => handleAction(BookingStatus.CONFIRMED)}
+                  className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                >
+                  {updating ? 'Accepting...' : 'Accept'}
+                </motion.button>
+              ) : (
+                <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
+                  Waiting for Client Payment
+                </span>
+              )
+            ) : booking.status === BookingStatus.CONFIRMED ? (
+              <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
+                Awaiting Client Payment
+              </span>
+            ) : (
+              <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] capitalize pr-2">
+                {booking.status === BookingStatus.CANCELLED ? 'Declined' : 'Completed'}
+              </span>
+            )}
 
-        {booking.status === BookingStatus.PENDING && (
-          <div className="pt-0.5">
             <motion.button
               type="button"
-              disabled={updating}
-              whileTap={{ scale: 0.95 }}
+              whileTap={{ scale: 0.94 }}
               transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-              onClick={() => setConfirmDeclineOpen(true)}
-              className="min-h-[36px] px-1 text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 font-semibold text-xs transition-colors cursor-pointer"
+              onClick={onOpenChat}
+              className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              aria-label={`Message ${booking.customerName}`}
             >
-              Decline Request
+              <MessageSquare className="w-4 h-4 text-brand-interactive" />
+              <span>Chat</span>
             </motion.button>
           </div>
-        )}
-      </div>
+
+          {booking.status === BookingStatus.PENDING && (
+            <div className="pt-0.5">
+              <motion.button
+                type="button"
+                disabled={updating}
+                whileTap={{ scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                onClick={() => setConfirmDeclineOpen(true)}
+                className="min-h-[36px] px-1 text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Decline Request
+              </motion.button>
+            </div>
+          )}
+        </div>
+      )}
 
       <ConfirmActionModal
         isOpen={confirmDeclineOpen}

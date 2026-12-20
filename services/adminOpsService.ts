@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { AdminAlertCategory, AdminAlertRecord } from '../types';
 
 export interface AdminLiveStats {
   totalCustomers: number;
@@ -346,4 +347,49 @@ export async function fetchAdminBroadcastRecipients(): Promise<BroadcastRecipien
   }
 
   return recipients;
+}
+
+export async function fetchAdminAlerts(limit = 60): Promise<AdminAlertRecord[]> {
+  const { data, error } = await supabase
+    .from('admin_alerts')
+    .select(
+      'id, category, severity, title, message, booking_id, agent_id, customer_id, amount_ngn, metadata, is_read, read_at, created_at'
+    )
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !Array.isArray(data)) return [];
+
+  return data.map((row) => ({
+    id: String(row.id),
+    category: (row.category || 'system') as AdminAlertCategory,
+    severity:
+      row.severity === 'urgent' || row.severity === 'info' ? row.severity : 'warning',
+    title: String(row.title || 'Platform alert'),
+    message: String(row.message || ''),
+    bookingId: row.booking_id ? String(row.booking_id) : null,
+    agentId: row.agent_id ? String(row.agent_id) : null,
+    customerId: row.customer_id ? String(row.customer_id) : null,
+    amountNgn: typeof row.amount_ngn === 'number' ? row.amount_ngn : row.amount_ngn ? Number(row.amount_ngn) : null,
+    metadata: (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as Record<string, unknown>,
+    isRead: Boolean(row.is_read),
+    readAt: row.read_at ? String(row.read_at) : null,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  }));
+}
+
+export async function markAdminAlertRead(alertId: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('admin_alerts')
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq('id', alertId);
+  return !error;
+}
+
+export async function markAllAdminAlertsRead(): Promise<boolean> {
+  const { error } = await supabase
+    .from('admin_alerts')
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq('is_read', false);
+  return !error;
 }

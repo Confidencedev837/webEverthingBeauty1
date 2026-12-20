@@ -6,6 +6,8 @@ export type EmailTemplateType =
   | 'BOOKING_CREATED_AGENT'
   | 'BOOKING_STATUS_UPDATE'
   | 'BOOKING_REMINDER'
+  | 'BOOKING_COMPLETION_CODE'
+  | 'ADMIN_ALERT'
   | 'AGENT_VERIFIED'
   | 'AGENT_REJECTED'
   | 'WELCOME_CLIENT'
@@ -99,20 +101,24 @@ export async function sendBookingCreatedEmails(params: {
   agentEmail?: string | null;
   agentName: string;
   serviceName: string;
+  serviceImage?: string;
   date: string;
   time: string;
   address: string;
   totalAmount: number;
+  isPaid?: boolean;
 }): Promise<void> {
   const sharedData = {
     bookingId: params.bookingId,
     customerName: params.customerName,
     agentName: params.agentName,
     serviceName: params.serviceName,
+    serviceImage: params.serviceImage,
     date: params.date,
     time: params.time,
     address: params.address,
     totalAmount: params.totalAmount,
+    isPaid: params.isPaid ?? true,
   };
 
   await Promise.allSettled([

@@ -24,8 +24,11 @@ import {
   formatHumanDateTime,
   sanitizeBookingNotesForDisplay,
 } from '../../services/dateFormatter';
-
-const TRAVEL_FEE_NGN = 2500;
+import {
+  DEFAULT_BOOKING_FEE,
+  getBookingFeeSettings,
+  BookingFeeSettings,
+} from '../../services/platformSettingsService';
 
 interface BookingDetailSheetProps {
   booking: Booking | null;
@@ -159,6 +162,11 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [feeConfig, setFeeConfig] = useState<BookingFeeSettings>(DEFAULT_BOOKING_FEE);
+
+  useEffect(() => {
+    void getBookingFeeSettings().then(setFeeConfig);
+  }, []);
   const [calendarSaved, setCalendarSaved] = useState<boolean>(false);
 
   useEffect(() => {
@@ -210,8 +218,9 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       ? Math.round(booking.amountPaidKobo / 100)
       : booking.price || 0
     : 0;
-  const serviceFeeNgn = totalNgn > TRAVEL_FEE_NGN ? totalNgn - TRAVEL_FEE_NGN : totalNgn;
-  const hasTransitBreakdown = totalNgn > TRAVEL_FEE_NGN;
+  const feeAmountNgn = feeConfig.amountNgn;
+  const serviceFeeNgn = feeAmountNgn > 0 && totalNgn > feeAmountNgn ? totalNgn - feeAmountNgn : totalNgn;
+  const hasProtectionBreakdown = feeAmountNgn > 0 && totalNgn > feeAmountNgn;
   const bookingCode = booking ? `#${booking.id.slice(0, 8).toUpperCase()}` : '';
 
   const handleCopy = async (value: string, label: string) => {
@@ -367,16 +376,16 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                       <div key={step.label} className="relative z-10 flex flex-col items-center gap-1.5">
                         <span
                           className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${step.done
-                              ? 'bg-brand-interactive text-white shadow-[0_0_0_4px_rgba(108,53,166,0.14)]'
-                              : 'bg-white dark:bg-[#1E1B28] border-2 border-[#D8CEEB] dark:border-white/20'
+                            ? 'bg-brand-interactive text-white shadow-[0_0_0_4px_rgba(108,53,166,0.14)]'
+                            : 'bg-white dark:bg-[#1E1B28] border-2 border-[#D8CEEB] dark:border-white/20'
                             }`}
                         >
                           {step.done && <Check className="w-3 h-3 stroke-[3]" />}
                         </span>
                         <span
                           className={`text-[11px] font-semibold ${step.done
-                              ? 'text-[#191521] dark:text-white'
-                              : 'text-[#8C859B] dark:text-[#736E82]'
+                            ? 'text-[#191521] dark:text-white'
+                            : 'text-[#8C859B] dark:text-[#736E82]'
                             }`}
                         >
                           {step.label}
@@ -510,7 +519,7 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                 </div>
 
                 <div className="space-y-1.5 text-xs sm:text-sm">
-                  {hasTransitBreakdown && (
+                  {hasProtectionBreakdown && (
                     <>
                       <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
                         <span>{booking.serviceName}</span>
@@ -519,9 +528,9 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                         </span>
                       </div>
                       <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
-                        <span>Doorstep transit &amp; sanitized kit</span>
+                        <span>{feeConfig.label}</span>
                         <span className="tabular-nums font-medium text-[#191521] dark:text-white">
-                          ₦{TRAVEL_FEE_NGN.toLocaleString()}
+                          ₦{feeAmountNgn.toLocaleString()}
                         </span>
                       </div>
                     </>

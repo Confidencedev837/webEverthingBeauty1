@@ -21,14 +21,17 @@ import {
   ChevronRight,
   Mail,
   Send,
+  Bell,
+  Check,
 } from 'lucide-react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
   VerificationStatus,
   Agent,
   ChatThreadSummary,
   ChatContextTarget,
   UserRole,
+  AdminAlertRecord,
 } from '../types';
 import {
   getAgents,
@@ -41,12 +44,20 @@ import {
   fetchAdminBroadcastRecipients,
   BroadcastAudience,
   BroadcastRecipient,
+  fetchAdminAlerts,
+  markAdminAlertRead,
+  markAllAdminAlertsRead,
 } from '../services/adminOpsService';
 import {
   SupportThread,
   listAllSupportThreadsForAdmin,
 } from '../services/supportService';
 import { sendAgentVerificationEmail, sendPromoCampaignEmail } from '../services/emailService';
+import {
+  DEFAULT_BOOKING_FEE,
+  getBookingFeeSettings,
+  updateBookingFeeSettings,
+} from '../services/platformSettingsService';
 import { prepareAuthRedirect } from '../services/navigationState';
 import { formatChatListTimestamp, formatHumanDateTime } from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
@@ -55,19 +66,34 @@ import ConfirmActionModal from '../components/ConfirmActionModal';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 
-type AdminTab = 'pulse' | 'support' | 'verification' | 'users' | 'audit' | 'broadcast';
+type AdminTab = 'pulse' | 'alerts' | 'support' | 'verification' | 'users' | 'audit' | 'broadcast';
+
+const ADMIN_TABS: readonly AdminTab[] = [
+  'pulse',
+  'alerts',
+  'support',
+  'verification',
+  'users',
+  'audit',
+  'broadcast',
+];
 
 const AdminDashboard: React.FC = () => {
   const { user, currentUser, role, loading: authLoading, signOut } = useAuth();
   const { showSnackbar } = useSnackbar();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const prefersReducedMotion = useReducedMotion();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('pulse');
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    const raw = searchParams.get('tab');
+    return raw && (ADMIN_TABS as readonly string[]).includes(raw) ? (raw as AdminTab) : 'pulse';
+  });
   const [agents, setAgents] = useState<Agent[]>([]);
   const [auditThreads, setAuditThreads] = useState<ChatThreadSummary[]>([]);
   const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
+  const [alerts, setAlerts] = useState<AdminAlertRecord[]>([]);
   const [snapshot, setSnapshot] = useState<AdminLiveSnapshot | null>(null);
 
   const [selectedAuditTarget, setSelectedAuditTarget] = useState<ChatContextTarget | null>(null);
@@ -90,6 +116,9 @@ const AdminDashboard: React.FC = () => {
   const [isBroadcastConfirmOpen, setIsBroadcastConfirmOpen] = useState(false);
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
   const [broadcastProgress, setBroadcastProgress] = useState<{ sent: number; total: number } | null>(null);
+  const [bookingFeeAmount, setBookingFeeAmount] = useState<string>(String(DEFAULT_BOOKING_FEE.amountNgn));
+  const [bookingFeeLabel, setBookingFeeLabel] = useState<string>(DEFAULT_BOOKING_FEE.label);
+  const [savingBookingFee, setSavingBookingFee] = useState(false);
 
   // Strict route guard: only authenticated ADMIN users may view AdminDashboard
   useEffect(() => {
@@ -107,6 +136,21 @@ const AdminDashboard: React.FC = () => {
     }
   }, [authLoading, user, role, navigate]);
 
+  const selectAdminTab = (next: AdminTab) => {
+    setActiveTab(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === 'pulse') params.delete('tab');
+    else params.set('tab', next);
+    setSearchParams(params, { replace: true });
+  };
+
+  useEffect(() => {
+    const raw = searchParams.get('tab');
+    if (raw && (ADMIN_TABS as readonly string[]).includes(raw) && raw !== activeTab) {
+      setActiveTab(raw as AdminTab);
+    }
+  }, [searchParams, activeTab]);
+
   const loadAdminData = useCallback(
     async (isManual = false) => {
       if (!user || role !== UserRole.ADMIN) return;
@@ -115,12 +159,14 @@ const AdminDashboard: React.FC = () => {
       setError(null);
 
       try {
-        const [agentsRes, threadsRes, liveRes, supportRes, recipientsRes] = await Promise.all([
+        const [agentsRes, threadsRes, liveRes, supportRes, recipientsRes, alertsRes, feeRes] = await Promise.all([
           getAgents(),
           getChatThreadsForUser(user.id, 'admin'),
           fetchAdminLiveSnapshot(),
           listAllSupportThreadsForAdmin(),
           fetchAdminBroadcastRecipients(),
+          fetchAdminAlerts(80),
+          getBookingFeeSettings(true),
         ]);
 
         if (agentsRes.error) setError(agentsRes.error);
@@ -130,6 +176,9 @@ const AdminDashboard: React.FC = () => {
         setSnapshot(liveRes);
         setSupportThreads(supportRes);
         setBroadcastRecipients(recipientsRes);
+        setAlerts(alertsRes);
+        setBookingFeeAmount(String(feeRes.amountNgn));
+        setBookingFeeLabel(feeRes.label);
       } catch {
         setError('Could not load live company data right now. Please refresh.');
       } finally {
@@ -241,6 +290,57 @@ const AdminDashboard: React.FC = () => {
     );
   }
 
+  const unreadAlerts = useMemo(() => alerts.filter((a) => !a.isRead), [alerts]);
+
+  const handleMarkAlertRead = async (alertId: string) => {
+    const ok = await markAdminAlertRead(alertId);
+    if (ok) {
+      setAlerts((prev) =>
+        prev.map((a) =>
+          a.id === alertId ? { ...a, isRead: true, readAt: new Date().toISOString() } : a
+        )
+      );
+    }
+  };
+
+  const handleMarkAllAlertsRead = async () => {
+    const ok = await markAllAdminAlertsRead();
+    if (ok) {
+      const nowIso = new Date().toISOString();
+      setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true, readAt: a.readAt || nowIso })));
+      showSnackbar('All alerts marked as reviewed.', 'success');
+    }
+  };
+
+  const handleSaveBookingFee = async () => {
+    const numericFee = Number(bookingFeeAmount.replace(/[^0-9]/g, ''));
+    if (!Number.isFinite(numericFee) || numericFee < 0 || numericFee > 100_000) {
+      showSnackbar('Enter a valid amount between ₦0 and ₦100,000.', 'error');
+      return;
+    }
+
+    setSavingBookingFee(true);
+    const res = await updateBookingFeeSettings({
+      amountNgn: numericFee,
+      label: bookingFeeLabel.trim() || DEFAULT_BOOKING_FEE.label,
+      updatedBy: user?.id,
+    });
+    setSavingBookingFee(false);
+
+    if (res.success && res.settings) {
+      setBookingFeeAmount(String(res.settings.amountNgn));
+      setBookingFeeLabel(res.settings.label);
+      showSnackbar(
+        res.settings.amountNgn === 0
+          ? `${res.settings.label} fee set to ₦0 (waived at checkout).`
+          : `${res.settings.label} updated to ₦${res.settings.amountNgn.toLocaleString()} live for all new checkouts.`,
+        'success'
+      );
+    } else {
+      showSnackbar(res.error || 'Could not update the booking fee right now.', 'error');
+    }
+  };
+
   const navItems: Array<{
     id: AdminTab;
     label: string;
@@ -248,45 +348,52 @@ const AdminDashboard: React.FC = () => {
     icon: React.ReactNode;
     badge?: number;
   }> = [
-    {
-      id: 'pulse',
-      label: 'Live Pulse',
-      mobileLabel: 'Pulse',
-      icon: <Activity className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'support',
-      label: 'Support Desk',
-      mobileLabel: 'Support',
-      icon: <Headphones className="w-[18px] h-[18px]" />,
-      badge: openSupportThreads.length > 0 ? openSupportThreads.length : undefined,
-    },
-    {
-      id: 'verification',
-      label: 'Verification',
-      mobileLabel: 'Verify',
-      icon: <ShieldCheck className="w-[18px] h-[18px]" />,
-      badge: pendingAgents.length > 0 ? pendingAgents.length : undefined,
-    },
-    {
-      id: 'users',
-      label: 'Specialists',
-      mobileLabel: 'Pros',
-      icon: <Users className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'audit',
-      label: 'Chat Audit',
-      mobileLabel: 'Chats',
-      icon: <MessageSquare className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'broadcast',
-      label: 'Email Broadcast',
-      mobileLabel: 'Email',
-      icon: <Mail className="w-[18px] h-[18px]" />,
-    },
-  ];
+      {
+        id: 'pulse',
+        label: 'Live Pulse',
+        mobileLabel: 'Pulse',
+        icon: <Activity className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'alerts',
+        label: 'Alerts',
+        mobileLabel: 'Alerts',
+        icon: <Bell className="w-[18px] h-[18px]" />,
+        badge: unreadAlerts.length > 0 ? unreadAlerts.length : undefined,
+      },
+      {
+        id: 'support',
+        label: 'Support Desk',
+        mobileLabel: 'Support',
+        icon: <Headphones className="w-[18px] h-[18px]" />,
+        badge: openSupportThreads.length > 0 ? openSupportThreads.length : undefined,
+      },
+      {
+        id: 'verification',
+        label: 'Verification',
+        mobileLabel: 'Verify',
+        icon: <ShieldCheck className="w-[18px] h-[18px]" />,
+        badge: pendingAgents.length > 0 ? pendingAgents.length : undefined,
+      },
+      {
+        id: 'users',
+        label: 'Specialists',
+        mobileLabel: 'Pros',
+        icon: <Users className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'audit',
+        label: 'Chat Audit',
+        mobileLabel: 'Chats',
+        icon: <MessageSquare className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'broadcast',
+        label: 'Email Broadcast',
+        mobileLabel: 'Email',
+        icon: <Mail className="w-[18px] h-[18px]" />,
+      },
+    ];
 
   const targetRecipients = useMemo(() => {
     if (broadcastAudience === 'all') return broadcastRecipients;
@@ -350,19 +457,21 @@ const AdminDashboard: React.FC = () => {
   return (
     <LayoutGroup id="admin-ops-v2">
       <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] text-[#191521] dark:text-white pt-16 lg:pt-24 pb-24 lg:pb-16">
-        {/* Mobile Sticky 5-Tab Bar */}
+        {/* Mobile Sticky Scrollable Tab Bar */}
         <div className="lg:hidden sticky top-16 z-30 bg-[#FAF8FD]/90 dark:bg-[#0D0C11]/90 backdrop-blur-xl border-b border-[#E7DFF3] dark:border-white/[0.08]">
-          <nav aria-label="Admin sections" className="grid grid-cols-5 max-w-xl mx-auto px-2 py-1.5">
+          <nav
+            aria-label="Admin sections"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-2xl mx-auto px-2 py-1.5"
+          >
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer ${
-                    active ? 'text-brand-primary dark:text-white' : 'text-[#6D667B] dark:text-[#9690A6]'
-                  }`}
+                  onClick={() => selectAdminTab(item.id)}
+                  className={`relative shrink-0 min-w-[68px] min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 px-2.5 cursor-pointer ${active ? 'text-brand-primary dark:text-white' : 'text-[#6D667B] dark:text-[#9690A6]'
+                    }`}
                 >
                   {active && (
                     <motion.span
@@ -413,12 +522,11 @@ const AdminDashboard: React.FC = () => {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      className={`w-full px-3.5 py-3 rounded-2xl text-sm font-semibold flex items-center justify-between transition-colors cursor-pointer ${
-                        active
+                      onClick={() => selectAdminTab(item.id)}
+                      className={`w-full px-3.5 py-3 rounded-2xl text-sm font-semibold flex items-center justify-between transition-colors cursor-pointer ${active
                           ? 'bg-brand-interactive text-white shadow-md'
                           : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
-                      }`}
+                        }`}
                     >
                       <span className="inline-flex items-center gap-3">
                         {item.icon}
@@ -495,9 +603,41 @@ const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 1: LIVE PULSE (Stats + Booking Lookup + Chronological Activity Stream) */}
+            {/* TAB 1: LIVE PULSE (Stats + Unread Alert Strip + Booking Lookup + Chronological Activity Stream) */}
             {activeTab === 'pulse' && (
               <div className="space-y-8">
+                {/* Live Unread Operations Alerts Banner right on Admin Home */}
+                {unreadAlerts.length > 0 && (
+                  <section
+                    aria-label="Unread operations alerts"
+                    className="border-l-2 border-amber-400 pl-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-400/[0.08] rounded-r-2xl pr-4"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                        <Bell className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {unreadAlerts.length}{' '}
+                          {unreadAlerts.length === 1 ? 'unread refund or escrow alert' : 'unread refund & escrow alerts'}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm font-semibold text-[#191521] dark:text-white truncate">
+                        {unreadAlerts[0].title}
+                      </p>
+                      <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] line-clamp-1">
+                        {unreadAlerts[0].message}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectAdminTab('alerts')}
+                      className="shrink-0 min-h-[40px] px-4 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                    >
+                      <span>Open Alerts</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </section>
+                )}
+
                 {/* Financial & Operations Unboxed Metric Grid */}
                 <section
                   aria-label="Live company metrics"
@@ -564,6 +704,95 @@ const AdminDashboard: React.FC = () => {
                       {stats?.totalServices || 0} · {stats?.averageRating || 0} avg
                     </div>
                     <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Services &amp; Rating</div>
+                  </div>
+                </section>
+
+                {/* Live Adjustable Checkout Fee ("Booking Protection") */}
+                <section
+                  aria-label="Booking protection fee settings"
+                  className="pb-6 border-b border-[#E5DCF2] dark:border-white/[0.08] space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-[#191521] dark:text-white">
+                        Checkout Fee — {bookingFeeLabel || 'Booking Protection'}
+                      </h2>
+                      <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        Added automatically at checkout and charged server-side via Paystack. Set to ₦0 to waive it during promos.
+                      </p>
+                    </div>
+                    <span className="text-sm font-extrabold tabular-nums text-brand-interactive shrink-0">
+                      Current: ₦{Number(bookingFeeAmount || 0).toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[0, 500, 1000, 1500, 2000, 2500, 3500].map((preset) => {
+                      const active = Number(bookingFeeAmount) === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setBookingFeeAmount(String(preset))}
+                          className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold tabular-nums transition-colors cursor-pointer ${active
+                              ? 'bg-brand-interactive text-white'
+                              : 'bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 text-[#4F485C] dark:text-[#C4BED2] hover:border-brand-interactive/50'
+                            }`}
+                        >
+                          {preset === 0 ? '₦0 (Free)' : `₦${preset.toLocaleString()}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                    <div className="sm:col-span-4 space-y-1">
+                      <label
+                        htmlFor="admin-booking-fee-amount"
+                        className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
+                      >
+                        Amount (NGN)
+                      </label>
+                      <input
+                        id="admin-booking-fee-amount"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        step={100}
+                        value={bookingFeeAmount}
+                        onChange={(e) => setBookingFeeAmount(e.target.value)}
+                        className="w-full min-h-[44px] px-4 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-sm font-bold tabular-nums focus:outline-none focus:border-brand-interactive"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-5 space-y-1">
+                      <label
+                        htmlFor="admin-booking-fee-label"
+                        className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
+                      >
+                        Customer-facing name
+                      </label>
+                      <input
+                        id="admin-booking-fee-label"
+                        type="text"
+                        maxLength={48}
+                        value={bookingFeeLabel}
+                        onChange={(e) => setBookingFeeLabel(e.target.value)}
+                        placeholder="Booking Protection"
+                        className="w-full min-h-[44px] px-4 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-sm font-semibold focus:outline-none focus:border-brand-interactive"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <button
+                        type="button"
+                        disabled={savingBookingFee}
+                        onClick={() => void handleSaveBookingFee()}
+                        className="w-full min-h-[44px] px-5 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer active:scale-95"
+                      >
+                        {savingBookingFee ? 'Saving...' : 'Save Fee'}
+                      </button>
+                    </div>
                   </div>
                 </section>
 
@@ -678,6 +907,111 @@ const AdminDashboard: React.FC = () => {
                     ))}
                   </div>
                 </section>
+              </div>
+            )}
+
+            {/* TAB 1B: OPERATIONS ALERTS (Refund Unlocks, Refund Transfers, Paid Declines) */}
+            {activeTab === 'alerts' && (
+              <div className="space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5DCF2] dark:border-white/[0.08]">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#191521] dark:text-white">
+                      Refunds &amp; Operations Alerts
+                    </h2>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                      Every declined paid booking and refund event logs here and emails{' '}
+                      <span className="font-semibold text-[#191521] dark:text-white">
+                        ebeautyuniversal@gmail.com
+                      </span>{' '}
+                      automatically.
+                    </p>
+                  </div>
+                  {unreadAlerts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkAllAlertsRead()}
+                      className="shrink-0 min-h-[40px] px-4 rounded-full bg-brand-interactive/12 hover:bg-brand-interactive text-brand-interactive hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Mark All Reviewed ({unreadAlerts.length})</span>
+                    </button>
+                  )}
+                </div>
+
+                {alerts.length > 0 ? (
+                  <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-b border-[#E5DCF2] dark:border-white/[0.08]">
+                    {alerts.map((alert) => {
+                      const accentBar =
+                        alert.severity === 'urgent'
+                          ? 'border-rose-500'
+                          : alert.severity === 'info'
+                            ? 'border-emerald-500'
+                            : 'border-amber-400';
+                      return (
+                        <div
+                          key={alert.id}
+                          className={`py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4 ${alert.isRead ? 'opacity-70' : ''
+                            }`}
+                        >
+                          <div className={`border-l-2 ${accentBar} pl-3.5 space-y-1 min-w-0`}>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-[#191521] dark:text-white">
+                                {alert.title}
+                              </span>
+                              {!alert.isRead && (
+                                <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                                  · New
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs sm:text-[13px] text-[#4E475B] dark:text-[#B5AFC4] leading-relaxed">
+                              {alert.message}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#7A7288] dark:text-[#8E89A0] pt-0.5">
+                              <span>{formatChatListTimestamp(alert.createdAt)}</span>
+                              {typeof alert.amountNgn === 'number' && alert.amountNgn > 0 && (
+                                <span className="font-bold tabular-nums text-[#191521] dark:text-white">
+                                  ₦{Math.round(alert.amountNgn).toLocaleString()}
+                                </span>
+                              )}
+                              {typeof alert.metadata?.shortCode === 'string' && (
+                                <span className="font-mono">{alert.metadata.shortCode}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 flex items-center gap-2 sm:pl-4">
+                            {!alert.isRead ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkAlertRead(alert.id)}
+                                className="min-h-[38px] px-4 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive hover:text-white text-xs font-bold text-[#191521] dark:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Mark Reviewed</span>
+                              </button>
+                            ) : (
+                              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                                <CheckCircle className="w-3.5 h-3.5" />
+                                <span>Reviewed</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="py-14 text-center space-y-2 border-b border-[#E5DCF2] dark:border-white/[0.08]">
+                    <Bell className="w-8 h-8 text-amber-500/80 mx-auto" />
+                    <h3 className="text-base font-bold text-[#191521] dark:text-white">
+                      No refund or escrow alerts yet
+                    </h3>
+                    <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] max-w-sm mx-auto">
+                      Whenever a paid booking is declined or a customer claims a refund, the live alert appears here and gets sent to ebeautyuniversal@gmail.com.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -824,13 +1158,12 @@ const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
                     <span
-                      className={`text-xs font-bold shrink-0 ${
-                        agent.verificationStatus === VerificationStatus.VERIFIED
+                      className={`text-xs font-bold shrink-0 ${agent.verificationStatus === VerificationStatus.VERIFIED
                           ? 'text-emerald-600'
                           : agent.verificationStatus === VerificationStatus.PENDING
                             ? 'text-amber-600'
                             : 'text-rose-600'
-                      }`}
+                        }`}
                     >
                       {agent.verificationStatus}
                     </span>
@@ -909,11 +1242,10 @@ const AdminDashboard: React.FC = () => {
                           key={opt.id}
                           type="button"
                           onClick={() => setBroadcastAudience(opt.id)}
-                          className={`min-h-[42px] px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer active:scale-95 ${
-                            active
+                          className={`min-h-[42px] px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer active:scale-95 ${active
                               ? 'bg-brand-interactive text-white shadow-sm'
                               : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#C5BFD6] border border-[#E5DCF2] dark:border-white/10'
-                          }`}
+                            }`}
                         >
                           {opt.label}
                         </button>
@@ -1065,13 +1397,12 @@ const AdminDashboard: React.FC = () => {
         {/* Custom Confirmation: Send Broadcast Email */}
         <ConfirmActionModal
           isOpen={isBroadcastConfirmOpen}
-          question={`Are you sure you want to send this email to ${targetRecipients.length} ${
-            broadcastAudience === 'all'
+          question={`Are you sure you want to send this email to ${targetRecipients.length} ${broadcastAudience === 'all'
               ? 'users'
               : broadcastAudience === 'agent'
                 ? 'specialists'
                 : 'customers'
-          }?`}
+            }?`}
           description={`Subject: "${broadcastSubject.trim()}"`}
           cancelLabel="Go Back"
           confirmLabel="Yes, Send Email"

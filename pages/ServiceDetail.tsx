@@ -67,6 +67,12 @@ const ServiceDetail: React.FC = () => {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
 
+  useEffect(() => {
+    if (service?.name) {
+      document.title = `${service.name} — Everything Beauty`;
+    }
+  }, [service?.name]);
+
   const shimmerControls = useAnimationControls();
   const lastScrollY = useRef(0);
   const isShimmerRunning = useRef(false);

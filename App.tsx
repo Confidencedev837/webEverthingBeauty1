@@ -62,6 +62,96 @@ const FooterGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   return isHiddenPrefix || isRootHandle ? null : <>{children}</>;
 };
 
+/**
+ * Dynamically updates the browser tab title (`document.title`) to match the active page & section.
+ */
+const RouteTitleManager: React.FC = () => {
+  const { pathname, search } = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const tab = (params.get('tab') || '').toLowerCase();
+    const cleanPath = pathname.replace(/\/+$/, '') || '/';
+
+    let title = 'Everything Beauty — Doorstep Beauty in Lagos & Ibadan';
+
+    if (cleanPath === '/') {
+      title = 'Everything Beauty — Doorstep Beauty in Lagos & Ibadan';
+    } else if (cleanPath === '/services') {
+      title = 'Explore Services — Everything Beauty';
+    } else if (cleanPath.startsWith('/services/')) {
+      title = 'Service Details — Everything Beauty';
+    } else if (cleanPath.startsWith('/book/') || cleanPath.startsWith('/booking/')) {
+      title = 'Book an Appointment — Everything Beauty';
+    } else if (cleanPath === '/agents') {
+      title = 'Verified Specialists — Everything Beauty';
+    } else if (cleanPath === '/dashboard' || cleanPath === '/customer/dashboard') {
+      const dashMap: Record<string, string> = {
+        messages: 'Messages',
+        wallet: 'Wallet & Transactions',
+        receipts: 'Wallet & Transactions',
+        saved: 'Saved & Following',
+        favorites: 'Saved & Following',
+        liked: 'Liked Looks',
+        following: 'Following',
+        history: 'Past Visits',
+        account: 'Edit Profile',
+        profile: 'Edit Profile',
+      };
+      title = `${dashMap[tab] || 'Your Dashboard'} — Everything Beauty`;
+    } else if (cleanPath === '/customer/profile') {
+      title = 'Edit Profile — Everything Beauty';
+    } else if (cleanPath === '/agent/dashboard') {
+      const agentMap: Record<string, string> = {
+        bookings: 'Your Bookings',
+        insights: 'Studio Insights',
+        messages: 'Messages',
+        availability: 'Working Hours',
+        services: 'Your Services',
+        transactions: 'Transactions',
+        payouts: 'Payouts & Bank',
+        reviews: 'Client Reviews',
+        profile: 'Edit Studio Profile',
+      };
+      title = `${agentMap[tab] || 'Specialist Studio'} — Everything Beauty`;
+    } else if (cleanPath === '/agent/create-service' || cleanPath === '/create-service') {
+      title = 'Add a Service — Everything Beauty';
+    } else if (cleanPath === '/admin/dashboard') {
+      const adminMap: Record<string, string> = {
+        alerts: 'Alerts · Admin Operations',
+        support: 'Support Desk · Admin Operations',
+        verification: 'Verification · Admin Operations',
+        users: 'Specialists · Admin Operations',
+        audit: 'Chat Audit · Admin Operations',
+        broadcast: 'Email Broadcast · Admin Operations',
+      };
+      title = `${adminMap[tab] || 'Admin Operations'} — Everything Beauty`;
+    } else if (cleanPath === '/auth' || cleanPath === '/admin/login') {
+      title = 'Sign In — Everything Beauty';
+    } else if (cleanPath === '/about') {
+      title = 'About Us — Everything Beauty';
+    } else if (cleanPath === '/faq') {
+      title = 'Help & FAQ — Everything Beauty';
+    } else if (cleanPath === '/contact') {
+      title = 'Contact Us — Everything Beauty';
+    } else if (cleanPath === '/terms') {
+      title = 'Terms of Service — Everything Beauty';
+    } else if (cleanPath === '/privacy') {
+      title = 'Privacy Policy — Everything Beauty';
+    } else if (cleanPath === '/partner-agreement') {
+      title = 'Specialist Agreement — Everything Beauty';
+    } else if (cleanPath === '/reset-password') {
+      title = 'Reset Password — Everything Beauty';
+    } else if (cleanPath.startsWith('/agent/') || cleanPath.startsWith('/agents/') || /^\/[^/]+$/.test(cleanPath)) {
+      title = 'Specialist Profile — Everything Beauty';
+    }
+
+    document.title = title;
+  }, [pathname, search]);
+
+  return null;
+};
+
 const App: React.FC = () => {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('theme-mode');
@@ -150,6 +240,7 @@ const App: React.FC = () => {
 
   return (
     <Router>
+      <RouteTitleManager />
       <SmoothScroll>
         <AuthProvider>
           <SnackbarProvider>

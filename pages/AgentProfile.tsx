@@ -700,6 +700,12 @@ const AgentProfile: React.FC = () => {
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
 
   const [agent, setAgent] = useState<Agent | null>(null);
+
+  useEffect(() => {
+    if (agent?.name) {
+      document.title = `${agent.name} — Everything Beauty`;
+    }
+  }, [agent?.name]);
   const [services, setServices] = useState<Service[]>([]);
   const [allServices, setAllServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);

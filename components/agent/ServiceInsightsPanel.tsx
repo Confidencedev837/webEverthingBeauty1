@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   Eye,
@@ -103,6 +103,65 @@ const InsightsServiceThumb: React.FC<{ service: Service }> = ({ service }) => {
   );
 };
 
+const AnimatedBounceCount: React.FC<{
+  value: number;
+  delay?: number;
+  className?: string;
+}> = ({ value, delay = 0, className = '' }) => {
+  const prefersReducedMotion = useReducedMotion();
+  const [display, setDisplay] = useState(prefersReducedMotion ? value : 0);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setDisplay(value);
+      return;
+    }
+    let frameId = 0;
+    const durationMs = 460;
+    const startDelay = Math.max(0, delay * 1000);
+    const timeoutId = window.setTimeout(() => {
+      const start = performance.now();
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / durationMs);
+        // Overshoot-free ease-out cubic for clean numeric roll while Framer handles the bounce
+        const eased = 1 - Math.pow(1 - t, 3);
+        setDisplay(Math.round(value * eased));
+        if (t < 1) {
+          frameId = window.requestAnimationFrame(tick);
+        }
+      };
+      frameId = window.requestAnimationFrame(tick);
+    }, startDelay);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [value, delay, prefersReducedMotion]);
+
+  return (
+    <motion.span
+      key={`${value}`}
+      initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.68, y: 6 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0.1 }
+          : {
+              type: 'spring',
+              stiffness: 460,
+              damping: 16,
+              mass: 0.72,
+              delay,
+            }
+      }
+      className={`inline-block tabular-nums ${className}`}
+    >
+      {display.toLocaleString()}
+    </motion.span>
+  );
+};
+
 interface ServiceRowAnalyticsDrawerProps {
   service: Service;
   metrics: CombinedServiceMetrics;
@@ -176,41 +235,43 @@ export const ServiceRowAnalyticsDrawer: React.FC<ServiceRowAnalyticsDrawerProps>
           </p>
         </div>
 
-        {/* Clean Animated Horizontal Bar Graph */}
-        <div className="space-y-2.5 pt-0.5">
+        {/* Clean Animated Horizontal Bar Graph — larger bounce numbers seated right next to each bar */}
+        <div className="space-y-3 pt-1">
           {bars.map((bar, idx) => {
             const pct =
               bar.value > 0
-                ? Math.max(12, Math.round((bar.value / maxVal) * 100))
-                : 4;
+                ? Math.max(14, Math.round((bar.value / maxVal) * 100))
+                : 5;
             return (
-              <div key={bar.label} className="flex items-center gap-3">
-                <div className="w-20 shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#5E586B] dark:text-[#B5AFC4]">
+              <div key={bar.label} className="flex items-center gap-2.5">
+                <div className="w-[74px] shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#5E586B] dark:text-[#B5AFC4]">
                   {bar.icon}
                   <span>{bar.label}</span>
                 </div>
-                <div className="flex-1 h-2.5 rounded-full bg-[#EFEAF6] dark:bg-white/[0.07] overflow-hidden">
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${pct}%` }}
-                    transition={
-                      prefersReducedMotion
-                        ? { duration: 0.1 }
-                        : {
-                            type: 'spring',
-                            stiffness: 170,
-                            damping: 22,
-                            delay: idx * 0.045,
-                          }
-                    }
-                    className={`h-full rounded-full ${bar.barClass}`}
+                <div className="flex-1 flex items-center gap-2 min-w-0">
+                  <div className="flex-1 h-2.5 rounded-full bg-[#EFEAF6] dark:bg-white/[0.08] overflow-hidden">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${pct}%` }}
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0.1 }
+                          : {
+                              type: 'spring',
+                              stiffness: 185,
+                              damping: 20,
+                              delay: idx * 0.055,
+                            }
+                      }
+                      className={`h-full rounded-full ${bar.barClass}`}
+                    />
+                  </div>
+                  <AnimatedBounceCount
+                    value={bar.value}
+                    delay={idx * 0.065 + 0.06}
+                    className={`min-w-[26px] text-left text-base sm:text-lg font-extrabold leading-none tracking-tight shrink-0 ${bar.textClass}`}
                   />
                 </div>
-                <span
-                  className={`w-9 text-right text-xs font-bold tabular-nums shrink-0 ${bar.textClass}`}
-                >
-                  {bar.value}
-                </span>
               </div>
             );
           })}

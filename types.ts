@@ -245,3 +245,37 @@ export interface PaymentTransactionRecord {
   paidAt?: string;
   createdAt: string;
 }
+
+export interface BookingCompletionCodeRecord {
+  bookingId: string;
+  code: string;
+  attempts: number;
+  maxAttempts: number;
+  requestedAt: string;
+  expiresAt: string;
+  usedAt?: string | null;
+}
+
+export type AdminAlertCategory =
+  | 'refund_unlocked'
+  | 'refund_claimed'
+  | 'booking_declined'
+  | 'payout_requested'
+  | 'dispute'
+  | 'system';
+
+export interface AdminAlertRecord {
+  id: string;
+  category: AdminAlertCategory;
+  severity: 'info' | 'warning' | 'urgent';
+  title: string;
+  message: string;
+  bookingId?: string | null;
+  agentId?: string | null;
+  customerId?: string | null;
+  amountNgn?: number | null;
+  metadata?: Record<string, unknown>;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}

@@ -39,13 +39,7 @@ import LoadingState from '../components/LoadingState';
 
 type AuthView = 'login' | 'signup' | 'forgot' | 'onboarding';
 
-const NIGERIAN_STATES = [
-  'Lagos', 'FCT - Abuja', 'Rivers', 'Oyo', 'Edo', 'Delta', 'Anambra', 'Enugu',
-  'Abia', 'Adamawa', 'Akwa Ibom', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River',
-  'Ebonyi', 'Ekiti', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi',
-  'Kogi', 'Kwara', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Plateau', 'Sokoto',
-  'Taraba', 'Yobe', 'Zamfara'
-];
+const NIGERIAN_STATES = ['Lagos', 'Ibadan'];
 
 const POPULAR_SPECIALTIES = CANONICAL_SERVICE_CATEGORIES;
 
@@ -801,7 +795,7 @@ const Auth: React.FC = () => {
                         type="text"
                         value={specificArea}
                         onChange={(e) => setSpecificArea(e.target.value)}
-                        placeholder="e.g. Lekki Phase 1, Wuse 2"
+                        placeholder="e.g. Lekki Phase 1, Bodija"
                         className="w-full p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
                       />
                     </div>
@@ -1343,7 +1337,7 @@ const Auth: React.FC = () => {
                                 type="text"
                                 value={specificArea}
                                 onChange={(e) => setSpecificArea(e.target.value)}
-                                placeholder="e.g. Lekki Phase 1, Wuse 2"
+                                placeholder="e.g. Lekki Phase 1, Bodija"
                                 className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
                               />
                             </div>

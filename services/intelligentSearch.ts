@@ -65,9 +65,9 @@ export const BEAUTY_DOMAINS: Record<
 };
 
 export const NIGERIAN_LOCATIONS = [
-  'lagos', 'abuja', 'lekki', 'ikeja', 'yaba', 'vi', 'victoria island', 'surulere',
-  'ikoyi', 'maryland', 'garki', 'wuse', 'maitama', 'ibadan', 'port harcourt', 'ph',
-  'festac', 'ajah', 'gbagada', 'magodo', 'ogba', 'enugu', 'asaba', 'calabar'
+  'lagos', 'lekki', 'ikeja', 'yaba', 'vi', 'victoria island', 'surulere',
+  'ikoyi', 'maryland', 'festac', 'ajah', 'gbagada', 'magodo', 'ogba',
+  'ibadan', 'bodija', 'ring road', 'akobo', 'jericho', 'oluyole', 'dugbe', 'challenge'
 ];
 
 export const TRENDING_SEARCH_TAGS = [

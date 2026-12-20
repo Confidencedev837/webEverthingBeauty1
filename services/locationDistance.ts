@@ -1,7 +1,8 @@
 /**
- * Pure-TypeScript Nigerian launch area coordinates & Haversine distance helpers.
+ * Pure-TypeScript Lagos & Ibadan launch area coordinates & Haversine distance helpers.
  * Used only when a customer explicitly taps "Near Me" (never auto-prompted on load).
  */
+import { isWithinLaunchCities, OUTSIDE_LAUNCH_AREA_MESSAGE } from './launchLocations';
 
 export interface Coordinates {
   lat: number;
@@ -15,60 +16,35 @@ export const NEAR_ME_DEFAULT_KM = 20;
 
 const AREA_COORDINATES: ReadonlyArray<{ keywords: string[]; coords: Coordinates }> = [
   // Lagos Island & Lekki Axis
-  { keywords: ['lekki phase 1', 'lekki'], coords: { lat: 6.4474, lng: 3.4737 } },
-  { keywords: ['victoria island', 'vi', 'v.i'], coords: { lat: 6.4281, lng: 3.4219 } },
-  { keywords: ['ikoyi'], coords: { lat: 6.4549, lng: 3.4346 } },
-  { keywords: ['ajah', 'sangotedo', 'chevron'], coords: { lat: 6.4698, lng: 3.5852 } },
+  { keywords: ['lekki phase 1', 'lekki', 'ikate', 'osapa', 'agungi', 'jakande', 'ologolo'], coords: { lat: 6.4474, lng: 3.4737 } },
+  { keywords: ['victoria island', 'vi', 'v.i', 'oniru'], coords: { lat: 6.4281, lng: 3.4219 } },
+  { keywords: ['ikoyi', 'banana island'], coords: { lat: 6.4549, lng: 3.4346 } },
+  { keywords: ['ajah', 'sangotedo', 'chevron', 'vgc', 'orchid'], coords: { lat: 6.4698, lng: 3.5852 } },
   { keywords: ['lagos island', 'marina', 'cms'], coords: { lat: 6.4541, lng: 3.3947 } },
   // Lagos Mainland
-  { keywords: ['ikeja', 'allen', 'opebi', 'alausa'], coords: { lat: 6.6018, lng: 3.3515 } },
-  { keywords: ['yaba', 'akoka', 'ebute metta'], coords: { lat: 6.5095, lng: 3.3711 } },
+  { keywords: ['ikeja', 'allen', 'opebi', 'alausa', 'ikeja gra'], coords: { lat: 6.6018, lng: 3.3515 } },
+  { keywords: ['yaba', 'akoka', 'ebute metta', 'sabo'], coords: { lat: 6.5095, lng: 3.3711 } },
   { keywords: ['surulere', 'bode thomas', 'adeniran'], coords: { lat: 6.4969, lng: 3.3489 } },
   { keywords: ['gbagada', 'anthony', 'maryland'], coords: { lat: 6.5568, lng: 3.3869 } },
   { keywords: ['magodo', 'omole', 'ojodu', 'berger'], coords: { lat: 6.6215, lng: 3.3792 } },
-  { keywords: ['ogba', 'agege', 'abule egba'], coords: { lat: 6.6342, lng: 3.3292 } },
+  { keywords: ['ogba', 'agege', 'abule egba', 'iyana ipaja'], coords: { lat: 6.6342, lng: 3.3292 } },
   { keywords: ['festac', 'amuwo', 'mile 2', 'isolo', 'okota'], coords: { lat: 6.4664, lng: 3.2835 } },
-  { keywords: ['oshodi', 'mushin', 'ilupeju'], coords: { lat: 6.5553, lng: 3.3436 } },
+  { keywords: ['oshodi', 'mushin', 'ilupeju', 'shomolu', 'bariga', 'ketu'], coords: { lat: 6.5553, lng: 3.3436 } },
   { keywords: ['ikorodu'], coords: { lat: 6.6194, lng: 3.5105 } },
   { keywords: ['badagry'], coords: { lat: 6.4316, lng: 2.8876 } },
   { keywords: ['epe'], coords: { lat: 6.5841, lng: 3.9834 } },
 
-  // FCT Abuja
-  { keywords: ['wuse', 'wuse 2', 'wuse ii'], coords: { lat: 9.0747, lng: 7.476 } },
-  { keywords: ['maitama'], coords: { lat: 9.0882, lng: 7.4934 } },
-  { keywords: ['garki'], coords: { lat: 9.0319, lng: 7.4828 } },
-  { keywords: ['asokoro'], coords: { lat: 9.0479, lng: 7.5155 } },
-  { keywords: ['jabi', 'utako', 'life camp'], coords: { lat: 9.0643, lng: 7.4244 } },
-  { keywords: ['gwarinpa'], coords: { lat: 9.1099, lng: 7.4042 } },
-  { keywords: ['kubwa'], coords: { lat: 9.1538, lng: 7.322 } },
-  { keywords: ['lugbe'], coords: { lat: 8.9868, lng: 7.3728 } },
+  // Ibadan Districts
+  { keywords: ['bodija', 'old bodija', 'new bodija', 'ashi', 'ui', 'university of ibadan', 'samonda', 'sango'], coords: { lat: 7.4258, lng: 3.9082 } },
+  { keywords: ['akobo', 'general gas', 'kolapo ishola', 'basorun', 'bashorun'], coords: { lat: 7.4281, lng: 3.9498 } },
+  { keywords: ['jericho', 'iyaganku', 'agodi', 'mokola', 'idi ishin', 'nihort'], coords: { lat: 7.3921, lng: 3.8768 } },
+  { keywords: ['ring road', 'oluyole', 'challenge', 'felele', 'molete', 'oke ado', 'new garage'], coords: { lat: 7.3563, lng: 3.8669 } },
+  { keywords: ['dugbe', 'oke bola', 'apata'], coords: { lat: 7.3864, lng: 3.8809 } },
+  { keywords: ['iwo road', 'alakia', 'moniya', 'ojoo'], coords: { lat: 7.4021, lng: 3.9389 } },
 
-  // Rivers / Port Harcourt (specific districts first; plain 'gra' moved below city entries)
-  { keywords: ['new gra', 'port harcourt', 'phc'], coords: { lat: 4.8242, lng: 7.003 } },
-  { keywords: ['trans amadi', 'trans-amadi', 'rumuola', 'rumuokoro', 'choba'], coords: { lat: 4.8472, lng: 7.0186 } },
-
-  // South-West States
-  { keywords: ['bodija', 'ring road', 'ibadan', 'oyo'], coords: { lat: 7.3775, lng: 3.947 } },
-  { keywords: ['abeokuta', 'mowe', 'ibafo', 'sagamu', 'ota', 'ogun'], coords: { lat: 7.1475, lng: 3.3619 } },
-  { keywords: ['osogbo', 'ife', 'ile-ife', 'osun'], coords: { lat: 7.7827, lng: 4.5418 } },
-  { keywords: ['akure', 'ondo'], coords: { lat: 7.2571, lng: 5.2058 } },
-  { keywords: ['ado ekiti', 'ado-ekiti', 'ekiti'], coords: { lat: 7.6211, lng: 5.2215 } },
-
-  // Additional States present in Specialist Profile dropdown & live profiles
-  { keywords: ['enugu', 'nsukka'], coords: { lat: 6.4584, lng: 7.5464 } },
-  { keywords: ['asaba', 'warri', 'delta'], coords: { lat: 6.1982, lng: 6.7318 } },
-  { keywords: ['awka', 'onitsha', 'nnewi', 'anambra'], coords: { lat: 6.2105, lng: 7.072 } },
-  { keywords: ['benin city', 'benin', 'edo'], coords: { lat: 6.335, lng: 5.6037 } },
-  { keywords: ['kaduna', 'zaria'], coords: { lat: 10.5105, lng: 7.4165 } },
-  { keywords: ['kano'], coords: { lat: 12.0022, lng: 8.592 } },
-  { keywords: ['calabar', 'cross river'], coords: { lat: 4.9757, lng: 8.3417 } },
-  { keywords: ['uyo', 'akwa ibom'], coords: { lat: 5.0377, lng: 7.9128 } },
-  { keywords: ['bauchi'], coords: { lat: 10.3158, lng: 9.8442 } },
-
-  // Broad state/axis fallbacks matched only after specific cities/neighborhoods
+  // Broad launch city fallbacks matched after specific neighborhoods
   { keywords: ['lagos'], coords: { lat: 6.5244, lng: 3.3792 } },
-  { keywords: ['abuja', 'fct'], coords: { lat: 9.0765, lng: 7.3986 } },
-  { keywords: ['rivers', 'gra'], coords: { lat: 4.8242, lng: 7.003 } },
+  { keywords: ['ibadan', 'oyo'], coords: { lat: 7.3775, lng: 3.947 } },
 ];
 
 /** Validates latitude/longitude pairs to avoid NaN or out-of-range distance crashes. */
@@ -254,10 +230,15 @@ export function requestOptInUserCoordinates(): Promise<Coordinates> {
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        resolve({
+        const coords = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
-        });
+        };
+        if (!isWithinLaunchCities(coords.lat, coords.lng)) {
+          reject(new Error(OUTSIDE_LAUNCH_AREA_MESSAGE));
+          return;
+        }
+        resolve(coords);
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {

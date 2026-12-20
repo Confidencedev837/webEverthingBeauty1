@@ -16,6 +16,8 @@ export type EmailTemplateType =
   | "BOOKING_CREATED_AGENT"
   | "BOOKING_STATUS_UPDATE"
   | "BOOKING_REMINDER"
+  | "BOOKING_COMPLETION_CODE"
+  | "ADMIN_ALERT"
   | "AGENT_VERIFIED"
   | "AGENT_REJECTED"
   | "WELCOME_CLIENT"
@@ -270,17 +272,16 @@ function renderBookingReminderEmail(opts: {
                   with ${escapeHtml(opts.agentName)}${opts.serviceCategory ? ` · ${escapeHtml(opts.serviceCategory)}` : ""}
                 </div>
               </td>
-              ${
-                safeAvatar
-                  ? `<td align="right" style="vertical-align:middle;width:44px;padding-left:12px;">
+              ${safeAvatar
+      ? `<td align="right" style="vertical-align:middle;width:44px;padding-left:12px;">
                        <img src="${escapeHtml(safeAvatar)}"
                             alt="${escapeHtml(opts.agentName)}"
                             width="36"
                             height="36"
                             style="display:block;width:36px;height:36px;border-radius:9999px;object-fit:cover;border:1px solid #EAE3F2;" />
                      </td>`
-                  : ""
-              }
+      : ""
+    }
             </tr>
           </table>
         </td>
@@ -296,13 +297,13 @@ function renderBookingReminderEmail(opts: {
       <p style="margin:0 0 12px;">Hi ${escapeHtml(opts.customerName)},</p>
       <p style="margin:0;">Just a friendly reminder that your session with <strong>${escapeHtml(opts.agentName)}</strong> is almost here.</p>
       ${renderDetailRows([
-        { label: "Service", value: safeImage ? "" : opts.serviceName },
-        { label: "Date", value: opts.date },
-        { label: "Time", value: opts.time },
-        { label: "Specialist", value: opts.agentName },
-        { label: "Address", value: opts.address },
-        { label: "Reference", value: opts.refCode },
-      ])}
+      { label: "Service", value: safeImage ? "" : opts.serviceName },
+      { label: "Date", value: opts.date },
+      { label: "Time", value: opts.time },
+      { label: "Specialist", value: opts.agentName },
+      { label: "Address", value: opts.address },
+      { label: "Reference", value: opts.refCode },
+    ])}
     `,
     ctaLabel: "View Appointment",
     ctaUrl: opts.ctaUrl,
@@ -328,13 +329,12 @@ function renderUnreadChatNotificationEmail(opts: {
   const senderHeaderHtml = `
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 16px;">
       <tr>
-        ${
-          safeAvatar
-            ? `<td style="width:48px;vertical-align:middle;padding-right:12px;">
+        ${safeAvatar
+      ? `<td style="width:48px;vertical-align:middle;padding-right:12px;">
                  <img src="${escapeHtml(safeAvatar)}" alt="${escapeHtml(opts.senderName)}" width="40" height="40" style="display:block;width:40px;height:40px;border-radius:9999px;object-fit:cover;border:1px solid #EAE3F2;" />
                </td>`
-            : ""
-        }
+      : ""
+    }
         <td style="vertical-align:middle;">
           <div style="font-size:14px;font-weight:600;color:#191421;">${escapeHtml(opts.senderName)}</div>
           <div style="font-size:13px;color:#6E657A;">
@@ -380,20 +380,48 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
   const priceText = formatNaira(data.totalAmount);
 
   switch (template) {
-    case "BOOKING_CREATED_CLIENT":
+    case "BOOKING_CREATED_CLIENT": {
+      const isPaidClient = data.isPaid !== false && Boolean(priceText);
+      const safeClientImg = sanitizeHttpUrl(data.serviceImage);
+      const clientMediaHtml = safeClientImg
+        ? `
+          <tr>
+            <td style="padding:6px 0 18px;">
+              <img src="${escapeHtml(safeClientImg)}"
+                   alt="${escapeHtml(data.serviceName || "Your service")}"
+                   width="560"
+                   style="display:block;width:100%;max-height:240px;object-fit:cover;border-radius:16px;border:0;" />
+            </td>
+          </tr>
+        `
+        : "";
       return {
-        subject: `Booking request sent ${ref} — ${data.serviceName || "Everything Beauty"}`,
+        subject: isPaidClient
+          ? `Payment secured (${priceText}) — waiting for ${data.agentName || "your specialist"} to confirm`
+          : `Booking request sent ${ref} — ${data.serviceName || "Everything Beauty"}`,
         html: renderEmailShell({
-          preheader: `Your request with ${data.agentName || "your specialist"} is waiting for confirmation.`,
-          heading: "Your booking request is in",
+          preheader: isPaidClient
+            ? `Your ${priceText} payment is safely held in escrow while ${data.agentName || "your specialist"} confirms.`
+            : `Your request with ${data.agentName || "your specialist"} is waiting for confirmation.`,
+          heading: isPaidClient ? "Your booking is paid and protected" : "Your booking request is in",
+          mediaHtml: clientMediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
-            <p style="margin:0;">We've sent your request to <strong>${escapeHtml(data.agentName || "your specialist")}</strong>. We'll let you know the moment they confirm your time slot.</p>
+            <p style="margin:0 0 14px;">${isPaidClient
+              ? `Your payment of <strong>${escapeHtml(priceText)}</strong> is safely held in Everything Beauty Escrow. We've notified <strong>${escapeHtml(data.agentName || "your specialist")}</strong> to confirm your time slot.`
+              : `We've sent your request to <strong>${escapeHtml(data.agentName || "your specialist")}</strong>. We'll let you know the moment they confirm your time slot.`
+            }</p>
+            ${isPaidClient
+              ? `<div style="border-left:3px solid #10B981;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
+                     If your specialist cannot make it and declines, your full <strong>${escapeHtml(priceText)}</strong> unlocks immediately for a fast bank refund.
+                   </div>`
+              : ""
+            }
             ${renderDetailRows([
               { label: "Service", value: data.serviceName },
               { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
               { label: "Address", value: data.address },
-              { label: "Total", value: priceText },
+              { label: isPaidClient ? "Held in escrow" : "Total", value: priceText },
               { label: "Reference", value: ref },
             ])}
           `,
@@ -401,27 +429,136 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           ctaUrl: `${APP_URL}/dashboard`,
         }),
       };
+    }
 
-    case "BOOKING_CREATED_AGENT":
+    case "BOOKING_CREATED_AGENT": {
+      const isPaidBooking = data.isPaid !== false && Boolean(priceText);
+      const safeServiceImg = sanitizeHttpUrl(data.serviceImage);
+      const mediaHtml = safeServiceImg
+        ? `
+          <tr>
+            <td style="padding:6px 0 18px;">
+              <img src="${escapeHtml(safeServiceImg)}"
+                   alt="${escapeHtml(data.serviceName || "Booked service")}"
+                   width="560"
+                   style="display:block;width:100%;max-height:240px;object-fit:cover;border-radius:16px;border:0;" />
+            </td>
+          </tr>
+        `
+        : "";
+
       return {
-        subject: `New booking request ${ref} — ${data.serviceName || "Action needed"}`,
+        subject: isPaidBooking
+          ? `New paid booking — ${priceText} is held for you`
+          : `New booking request ${ref} — ${data.serviceName || "Action needed"}`,
         html: renderEmailShell({
-          preheader: `${data.customerName || "A client"} requested ${data.serviceName || "your service"}.`,
-          heading: "You have a new booking request",
+          preheader: isPaidBooking
+            ? `${data.customerName || "A client"} already paid ${priceText} for ${data.serviceName || "your service"}. Accept to confirm.`
+            : `${data.customerName || "A client"} requested ${data.serviceName || "your service"}.`,
+          heading: isPaidBooking
+            ? `New paid booking — ${priceText} is held for you`
+            : "You have a new booking request",
+          mediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0;"><strong>${escapeHtml(data.customerName || "A client")}</strong> wants to book <strong>${escapeHtml(data.serviceName)}</strong>. Open your dashboard to confirm or message them.</p>
+            <p style="margin:0 0 14px;"><strong>${escapeHtml(data.customerName || "A client")}</strong> just booked and paid for <strong>${escapeHtml(data.serviceName || "your service")}</strong>. Your ${priceText ? `<strong>${escapeHtml(priceText)}</strong>` : "payment"} is already secured in Everything Beauty Escrow.</p>
+            <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
+              Tap <strong>Review &amp; Accept</strong> to lock in this slot and unlock the client's exact doorstep address. When you finish the service, request their 4-digit completion code to start your 2-hour payout release.
+            </div>
             ${renderDetailRows([
-              { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
-              { label: "Area", value: data.address },
-              { label: "Amount", value: priceText },
-              { label: "Reference", value: ref },
-            ])}
+            { label: "Service", value: data.serviceName },
+            { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
+            { label: "Area", value: data.address },
+            { label: "Held for you", value: priceText },
+            { label: "Reference", value: ref },
+          ])}
           `,
-          ctaLabel: "Review & Confirm",
-          ctaUrl: `${APP_URL}/agent/dashboard`,
+          ctaLabel: "Review & Accept",
+          ctaUrl: `${APP_URL}/agent/dashboard?tab=bookings`,
         }),
       };
+    }
+
+    case "BOOKING_COMPLETION_CODE": {
+      const codeStr = String(data.code || "").replace(/\D/g, "").slice(0, 4);
+      const safeServiceImg = sanitizeHttpUrl(data.serviceImage);
+      const mediaHtml = safeServiceImg
+        ? `
+          <tr>
+            <td style="padding:6px 0 18px;">
+              <img src="${escapeHtml(safeServiceImg)}"
+                   alt="${escapeHtml(data.serviceName || "Your service")}"
+                   width="560"
+                   style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:16px;border:0;" />
+            </td>
+          </tr>
+        `
+        : "";
+      return {
+        subject: `Your 4-digit completion code (${codeStr}) — ${data.serviceName || "Everything Beauty"}`,
+        html: renderEmailShell({
+          preheader: `Only share code ${codeStr} with ${data.agentName || "your specialist"} once your service is completely finished.`,
+          heading: "Your service completion code is ready",
+          mediaHtml,
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
+            <p style="margin:0 0 18px;"><strong>${escapeHtml(data.agentName || "Your specialist")}</strong> let us know your session for <strong>${escapeHtml(data.serviceName || "your service")}</strong> is done. If everything is finished to your satisfaction, share this 4-digit code with them:</p>
+            <div style="border-top:1px solid #EAE2F3;border-bottom:1px solid #EAE2F3;padding:22px 0;margin:16px 0 20px;text-align:center;">
+              <div style="font-size:13px;color:#6E657A;margin-bottom:8px;">4-digit completion code</div>
+              <div style="font-size:38px;line-height:1.1;font-weight:800;letter-spacing:14px;color:#32104D;font-family:'Plus Jakarta Sans',Arial,sans-serif;padding-left:14px;">
+                ${escapeHtml(codeStr || "----")}
+              </div>
+            </div>
+            <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.65;color:#191421;margin:8px 0 10px;">
+              <strong>Please protect your payment:</strong> Only share this code after your specialist has completely finished your service. Never share it before work starts — confirming this code closes the booking and begins releasing your payment.
+            </div>
+            ${renderDetailRows([
+            { label: "Service", value: data.serviceName },
+            { label: "Specialist", value: data.agentName },
+            { label: "Paid", value: priceText },
+            { label: "Reference", value: ref },
+          ])}
+          `,
+          ctaLabel: "Open Your Dashboard",
+          ctaUrl: `${APP_URL}/dashboard`,
+          footerNote: "This code expires in 2 hours. If your service has not finished yet, simply keep this code private.",
+        }),
+      };
+    }
+
+    case "ADMIN_ALERT": {
+      const severityColor =
+        data.severity === "urgent"
+          ? "#E11D48"
+          : data.severity === "info"
+            ? "#10B981"
+            : "#F59E0B";
+      return {
+        subject: `Admin alert: ${data.title || "Refund or booking activity"} — Everything Beauty`,
+        html: renderEmailShell({
+          preheader: data.message || "A refund or escrow update needs your visibility on the Admin Dashboard.",
+          heading: data.title || "Operations alert",
+          bodyHtml: `
+            <p style="margin:0 0 14px;">Hi Everything Beauty Admin,</p>
+            <div style="border-left:3px solid ${severityColor};padding:4px 0 4px 16px;font-size:15px;line-height:1.65;color:#191421;margin:8px 0 14px;">
+              ${escapeHtml(data.message || "A refund or booking update was logged on the platform.")}
+            </div>
+            ${renderDetailRows([
+            { label: "Alert type", value: data.categoryLabel || data.category },
+            { label: "Booking ref", value: data.shortCode || ref },
+            { label: "Service", value: data.serviceName },
+            { label: "Client", value: data.customerName },
+            { label: "Specialist", value: data.agentName },
+            { label: "Amount", value: priceText },
+            { label: "Method / Note", value: data.extraNote },
+          ])}
+          `,
+          ctaLabel: "Review on Admin Dashboard",
+          ctaUrl: `${APP_URL}/admin/dashboard?tab=alerts`,
+          footerNote: "Sent automatically by Everything Beauty Operations to ebeautyuniversal@gmail.com.",
+        }),
+      };
+    }
 
     case "BOOKING_STATUS_UPDATE": {
       const statusUpper = String(data.status || "CONFIRMED").toUpperCase();
@@ -447,10 +584,10 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
             <p style="margin:0;">${escapeHtml(statusCopy)}</p>
             ${renderDetailRows([
-              { label: "Service", value: data.serviceName },
-              { label: "Specialist", value: data.agentName },
-              { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
-            ])}
+            { label: "Service", value: data.serviceName },
+            { label: "Specialist", value: data.agentName },
+            { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
+          ])}
           `,
           ctaLabel: statusUpper === "CANCELLED" ? "Browse Specialists" : "Open Your Dashboard",
           ctaUrl: statusUpper === "CANCELLED" ? `${APP_URL}/agents` : `${APP_URL}/dashboard`,
@@ -616,10 +753,10 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               You are building real momentum — specialists who stay active and keep 3 to 5 hashtags on their listings turn likes into bookings fastest.
             </div>
             ${renderDetailRows([
-              { label: "Service", value: serviceTitle },
-              { label: "Likes so far", value: likesNum > 0 ? String(likesNum) : "" },
-              { label: "Saves so far", value: savesNum > 0 ? String(savesNum) : "" },
-            ])}
+            { label: "Service", value: serviceTitle },
+            { label: "Likes so far", value: likesNum > 0 ? String(likesNum) : "" },
+            { label: "Saves so far", value: savesNum > 0 ? String(savesNum) : "" },
+          ])}
           `,
           ctaLabel: "View Your Insights",
           ctaUrl: `${APP_URL}/agent/dashboard?tab=insights`,
@@ -705,11 +842,11 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               ${escapeHtml(encouragement)}
             </div>
             ${renderDetailRows([
-              { label: "Service", value: serviceTitle },
-              { label: "Views", value: Number(data.viewsCount || 0) > 0 ? String(data.viewsCount) : "" },
-              { label: "Likes", value: Number(data.likesCount || 0) > 0 ? String(data.likesCount) : "" },
-              { label: "Saves", value: Number(data.savesCount || 0) > 0 ? String(data.savesCount) : "" },
-            ])}
+            { label: "Service", value: serviceTitle },
+            { label: "Views", value: Number(data.viewsCount || 0) > 0 ? String(data.viewsCount) : "" },
+            { label: "Likes", value: Number(data.likesCount || 0) > 0 ? String(data.likesCount) : "" },
+            { label: "Saves", value: Number(data.savesCount || 0) > 0 ? String(data.savesCount) : "" },
+          ])}
           `,
           ctaLabel: "View Your Insights",
           ctaUrl: `${APP_URL}/agent/dashboard?tab=insights`,
@@ -725,10 +862,10 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           heading: `Message from ${data.name || "a visitor"}`,
           bodyHtml: `
             ${renderDetailRows([
-              { label: "From", value: data.name },
-              { label: "Email", value: data.email },
-              { label: "Topic", value: data.subject },
-            ])}
+            { label: "From", value: data.name },
+            { label: "Email", value: data.email },
+            { label: "Topic", value: data.subject },
+          ])}
             <p style="margin:20px 0 0;white-space:pre-line;color:#191421;">${escapeHtml(data.message)}</p>
           `,
           footerNote: "Reply directly to this email to respond to the sender.",
@@ -740,7 +877,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       const safeMedia = sanitizeHttpUrl(data.imageUrl);
       const rawCtaUrl = typeof data.ctaUrl === "string" ? data.ctaUrl.trim() : "";
       const resolvedCtaUrl = rawCtaUrl.startsWith("/")
-        ? `${APP_URL}/#${rawCtaUrl}`
+        ? `${APP_URL}${rawCtaUrl}`
         : sanitizeHttpUrl(rawCtaUrl) || `${APP_URL}/services?all=true`;
       const mediaHtml = safeMedia
         ? `

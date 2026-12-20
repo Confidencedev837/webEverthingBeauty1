@@ -362,7 +362,7 @@ const Services: React.FC = () => {
               }}
               services={services}
               agents={agents}
-              placeholder="Search services, hairstyles, glam, pro name, lagos, abuja..."
+              placeholder="Search services, hairstyles, glam, pro name, Lagos, Ibadan..."
             />
           </div>
 

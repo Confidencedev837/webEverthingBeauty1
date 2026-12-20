@@ -557,7 +557,7 @@ const About: React.FC = () => {
               {
                 icon: <Clock className="w-5 h-5" />,
                 title: 'doorstep convenience on Nigerian schedules',
-                desc: 'Choose specific Lagos, Abuja, Port Harcourt, or nationwide areas, share optional GPS landmark notes for easy arrival, and book open time slots cleanly.'
+                desc: 'Choose specific Lagos or Ibadan areas, share optional GPS landmark notes for easy arrival, and book open time slots cleanly.'
               }
             ].map((item, idx) => (
               <motion.div
@@ -630,9 +630,9 @@ const About: React.FC = () => {
 
             <div className="relative z-10 max-w-2xl mx-auto space-y-6">
               <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-white leading-tight">
-                serving Lagos, Abuja, Port Harcourt,{' '}
+                serving Lagos and Ibadan,{' '}
                 <span className="font-editorial font-semibold text-brand-gold-soft">
-                  and growing across Nigeria.
+                  with more cities coming soon.
                 </span>
               </h2>
 

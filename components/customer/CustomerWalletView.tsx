@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   ShieldCheck,
   CreditCard,
@@ -8,6 +8,8 @@ import {
   RotateCcw,
   Receipt,
   ChevronRight,
+  Info,
+  Lock,
 } from 'lucide-react';
 import { Booking, BookingStatus, PaymentTransactionRecord } from '../../types';
 import { formatHumanDate } from '../../services/dateFormatter';
@@ -47,6 +49,7 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
   onInspectBooking,
 }) => {
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
+  const [showProtectionGuide, setShowProtectionGuide] = useState<boolean>(false);
   const prefersReducedMotion = useReducedMotion();
 
   const bookingMap = useMemo(() => {
@@ -191,37 +194,80 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
 
   return (
     <div className="max-w-4xl space-y-8">
-      {/* 1. Unboxed Editorial Financial Summary Strip */}
+      {/* 1. Unboxed Editorial Financial Summary Strip with Warm Gold Escrow Accent */}
       <section
         aria-label="Payment summary"
-        className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-4 sm:gap-8 py-5 border-y border-[#E3D9F0] dark:border-[#231F2D]"
+        className="space-y-4 py-5 border-y border-[#E3D9F0] dark:border-[#231F2D]"
       >
-        <div className="min-w-0">
-          <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white leading-none truncate">
-            ₦{summary.protectedActiveNgn.toLocaleString()}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-4 sm:gap-8">
+          <div className="min-w-0 border-l-2 border-amber-400 pl-3.5">
+            <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white leading-none truncate">
+              ₦{summary.protectedActiveNgn.toLocaleString()}
+            </div>
+            <p className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5">
+              Held safely in escrow
+            </p>
           </div>
-          <p className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5">
-            Protected on upcoming
-          </p>
+
+          <div className="pl-4 sm:pl-6 border-l border-[#E3D9F0] dark:border-[#231F2D] min-w-0">
+            <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white leading-none truncate">
+              ₦{summary.totalPaidNgn.toLocaleString()}
+            </div>
+            <p className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5">
+              Total paid
+            </p>
+          </div>
+
+          <div className="col-span-2 sm:col-span-1 pt-3.5 sm:pt-0 border-t sm:border-t-0 sm:border-l sm:pl-6 border-[#E3D9F0] dark:border-[#231F2D] min-w-0">
+            <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white leading-none truncate">
+              ₦{summary.totalRefundedNgn.toLocaleString()}
+            </div>
+            <p className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5">
+              Refunded to you
+            </p>
+          </div>
         </div>
 
-        <div className="pl-4 sm:pl-6 border-l border-[#E3D9F0] dark:border-[#231F2D] min-w-0">
-          <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white leading-none truncate">
-            ₦{summary.totalPaidNgn.toLocaleString()}
-          </div>
-          <p className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5">
-            Total paid
-          </p>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowProtectionGuide((v) => !v)}
+            aria-expanded={showProtectionGuide}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+          >
+            <Info className="w-3.5 h-3.5" />
+            <span>{showProtectionGuide ? 'Hide Escrow Guide' : 'How Escrow & Refunds Work'}</span>
+          </button>
+          <span className="inline-flex items-center gap-1 text-[11px] text-[#7D768C] dark:text-[#8E899E]">
+            <Lock className="w-3 h-3 text-amber-500" />
+            <span>Read-only receipts</span>
+          </span>
         </div>
 
-        <div className="col-span-2 sm:col-span-1 pt-3.5 sm:pt-0 border-t sm:border-t-0 sm:border-l sm:pl-6 border-[#E3D9F0] dark:border-[#231F2D] min-w-0">
-          <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white leading-none truncate">
-            ₦{summary.totalRefundedNgn.toLocaleString()}
-          </div>
-          <p className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5">
-            Refunded to you
-          </p>
-        </div>
+        <AnimatePresence initial={false}>
+          {showProtectionGuide && (
+            <motion.div
+              key="cust-escrow-guide"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              className="overflow-hidden"
+            >
+              <div className="border-l-2 border-amber-400 pl-4 py-1 space-y-1.5 text-xs leading-relaxed text-[#4F485C] dark:text-[#B8B2C8]">
+                <p>
+                  Every payment you make is held safely by Everything Beauty Escrow until your beauty session is completely finished.
+                </p>
+                <p>
+                  When your specialist finishes, we send a 4-digit completion code to your dashboard and email. Share it only after you are satisfied — never before work begins.
+                </p>
+                <p>
+                  If your specialist declines, your full payment unlocks immediately for a fast transfer straight to your PalmPay, OPay, or Nigerian bank account.
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </section>
 
       {/* 2. Action Needed: Refunds Ready or Confirmed Unpaid Bookings */}
@@ -293,7 +339,11 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                   className="shrink-0 min-h-[44px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
                 >
                   <CreditCard className="w-3.5 h-3.5" />
-                  <span>{payingBookingId === b.id ? 'Opening...' : 'Pay Now'}</span>
+                  <span>
+                    {payingBookingId === b.id
+                      ? 'Opening...'
+                      : `Pay Now · ₦${Math.round(b.price || 0).toLocaleString()}`}
+                  </span>
                 </button>
               </div>
             ))}

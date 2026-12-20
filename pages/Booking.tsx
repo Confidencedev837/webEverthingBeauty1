@@ -42,6 +42,16 @@ import {
   verifyBookingPaystack,
   loadPaystackInlineScript
 } from '../services/paymentService';
+import {
+  DEFAULT_BOOKING_FEE,
+  getBookingFeeSettings,
+  BookingFeeSettings
+} from '../services/platformSettingsService';
+import {
+  isWithinLaunchCities,
+  detectLaunchCityFromCoords,
+  OUTSIDE_LAUNCH_AREA_MESSAGE
+} from '../services/launchLocations';
 import { dispatchBookingCreatedAlert } from '../services/whatsappService';
 import { sendBookingCreatedEmails } from '../services/emailService';
 import { humanizeError } from '../services/errorFormatter';
@@ -66,7 +76,6 @@ const SLOT_MINUTES = 60;
 const SAME_DAY_LEAD_MINUTES = 60;
 const LAST_END_MINUTES = 21 * 60;
 const MAX_DAYS_AHEAD = 90;
-const TRAVEL_FEE = 2500;
 
 const CANCELLATION_POLICY = 'Free cancellation or rescheduling up to 4 hours before your appointment.';
 const PAYMENT_NOTE = 'Protected in escrow and released to your specialist after completion.';
@@ -81,22 +90,16 @@ interface LaunchRegionConfig {
   viewbox: string; // minLon,maxLat,maxLon,minLat
 }
 
-// Launch territories: South-West states + FCT Abuja + Port Harcourt (Rivers) — no other Northern states
+// Active launch cities: strictly Lagos and Ibadan only
 const LAUNCH_REGIONS: LaunchRegionConfig[] = [
-  { id: 'Lagos', shortLabel: 'Lagos', fullLabel: 'Lagos State', searchContext: 'Lagos', centerLat: 6.5244, centerLng: 3.3792, viewbox: '2.70,6.72,4.38,6.35' },
-  { id: 'FCT Abuja', shortLabel: 'Abuja', fullLabel: 'FCT Abuja', searchContext: 'Abuja', centerLat: 9.0765, centerLng: 7.3986, viewbox: '6.75,9.38,7.78,8.40' },
-  { id: 'Rivers', shortLabel: 'Port Harcourt', fullLabel: 'Rivers State (Port Harcourt)', searchContext: 'Port Harcourt, Rivers', centerLat: 4.8156, centerLng: 7.0498, viewbox: '6.45,5.35,7.45,4.35' },
-  { id: 'Oyo', shortLabel: 'Ibadan · Oyo', fullLabel: 'Oyo State', searchContext: 'Ibadan, Oyo', centerLat: 7.3775, centerLng: 3.9470, viewbox: '2.68,9.15,4.60,7.05' },
-  { id: 'Ogun', shortLabel: 'Ogun', fullLabel: 'Ogun State', searchContext: 'Ogun', centerLat: 7.1475, centerLng: 3.3619, viewbox: '2.68,7.65,4.60,6.35' },
-  { id: 'Osun', shortLabel: 'Osun', fullLabel: 'Osun State', searchContext: 'Osogbo, Osun', centerLat: 7.7827, centerLng: 4.5418, viewbox: '4.00,8.10,5.08,7.05' },
-  { id: 'Ondo', shortLabel: 'Ondo', fullLabel: 'Ondo State', searchContext: 'Akure, Ondo', centerLat: 7.2571, centerLng: 5.2058, viewbox: '4.40,7.80,6.05,5.85' },
-  { id: 'Ekiti', shortLabel: 'Ekiti', fullLabel: 'Ekiti State', searchContext: 'Ado Ekiti, Ekiti', centerLat: 7.6211, centerLng: 5.2215, viewbox: '4.85,8.10,5.80,7.25' }
+  { id: 'Lagos', shortLabel: 'Lagos', fullLabel: 'Lagos', searchContext: 'Lagos', centerLat: 6.5244, centerLng: 3.3792, viewbox: '2.70,6.72,4.38,6.35' },
+  { id: 'Ibadan', shortLabel: 'Ibadan', fullLabel: 'Ibadan', searchContext: 'Ibadan, Oyo', centerLat: 7.3775, centerLng: 3.9470, viewbox: '3.72,7.58,4.12,7.18' }
 ];
 
 const NG_STATES = LAUNCH_REGIONS.map((r) => r.id);
 
 const VAGUE_TERMS = [
-  'lagos', 'abuja', 'ibadan', 'port harcourt', 'calabar', 'uyo', 'kano', 'benin', 'enugu', 'asaba',
+  'lagos', 'ibadan', 'nigeria',
   'home', 'my home', 'my house', 'house', 'office', 'my office', 'location', 'client location',
   'around', 'nearby', 'anywhere', 'call me', 'gate', 'somewhere', 'na', 'nil', 'none'
 ];
@@ -106,9 +109,9 @@ type SlotState = 'open' | 'booked' | 'overlap' | 'past' | 'late';
 
 const STEP_META: Record<BookingStep, { title: string; splitMuted: string; sub: string }> = {
   1: { title: 'Pick', splitMuted: 'a time', sub: 'Choose a day and open arrival slot.' },
-  2: { title: 'Your', splitMuted: 'doorstep', sub: 'Pin your current spot on Google Maps or type your address.' },
+  2: { title: 'Your', splitMuted: 'doorstep', sub: 'Available in Lagos and Ibadan. Pin your spot on Google Maps or type your address.' },
   3: { title: 'Review', splitMuted: 'details', sub: 'Check your appointment schedule, location, and notes.' },
-  4: { title: 'Secure', splitMuted: 'payment', sub: 'Pay safely via Paystack escrow now, or pay after specialist confirmation.' }
+  4: { title: 'Secure', splitMuted: 'payment', sub: 'Pay securely into Everything Beauty Escrow — full instant refund if your specialist declines.' }
 };
 
 const SLOT_LABEL: Record<SlotState, string> = {
@@ -264,19 +267,14 @@ const PhoneField: React.FC<PhoneFieldProps> = ({ value, invalid, onChange }) => 
 
 const stateLabel = (s: string) => {
   const found = LAUNCH_REGIONS.find((r) => r.id === s);
-  if (found) return found.fullLabel;
-  return s === 'FCT Abuja' ? 'FCT Abuja' : `${s} State`;
+  return found ? found.fullLabel : s;
 };
 
 const matchNgState = (rawState?: string): string | null => {
   if (!rawState) return null;
   const normalized = rawState.toLowerCase().replace(/\s+state$/i, '').trim();
-  if (normalized.includes('abuja') || normalized.includes('federal capital')) {
-    return 'FCT Abuja';
-  }
-  if (normalized.includes('port harcourt') || normalized.includes('rivers')) {
-    return 'Rivers';
-  }
+  if (normalized.includes('lagos')) return 'Lagos';
+  if (normalized.includes('ibadan') || normalized === 'oyo') return 'Ibadan';
   return NG_STATES.find((s) => s.toLowerCase() === normalized) || null;
 };
 
@@ -309,13 +307,9 @@ interface NigerianPlaceHit {
   lng: number;
 }
 
-/** Strict geofence covering only our launch regions: South-West Nigeria, FCT Abuja, and Rivers (Port Harcourt). */
+/** Strict geofence covering ONLY our active launch cities: Lagos and Ibadan. */
 function isWithinNigeria(lat: number, lng: number): boolean {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  const inSouthWest = lat >= 5.85 && lat <= 9.2 && lng >= 2.65 && lng <= 6.05;
-  const inAbuja = lat >= 8.3 && lat <= 9.4 && lng >= 6.7 && lng <= 7.8;
-  const inPortHarcourt = lat >= 4.3 && lat <= 5.4 && lng >= 6.4 && lng <= 7.5;
-  return inSouthWest || inAbuja || inPortHarcourt;
+  return isWithinLaunchCities(lat, lng);
 }
 
 function sampleHighPrecisionPosition(timeoutMs = 10000): Promise<GeolocationPosition> {
@@ -446,6 +440,18 @@ const Booking: React.FC = () => {
 
   const [service, setService] = useState<Service | null>(null);
   const [loadingService, setLoadingService] = useState(true);
+  const [bookingFeeConfig, setBookingFeeConfig] = useState<BookingFeeSettings>(DEFAULT_BOOKING_FEE);
+
+  useEffect(() => {
+    void getBookingFeeSettings().then(setBookingFeeConfig);
+  }, []);
+
+  // Smart browser tab title matching the live booking service
+  useEffect(() => {
+    document.title = service?.name
+      ? `Book ${service.name} — Everything Beauty`
+      : 'Book an Appointment — Everything Beauty';
+  }, [service?.name]);
 
   const [currentStep, setCurrentStep] = useState<BookingStep>(
     initialDraft?.currentStep ?? 1
@@ -573,8 +579,25 @@ const Booking: React.FC = () => {
         } else {
           setConfirmedBookingId(returnedRef.slice(0, 10).toUpperCase());
         }
+        if (service && user) {
+          void sendBookingCreatedEmails({
+            bookingId: finalBid || undefined,
+            customerId: user.id,
+            customerEmail: currentUser?.email || user?.email,
+            customerName: currentUser?.name || 'Valued Client',
+            agentId: service.agentId,
+            agentName: service.agentName || 'Specialist',
+            serviceName: service.name,
+            serviceImage: service.image,
+            date,
+            time,
+            address: resolvedAddressSummary || `${area || stateName}`,
+            totalAmount,
+            isPaid: true,
+          });
+        }
         setIsSuccess(true);
-        showSnackbar('Payment verified via Paystack! Appointment locked in escrow.', 'success');
+        showSnackbar('Payment secured in escrow! Your specialist has been notified to confirm your slot.', 'success');
       } else if (verifyRes.error) {
         setCurrentStep(4);
         setErrorMessage(verifyRes.error);
@@ -720,7 +743,8 @@ const Booking: React.FC = () => {
   }, [service?.agentId]);
 
   const durationMins = service?.durationMins || 60;
-  const totalAmount = (service?.price || 0) + TRAVEL_FEE;
+  const bookingFeeNgn = bookingFeeConfig.amountNgn;
+  const totalAmount = (service?.price || 0) + bookingFeeNgn;
   const isToday = date === lagosNow.dateISO;
 
   // Conflict and day-off check
@@ -767,7 +791,7 @@ const Booking: React.FC = () => {
     const fieldErrors: { area?: string; street?: string; phone?: string } = {};
 
     if (cleanArea.length < 3 || VAGUE_TERMS.includes(cleanArea.toLowerCase())) {
-      fieldErrors.area = 'Enter your specific neighborhood or area (e.g. "Lekki Phase 1", "Maitama").';
+      fieldErrors.area = 'Enter your specific neighborhood or area (e.g. "Lekki Phase 1", "Bodija").';
     }
 
     if (!cleanStreet) {
@@ -827,7 +851,7 @@ const Booking: React.FC = () => {
     [stateName]
   );
 
-  // Typo-tolerant autocomplete biased to the selected Launch Region (South-West + Abuja + Port Harcourt only)
+  // Typo-tolerant autocomplete biased to the selected Launch City (Lagos or Ibadan only)
   useEffect(() => {
     const q = placeQuery.trim();
     if (q.length < 2) {
@@ -984,17 +1008,17 @@ const Booking: React.FC = () => {
       const lng = Number(pos.coords.longitude.toFixed(6));
       const accuracy = Math.round(pos.coords.accuracy);
 
-      // Guard 1: Reject non-launch-region or foreign ISP/VPN coordinates
-      if (!isWithinNigeria(lat, lng)) {
+      // Guard 1: Strictly allow booking only inside Lagos and Ibadan
+      const detectedLaunchCity = detectLaunchCityFromCoords(lat, lng);
+      if (!detectedLaunchCity) {
         setCoords(null);
         setGoogleMapQueryPin('');
         setDetectedAddressLabel('');
-        setLocationMode('manual');
-        setErrorMessage(
-          'Your detected location looks outside our current launch cities (Lagos, Abuja, Port Harcourt & South-West). Pick your city and search your street above.'
-        );
+        setLocationMode('choose');
+        setErrorMessage(OUTSIDE_LAUNCH_AREA_MESSAGE);
         return;
       }
+      setStateName(detectedLaunchCity);
 
       let verifiedInNigeria = true;
       let labelBuilt = '';
@@ -1287,17 +1311,17 @@ const Booking: React.FC = () => {
       agentId: service.agentId,
       agentName: service.agentName || 'Specialist',
       serviceName: service.name,
+      serviceImage: service.image,
       date,
       time,
       address: fullAddress,
       totalAmount,
+      isPaid: true,
     });
 
     setIsSuccess(true);
     showSnackbar(
-      paymentRef
-        ? 'Payment verified via Paystack and appointment confirmed!'
-        : 'Appointment reserved! You can complete payment from your dashboard once confirmed.',
+      'Payment secured in escrow! Your specialist has been notified to confirm your slot.',
       'success'
     );
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1345,36 +1369,13 @@ const Booking: React.FC = () => {
 
     if (outcome.outcome === 'cancelled') {
       showSnackbar(
-        'Paystack checkout closed. You can retry payment or choose Pay After Specialist Confirms.',
+        'Checkout closed before payment completed. Tap Pay & Book whenever you are ready.',
         'info'
       );
       return;
     }
 
     setErrorMessage(outcome.message);
-  };
-
-  const handleReserveAndPayLater = async () => {
-    if (!validateStep3BeforePayment()) return;
-
-    setPaymentActionLoading('later');
-    setIsLoading(true);
-    setErrorMessage('');
-
-    const reserved = await ensureReservationCreated();
-    if (!reserved) {
-      setPaymentActionLoading(null);
-      setIsLoading(false);
-      return;
-    }
-
-    await finalizeBookingNotificationsAndSuccess(
-      reserved.bookingId,
-      reserved.bookingRow,
-      reserved.fullAddress
-    );
-    setPaymentActionLoading(null);
-    setIsLoading(false);
   };
 
   // Specialist Restriction Screen
@@ -1516,7 +1517,9 @@ const Booking: React.FC = () => {
                         ₦{totalAmount.toLocaleString()}
                       </div>
                       <p className="text-xs text-white/75 mt-1 leading-relaxed">
-                        Includes ₦{TRAVEL_FEE.toLocaleString()} transit &amp; sanitized kit
+                        {bookingFeeNgn > 0
+                          ? `Includes ₦${bookingFeeNgn.toLocaleString()} ${bookingFeeConfig.label}`
+                          : `${bookingFeeConfig.label} included`}
                       </p>
                       <button
                         type="button"
@@ -2127,7 +2130,7 @@ const Booking: React.FC = () => {
                               type="text"
                               required
                               aria-invalid={showFieldErrors && Boolean(manualAddressValidation.fieldErrors.area)}
-                              placeholder="e.g. Lekki Phase 1, Wuse II"
+                              placeholder="e.g. Lekki Phase 1, Bodija"
                               value={area}
                               onChange={(e) => setArea(e.target.value)}
                               className={inputClass(showFieldErrors && Boolean(manualAddressValidation.fieldErrors.area))}
@@ -2304,12 +2307,19 @@ const Booking: React.FC = () => {
                           ₦{service.price.toLocaleString()}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
-                        <span>Specialist doorstep transit &amp; kit</span>
-                        <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
-                          ₦{TRAVEL_FEE.toLocaleString()}
-                        </span>
-                      </div>
+                      {bookingFeeNgn > 0 && (
+                        <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                          <div>
+                            <span className="block">{bookingFeeConfig.label}</span>
+                            <span className="text-[11px] text-[#7D7A74] dark:text-[#8E8C99]">
+                              {bookingFeeConfig.subtitle}
+                            </span>
+                          </div>
+                          <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                            ₦{bookingFeeNgn.toLocaleString()}
+                          </span>
+                        </div>
+                      )}
                       <div className="pt-2.5 border-t border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between font-bold text-base text-[#191817] dark:text-white">
                         <span>Total due (NGN)</span>
                         <span className="text-lg text-brand-interactive tabular-nums">
@@ -2319,51 +2329,34 @@ const Booking: React.FC = () => {
                     </div>
 
                     {/* Escrow reassurance */}
-                    <div className="p-3.5 rounded-2xl bg-emerald-500/[0.08] border border-emerald-500/20 flex items-start gap-3">
-                      <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <div className="text-xs leading-relaxed text-[#2F3B35] dark:text-emerald-200">
-                        <strong className="font-bold block text-[#191817] dark:text-white">
-                          Everything Beauty Escrow Protection
-                        </strong>
-                        Your payment is processed securely by Paystack (Card, Bank Transfer, USSD, or OPay) and held in escrow until your session is completed. Full refund if your specialist declines or cancels.
+                    <div className="border-l-2 border-emerald-500 pl-3.5 py-0.5 flex items-start gap-2.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="text-xs leading-relaxed text-[#4F4A59] dark:text-[#C5C0D2]">
+                        <span className="font-bold block text-[#191817] dark:text-white">
+                          Protected by Everything Beauty Escrow
+                        </span>
+                        Pay securely with Card, Bank Transfer, USSD, or OPay. Your money stays held in escrow until your session is finished and you share your 4-digit completion code. Full instant refund if your specialist declines.
                       </div>
                     </div>
 
-                    {/* Primary CTA: Pay Now with Paystack */}
-                    <div className="space-y-3 pt-1">
+                    {/* Single clear upfront escrow checkout CTA with price inside the button */}
+                    <div className="pt-1">
                       <button
                         type="button"
                         onClick={() => void handlePayNowWithPaystack()}
                         disabled={isLoading}
-                        className="w-full min-h-[54px] py-4 px-5 rounded-2xl bg-gradient-to-r from-[#6C35A6] to-[#4F237E] hover:from-[#773CB5] hover:to-[#5A288F] text-white font-bold text-sm active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2.5 shadow-[0_12px_28px_-6px_rgba(108,53,166,0.48)]"
+                        className="w-full min-h-[54px] py-4 px-5 rounded-full bg-brand-interactive hover:bg-[#5B2A90] text-white font-bold text-sm active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2.5 shadow-[0_12px_28px_-8px_rgba(108,53,166,0.45)]"
                       >
                         {paymentActionLoading === 'paystack' ? (
                           <>
                             <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                            <span>Connecting to Paystack...</span>
+                            <span>Opening Secure Checkout...</span>
                           </>
                         ) : (
                           <>
                             <CreditCard className="w-4 h-4 shrink-0" />
-                            <span>Pay Now with Paystack · ₦{totalAmount.toLocaleString()}</span>
+                            <span>Pay &amp; Book · ₦{totalAmount.toLocaleString()}</span>
                           </>
-                        )}
-                      </button>
-
-                      {/* Secondary Choice: Reserve & Pay Later in Dashboard after Specialist Confirms */}
-                      <button
-                        type="button"
-                        onClick={() => void handleReserveAndPayLater()}
-                        disabled={isLoading}
-                        className="w-full min-h-[48px] py-3.5 px-5 rounded-2xl bg-[#EFEFEA] dark:bg-[#22222A] hover:bg-[#E5E4DE] dark:hover:bg-[#2A2A34] text-[#191817] dark:text-white font-bold text-xs sm:text-sm active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                      >
-                        {paymentActionLoading === 'later' ? (
-                          <>
-                            <div className="w-4 h-4 border-2 border-current/30 border-t-current rounded-full animate-spin" />
-                            <span>Reserving Appointment...</span>
-                          </>
-                        ) : (
-                          <span>Pay Later After Specialist Confirms</span>
                         )}
                       </button>
                     </div>

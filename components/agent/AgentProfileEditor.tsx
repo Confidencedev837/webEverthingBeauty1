@@ -1,22 +1,22 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
-import { 
-  Pencil, 
-  Camera, 
-  ShieldCheck, 
-  Star, 
-  Users, 
-  Calendar, 
-  Grid, 
-  Award, 
-  Phone, 
-  MapPin, 
-  Check, 
-  X, 
-  Trash2, 
-  Plus, 
-  Play, 
-  Upload, 
+import {
+  Pencil,
+  Camera,
+  ShieldCheck,
+  Star,
+  Users,
+  Calendar,
+  Grid,
+  Award,
+  Phone,
+  MapPin,
+  Check,
+  X,
+  Trash2,
+  Plus,
+  Play,
+  Upload,
   Save,
   Briefcase,
   AlertCircle
@@ -41,9 +41,7 @@ interface AgentProfileEditorProps {
   onProfileUpdated?: () => void;
 }
 
-const NIGERIAN_STATES = [
-  "Lagos", "FCT - Abuja", "Rivers", "Oyo", "Ogun", "Enugu", "Delta", "Anambra", "Edo", "Kaduna", "Kano", "Cross River", "Akwa Ibom"
-];
+const NIGERIAN_STATES = ['Lagos', 'Ibadan'];
 
 const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   services,
@@ -289,11 +287,10 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                           whileTap={{ scale: 0.94 }}
                           transition={{ type: 'spring', stiffness: 520, damping: 24 }}
                           onClick={() => setServiceType(opt.id)}
-                          className={`relative min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                            active
+                          className={`relative min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${active
                               ? 'text-white'
                               : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
-                          }`}
+                            }`}
                         >
                           {active && (
                             <motion.span

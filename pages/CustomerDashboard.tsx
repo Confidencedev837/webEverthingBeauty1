@@ -36,6 +36,9 @@ import {
   Receipt,
   RotateCcw,
   Headphones,
+  KeyRound,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
@@ -48,6 +51,7 @@ import {
   ChatThreadSummary,
   ChatContextTarget,
   PaymentTransactionRecord,
+  BookingCompletionCodeRecord,
 } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
@@ -71,9 +75,11 @@ import {
   launchBookingPaystackCheckout,
   verifyBookingPaystack,
   unlockBookingRefundOnDecline,
+  getCustomerActiveCompletionCodes,
 } from '../services/paymentService';
 import { notifySpecialistBookingCancelled } from '../services/emailService';
 import { humanizeError } from '../services/errorFormatter';
+import { isWithinLaunchCities, OUTSIDE_LAUNCH_AREA_MESSAGE } from '../services/launchLocations';
 import {
   formatHumanDate,
   formatHumanTime,
@@ -245,6 +251,10 @@ const CustomerDashboard: React.FC = () => {
   const [likedServices, setLikedServices] = useState<Service[]>([]);
   const [chatThreads, setChatThreads] = useState<ChatThreadSummary[]>([]);
   const [transactions, setTransactions] = useState<PaymentTransactionRecord[]>([]);
+  const [completionCodesByBooking, setCompletionCodesByBooking] = useState<
+    Record<string, BookingCompletionCodeRecord>
+  >({});
+  const [copiedPinBookingId, setCopiedPinBookingId] = useState<string | null>(null);
   const [reviewedServiceIds, setReviewedServiceIds] = useState<string[]>([]);
   const [unfollowingId, setUnfollowingId] = useState<string | null>(null);
 
@@ -342,6 +352,7 @@ const CustomerDashboard: React.FC = () => {
           followingRes,
           reviewedRes,
           txRes,
+          codesMap,
         ] = await Promise.all([
           getBookingsForUser(user.id, 'customer', isManualRefresh),
           getAgents(),
@@ -351,6 +362,7 @@ const CustomerDashboard: React.FC = () => {
           getMyFollowingIds(user.id, isManualRefresh),
           getCustomerReviewedServiceIds(user.id),
           getCustomerPaymentTransactions(user.id),
+          getCustomerActiveCompletionCodes(user.id),
         ]);
 
         if (bookingsRes.error) {
@@ -371,6 +383,7 @@ const CustomerDashboard: React.FC = () => {
         setFollowingIds(followingRes || []);
         setReviewedServiceIds(reviewedRes || []);
         setTransactions(txRes || []);
+        setCompletionCodesByBooking(codesMap || {});
 
         if (isManualRefresh) {
           showSnackbar('Everything is up to date.', 'info');
@@ -414,10 +427,9 @@ const CustomerDashboard: React.FC = () => {
       const lat = Number(position.coords.latitude.toFixed(6));
       const lng = Number(position.coords.longitude.toFixed(6));
 
-      // Guard against VPN/ISP desktop IP routing outside Nigeria
-      const isInNigeria = lat >= 4.0 && lat <= 14.0 && lng >= 2.5 && lng <= 15.0;
-      if (!isInNigeria) {
-        setPinNotice('We detected a location outside Nigeria (common on laptops or VPNs). Please turn off VPN or try from your phone.');
+      // Strictly allow doorstep pinning inside Lagos and Ibadan only
+      if (!isWithinLaunchCities(lat, lng)) {
+        setPinNotice(OUTSIDE_LAUNCH_AREA_MESSAGE);
         return;
       }
 
@@ -547,6 +559,37 @@ const CustomerDashboard: React.FC = () => {
       }
     });
   }, [searchParams, user]);
+
+  // Auto-poll active 4-digit completion codes while customer has a confirmed paid appointment
+  useEffect(() => {
+    if (!user) return;
+    const hasConfirmedPaid = bookings.some(
+      (b) => b.status === BookingStatus.CONFIRMED && b.paymentStatus === 'paid'
+    );
+    if (!hasConfirmedPaid) return;
+
+    const refreshCodes = () => {
+      void getCustomerActiveCompletionCodes(user.id).then(setCompletionCodesByBooking);
+    };
+    const intervalId = window.setInterval(refreshCodes, 20_000);
+    window.addEventListener('focus', refreshCodes);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshCodes);
+    };
+  }, [user, bookings]);
+
+  const handleCopyCompletionCode = async (bookingId: string, code: string) => {
+    triggerHaptic(8);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedPinBookingId(bookingId);
+      showSnackbar('4-digit code copied. Only share it after your service is finished.', 'info');
+      window.setTimeout(() => setCopiedPinBookingId(null), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   // Sync active tab when navigating via external deep links (e.g. Navbar dropdown ?tab=...)
   useEffect(() => {
@@ -731,9 +774,23 @@ const CustomerDashboard: React.FC = () => {
   );
 
   const completedValue = useMemo(
-    () => completedBookings.reduce((sum, item) => sum + (item.price || 0), 0),
-    [completedBookings]
+    () =>
+      bookings.reduce((sum, item) => {
+        if (item.paymentStatus !== 'paid') return sum;
+        const paidNgn =
+          typeof item.amountPaidKobo === 'number' && item.amountPaidKobo > 0
+            ? Math.round(item.amountPaidKobo / 100)
+            : 0;
+        return sum + paidNgn;
+      }, 0),
+    [bookings]
   );
+
+  const activePinEntries = useMemo(() => {
+    return activeBookings
+      .filter((b) => b.status === BookingStatus.CONFIRMED && Boolean(completionCodesByBooking[b.id]))
+      .map((b) => ({ booking: b, pin: completionCodesByBooking[b.id] }));
+  }, [activeBookings, completionCodesByBooking]);
 
   const spotlightBooking = useMemo(() => {
     if (activeBookings.length === 0) return null;
@@ -882,9 +939,9 @@ const CustomerDashboard: React.FC = () => {
       },
       {
         id: 'wallet',
-        label: 'Receipts & Refunds',
-        mobileLabel: 'Receipts',
-        icon: <Receipt className="w-[18px] h-[18px]" />,
+        label: 'Wallet & Transactions',
+        mobileLabel: 'Wallet',
+        icon: <Wallet className="w-[18px] h-[18px]" />,
         badge: claimableRefundBooking ? 1 : undefined,
       },
       {
@@ -914,10 +971,10 @@ const CustomerDashboard: React.FC = () => {
   return (
     <LayoutGroup id="customer-dashboard-v2">
       <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] text-[#191521] dark:text-white pt-16 md:pt-20 lg:pt-24 pb-28 lg:pb-16 relative overflow-x-clip">
-        {/* Soft Ambient Crown Wash */}
+        {/* Soft Ambient Crown Wash with Subtle Warm Gold Accent */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-6xl h-64 bg-gradient-to-b from-brand-interactive/[0.07] via-brand-accent/[0.03] to-transparent dark:from-brand-interactive/[0.13] dark:via-transparent blur-3xl"
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-6xl h-64 bg-gradient-to-b from-brand-interactive/[0.08] via-amber-400/[0.045] to-transparent dark:from-brand-interactive/[0.14] dark:via-amber-400/[0.04] blur-3xl"
         />
 
         {/* MOBILE STICKY 5-COLUMN WORKSPACE DOCK (Zero horizontal overflow at 360px, zero collision with Navbar bottom bar) */}
@@ -1021,7 +1078,7 @@ const CustomerDashboard: React.FC = () => {
                 onClick={() => navigateSection('account')}
                 title="Edit your profile"
                 aria-label="Edit your profile"
-                className="mt-1 w-9 h-9 aspect-square rounded-full p-[1.5px] bg-gradient-to-tr from-[#A78BCE] via-[#6C35A6] to-[#F43F5E] transition-transform active:scale-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                className="mt-1 w-9 h-9 aspect-square rounded-full p-[1.5px] bg-gradient-to-tr from-[#A78BCE] via-[#6C35A6] to-[#F59E0B] transition-transform active:scale-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 <span className="w-full h-full aspect-square rounded-full overflow-hidden bg-[#1A082B] flex items-center justify-center">
                   {currentUser?.avatar ? (
@@ -1050,7 +1107,7 @@ const CustomerDashboard: React.FC = () => {
                   onClick={() => navigateSection('account')}
                   title="Edit profile photo and details"
                   aria-label="Edit profile photo and details"
-                  className="w-12 h-12 sm:w-14 sm:h-14 aspect-square rounded-full p-[2px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shrink-0 transition-transform active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive"
+                  className="w-12 h-12 sm:w-14 sm:h-14 aspect-square rounded-full p-[2px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F59E0B] shrink-0 transition-transform active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 >
                   <span className="w-full h-full aspect-square rounded-full bg-white dark:bg-[#14121C] p-[1.5px] flex items-center justify-center">
                     {currentUser?.avatar ? (
@@ -1103,13 +1160,60 @@ const CustomerDashboard: React.FC = () => {
                   className="flex-1 sm:flex-none min-h-[44px] px-5 py-2 rounded-full bg-gradient-to-r from-[#6C35A6] to-[#562688] hover:from-[#773CB5] hover:to-[#5F2B96] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-[0_8px_20px_-4px_rgba(108,53,166,0.42)] transition-all active:scale-95 whitespace-nowrap"
                 >
                   <span>Book a Service</span>
-                  <ArrowUpRight className="w-4 h-4" />
+                  <ArrowUpRight className="w-4 h-4 text-amber-300" />
                 </Link>
               </div>
             </header>
 
             {/* 2. Unboxed Contextual Action Strips (Only appear when genuinely actionable) */}
             <AnimatePresence initial={false}>
+              {activePinEntries.map(({ booking, pin }) => (
+                <motion.div
+                  key={`pin-strip-${booking.id}`}
+                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: -10, scale: 0.985 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={IOS_SPRING}
+                  className="mb-4 py-4 px-4 sm:px-5 rounded-2xl bg-amber-400/[0.11] dark:bg-amber-400/[0.09] border border-amber-400/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      <span>Your 4-digit completion code for {booking.serviceName}</span>
+                    </div>
+                    <p className="text-xs text-[#4C4558] dark:text-[#C4BED2] leading-relaxed max-w-xl">
+                      Only share this code with <strong className="font-semibold text-[#191521] dark:text-white">{booking.agentName}</strong> once your service is completely finished. Never share it before work starts.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <div
+                      aria-label={`Completion code ${pin.code.split('').join(' ')}`}
+                      className="px-4 py-2 rounded-xl bg-white dark:bg-[#16141F] border border-amber-400/45 text-2xl font-extrabold tracking-[0.26em] pl-5 tabular-nums text-[#32104D] dark:text-amber-300 shadow-sm"
+                    >
+                      {pin.code}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCompletionCode(booking.id, pin.code)}
+                      className="min-h-[42px] px-3.5 rounded-full bg-[#32104D] dark:bg-amber-400 text-white dark:text-[#191521] text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
+                    >
+                      {copiedPinBookingId === booking.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </motion.div>
+              ))}
+
               {claimableRefundBooking && (
                 <motion.div
                   key="refund-strip"
@@ -1311,8 +1415,8 @@ const CustomerDashboard: React.FC = () => {
                   {loading ? '—' : `₦${completedValue.toLocaleString()}`}
                 </div>
                 <div className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5 inline-flex items-center gap-1.5">
-                  <Wallet className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                  <span>Total spent</span>
+                  <Wallet className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span>Total paid</span>
                 </div>
               </button>
             </section>
@@ -1349,7 +1453,7 @@ const CustomerDashboard: React.FC = () => {
                         layoutId="cust-desktop-tab-underline"
                         transition={IOS_SPRING}
                         aria-hidden="true"
-                        className="absolute inset-x-0 bottom-[-1px] h-[2px] rounded-full bg-brand-interactive"
+                        className="absolute inset-x-0 bottom-[-1px] h-[2.5px] rounded-full bg-gradient-to-r from-brand-interactive via-brand-interactive to-amber-400"
                       />
                     )}
                   </button>
@@ -1451,7 +1555,7 @@ const CustomerDashboard: React.FC = () => {
                             >
                               <span
                                 aria-hidden="true"
-                                className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-brand-interactive to-brand-accent"
+                                className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-amber-400 via-brand-interactive to-brand-accent"
                               />
 
                               {/* Top Row: Status + Countdown + Price */}
@@ -1553,63 +1657,65 @@ const CustomerDashboard: React.FC = () => {
                                 </div>
                               </div>
 
-                              {/* Clean Google-Style Pill Action Bar */}
-                              <div className="mt-5 pt-4 border-t border-[#EFE9F7] dark:border-white/[0.08] flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {spotlightBooking.paymentStatus !== 'paid' && (
+                              {/* Clean Google-Style Pill Action Bar (Strict max 2 buttons per horizontal row) */}
+                              <div className="mt-5 pt-4 border-t border-[#EFE9F7] dark:border-white/[0.08] space-y-2.5">
+                                {spotlightBooking.paymentStatus !== 'paid' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePayBookingNow(spotlightBooking)}
+                                    disabled={payingBookingId === spotlightBooking.id}
+                                    className="w-full min-h-[46px] px-5 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
+                                  >
+                                    <CreditCard className="w-4 h-4" />
+                                    <span>
+                                      {payingBookingId === spotlightBooking.id
+                                        ? 'Opening Paystack...'
+                                        : `Pay Now · ₦${Math.round(spotlightBooking.price || 0).toLocaleString()}`}
+                                    </span>
+                                  </button>
+                                )}
+
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                  <div className="flex items-center gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => void handlePayBookingNow(spotlightBooking)}
-                                      disabled={payingBookingId === spotlightBooking.id}
-                                      className="w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
+                                      onClick={() => {
+                                        triggerHaptic(8);
+                                        setActiveChatBooking(spotlightBooking);
+                                      }}
+                                      className="flex-1 sm:flex-none min-h-[44px] px-5 py-2 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
                                     >
-                                      <CreditCard className="w-4 h-4" />
-                                      <span>
-                                        {payingBookingId === spotlightBooking.id
-                                          ? 'Opening Paystack...'
-                                          : `Pay Now · ₦${Math.round(spotlightBooking.price || 0).toLocaleString()}`}
-                                      </span>
+                                      <MessageSquare className="w-4 h-4" />
+                                      <span>Message</span>
                                     </button>
-                                  )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        triggerHaptic(8);
+                                        showSnackbar('Coming soon — message your specialist in chat if you need to adjust your time.', 'info');
+                                      }}
+                                      className="flex-1 sm:flex-none min-h-[44px] px-4 py-2 rounded-full bg-[#F4EFFB] dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white inline-flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                                    >
+                                      Reschedule
+                                    </button>
+                                  </div>
 
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      triggerHaptic(8);
-                                      setActiveChatBooking(spotlightBooking);
+                                      triggerHaptic(10);
+                                      setInspectedBooking({
+                                        booking: spotlightBooking,
+                                        layoutId: `booking-surface-${spotlightBooking.id}`,
+                                      });
                                     }}
-                                    className="flex-1 sm:flex-none min-h-[44px] px-5 py-2 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                                    className="min-h-[40px] px-3 py-1.5 rounded-full text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-400/15 inline-flex items-center justify-center sm:justify-start gap-1 transition-all active:scale-95 cursor-pointer"
                                   >
-                                    <MessageSquare className="w-4 h-4" />
-                                    <span>Message</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      triggerHaptic(8);
-                                      showSnackbar('Coming soon — message your specialist in chat if you need to adjust your time.', 'info');
-                                    }}
-                                    className="flex-1 sm:flex-none min-h-[44px] px-4 py-2 rounded-full bg-[#F4EFFB] dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white inline-flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-                                  >
-                                    Reschedule
+                                    <span>Details &amp; Receipt</span>
+                                    <ChevronRight className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
-
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    triggerHaptic(10);
-                                    setInspectedBooking({
-                                      booking: spotlightBooking,
-                                      layoutId: `booking-surface-${spotlightBooking.id}`,
-                                    });
-                                  }}
-                                  className="min-h-[40px] px-4 py-1.5 rounded-full text-xs font-semibold text-brand-interactive dark:text-brand-accent hover:bg-brand-interactive/10 inline-flex items-center justify-center sm:justify-start gap-1 transition-all active:scale-95 cursor-pointer"
-                                >
-                                  <span>Details &amp; Receipt</span>
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                </button>
                               </div>
                             </motion.section>
 
@@ -2474,8 +2580,8 @@ const PaymentStatusTag: React.FC<{
     );
   }
   return (
-    <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6]">
-      · Pay Now or Later
+    <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+      · Payment Needed
     </span>
   );
 };

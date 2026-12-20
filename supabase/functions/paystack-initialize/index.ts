@@ -7,7 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const TRAVEL_FEE_NGN = 2500;
+const DEFAULT_BOOKING_FEE_NGN = 2500;
 const DEFAULT_APP_ORIGIN = "https://www.everythingbeauty.app";
 
 interface InitializePayload {
@@ -22,7 +22,8 @@ function sanitizeCallbackUrl(raw: unknown, bookingId: string, serviceId: string)
       trimmed.startsWith("https://everythingbeauty.app") ||
       trimmed.startsWith("https://www.everythingbeauty.app") ||
       trimmed.startsWith("http://localhost:") ||
-      trimmed.startsWith("http://127.0.0.1:")
+      trimmed.startsWith("http://127.0.0.1:") ||
+      /^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(trimmed)
     ) {
       return trimmed;
     }
@@ -60,7 +61,7 @@ serve(async (req: Request) => {
         JSON.stringify({
           success: false,
           code: "PAYSTACK_NOT_CONFIGURED",
-          error: "Online payment is being activated. You can reserve with Pay Later and pay from your dashboard.",
+          error: "Online payment is temporarily unavailable. Please try again shortly.",
         }),
         { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -155,11 +156,27 @@ serve(async (req: Request) => {
     const serviceRow = Array.isArray(booking.services) ? booking.services[0] : booking.services;
     const customerRow = Array.isArray(booking.customer) ? booking.customer[0] : booking.customer;
 
+    // Read live admin-configured Booking Protection fee from platform_settings
+    let bookingFeeNgn = DEFAULT_BOOKING_FEE_NGN;
+    try {
+      const { data: feeSetting } = await admin
+        .from("platform_settings")
+        .select("value_json")
+        .eq("key", "booking_fee")
+        .maybeSingle();
+      const rawFee = Number((feeSetting?.value_json as Record<string, unknown> | null)?.amount_ngn);
+      if (Number.isFinite(rawFee) && rawFee >= 0 && rawFee <= 100000) {
+        bookingFeeNgn = Math.round(rawFee);
+      }
+    } catch {
+      bookingFeeNgn = DEFAULT_BOOKING_FEE_NGN;
+    }
+
     // Server-authoritative integer NGN -> integer kobo calculation (never trust client price)
     const dbServicePriceNgn = Math.round(Number(serviceRow?.price || 0));
     const authoritativeNgn =
       dbServicePriceNgn > 0
-        ? dbServicePriceNgn + TRAVEL_FEE_NGN
+        ? dbServicePriceNgn + bookingFeeNgn
         : Math.round(Number(booking.total_amount || 0));
 
     const amountKobo = authoritativeNgn * 100;
@@ -168,6 +185,14 @@ serve(async (req: Request) => {
         JSON.stringify({ success: false, error: "Invalid service amount configured for payment." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
+    }
+
+    // Keep bookings.total_amount aligned with authoritative server total
+    if (Math.round(Number(booking.total_amount || 0)) !== authoritativeNgn) {
+      await admin
+        .from("bookings")
+        .update({ total_amount: authoritativeNgn })
+        .eq("id", booking.id);
     }
 
     const customerEmail =
@@ -249,7 +274,7 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           success: false,
-          error: "We could not open Paystack checkout right now. Please try again or choose Pay Later.",
+          error: "We could not open Paystack checkout right now. Please try again in a moment.",
         }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );

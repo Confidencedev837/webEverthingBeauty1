@@ -33,6 +33,8 @@ const IOS_SPRING: Transition = {
   mass: 0.78,
 };
 
+import { isWithinLaunchCities, OUTSIDE_LAUNCH_AREA_MESSAGE } from '../../services/launchLocations';
+
 interface LaunchCityOption {
   id: string;
   label: string;
@@ -44,13 +46,7 @@ interface LaunchCityOption {
 
 const LAUNCH_CITIES: readonly LaunchCityOption[] = [
   { id: 'Lagos', label: 'Lagos', searchContext: 'Lagos', centerLat: 6.5244, centerLng: 3.3792, viewbox: '2.70,6.72,4.38,6.35' },
-  { id: 'FCT Abuja', label: 'Abuja', searchContext: 'Abuja', centerLat: 9.0765, centerLng: 7.3986, viewbox: '6.75,9.38,7.78,8.40' },
-  { id: 'Rivers', label: 'Port Harcourt', searchContext: 'Port Harcourt, Rivers', centerLat: 4.8156, centerLng: 7.0498, viewbox: '6.45,5.35,7.45,4.35' },
-  { id: 'Oyo', label: 'Ibadan / Oyo', searchContext: 'Ibadan, Oyo', centerLat: 7.3775, centerLng: 3.947, viewbox: '2.68,9.15,4.60,7.05' },
-  { id: 'Ogun', label: 'Ogun', searchContext: 'Ogun', centerLat: 7.1475, centerLng: 3.3619, viewbox: '2.68,7.65,4.60,6.35' },
-  { id: 'Osun', label: 'Osun', searchContext: 'Osogbo, Osun', centerLat: 7.7827, centerLng: 4.5418, viewbox: '4.00,8.10,5.08,7.05' },
-  { id: 'Ondo', label: 'Ondo', searchContext: 'Akure, Ondo', centerLat: 7.2571, centerLng: 5.2058, viewbox: '4.40,7.80,6.05,5.85' },
-  { id: 'Ekiti', label: 'Ekiti', searchContext: 'Ado Ekiti, Ekiti', centerLat: 7.6211, centerLng: 5.2215, viewbox: '4.85,8.10,5.80,7.25' },
+  { id: 'Ibadan', label: 'Ibadan', searchContext: 'Ibadan, Oyo', centerLat: 7.3775, centerLng: 3.947, viewbox: '3.72,7.58,4.12,7.18' },
 ];
 
 type VisitPreference = 'home' | 'studio' | 'both';
@@ -77,11 +73,7 @@ const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const BIO_MAX_LENGTH = 240;
 
 function isWithinLaunchNigeria(lat: number, lng: number): boolean {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  const inSouthWest = lat >= 5.85 && lat <= 9.2 && lng >= 2.65 && lng <= 6.05;
-  const inAbuja = lat >= 8.3 && lat <= 9.4 && lng >= 6.7 && lng <= 7.8;
-  const inPortHarcourt = lat >= 4.3 && lat <= 5.4 && lng >= 6.4 && lng <= 7.5;
-  return inSouthWest || inAbuja || inPortHarcourt;
+  return isWithinLaunchCities(lat, lng);
 }
 
 function sampleHighPrecisionGps(timeoutMs = 10000): Promise<GeolocationPosition> {
@@ -412,9 +404,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
       const acc = Math.round(pos.coords.accuracy);
 
       if (!isWithinLaunchNigeria(lat, lng)) {
-        setLocationNotice(
-          'Your detected spot looks outside our launch cities (common on laptops or Wi-Fi). Pick your city below and type your street or estate to pin it on Google Maps.'
-        );
+        setLocationNotice(OUTSIDE_LAUNCH_AREA_MESSAGE);
         return;
       }
 
