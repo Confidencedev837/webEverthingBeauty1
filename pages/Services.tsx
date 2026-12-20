@@ -136,10 +136,10 @@ const Services: React.FC = () => {
     });
   }, [search, selectedCategory, sortBy, priceRange, currentPage]);
 
-  // Parse target highlighted service from URL query param (?highlight=id) or hash (#service-id)
+  // Parse target highlighted service from URL query param (?highlight=id or ?new=id) or hash (#service-id)
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const paramHighlight = params.get('highlight');
+    const paramHighlight = params.get('highlight') || params.get('new');
     const hashHighlight = location.hash ? location.hash.replace('#service-', '').replace('#', '') : null;
     const targetId = paramHighlight || hashHighlight;
 
@@ -147,11 +147,12 @@ const Services: React.FC = () => {
       setHighlightedId(targetId);
       setSelectedCategory('All');
       setSearch('');
+      setCurrentPage(1);
 
-      // Auto-clear highlight after 6.5s
+      // Keep the newly posted highlight visible long enough to admire (like LinkedIn)
       const timer = setTimeout(() => {
         setHighlightedId(null);
-      }, 6500);
+      }, 10000);
       return () => clearTimeout(timer);
     }
   }, [location.search, location.hash]);
@@ -266,18 +267,27 @@ const Services: React.FC = () => {
         return dist !== null && dist <= nearMeRadiusKm;
       });
     }
-    if (sortBy === 'price_low') return list.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
-    if (sortBy === 'price_high') return list.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
-    if (sortBy === 'rating') return list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-    if (nearMeActive && userCoords) {
-      return list.sort((a, b) => {
+    if (sortBy === 'price_low') list.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
+    else if (sortBy === 'price_high') list.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+    else if (sortBy === 'rating') list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    else if (nearMeActive && userCoords) {
+      list.sort((a, b) => {
         const da = getDistanceKmToLocation(userCoords, a.agentLocation) ?? 9999;
         const db = getDistanceKmToLocation(userCoords, b.agentLocation) ?? 9999;
         return da - db;
       });
     }
+
+    // Pin newly posted highlighted service straight to the very top (LinkedIn-style)
+    if (highlightedId) {
+      const idx = list.findIndex((s) => s.id === highlightedId);
+      if (idx > 0) {
+        const [featured] = list.splice(idx, 1);
+        list.unshift(featured);
+      }
+    }
     return list;
-  }, [intelligentResult?.matches, sortBy, nearMeActive, userCoords, nearMeRadiusKm]);
+  }, [intelligentResult?.matches, sortBy, nearMeActive, userCoords, nearMeRadiusKm, highlightedId]);
 
   // Smooth scroll and focus on newly published highlighted service
   useEffect(() => {

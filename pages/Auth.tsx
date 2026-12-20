@@ -36,6 +36,8 @@ import {
   sanitizeInternalRedirect
 } from '../services/navigationState';
 import LoadingState from '../components/LoadingState';
+import DobInput from '../components/DobInput';
+import { validateAdultDob } from '../services/safetyService';
 
 type AuthView = 'login' | 'signup' | 'forgot' | 'onboarding';
 
@@ -101,6 +103,7 @@ const Auth: React.FC = () => {
   const [yearsExp, setYearsExp] = useState('3');
   const [serviceDelivery, setServiceDelivery] = useState<'doorstep' | 'in_shop'>('doorstep');
   const [bio, setBio] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
 
   const [submitProgress, setSubmitProgress] = useState(0);
   const [submitSuccess, setSubmitSuccess] = useState(false);
@@ -267,6 +270,11 @@ const Auth: React.FC = () => {
       setErrorMsg('Please enter your active WhatsApp phone number.');
       return false;
     }
+    const dobCheck = validateAdultDob(dateOfBirth);
+    if (!dobCheck.valid) {
+      setErrorMsg(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
+      return false;
+    }
     if (password.length < 6) {
       setErrorMsg('Password must be at least 6 characters.');
       return false;
@@ -299,6 +307,14 @@ const Auth: React.FC = () => {
     if (!isLogin && userType === 'agent') {
       if (!specialization.trim()) {
         setErrorMsg('Please select or specify your primary craft specialization.');
+        return;
+      }
+    }
+
+    if (!isLogin && userType === 'customer') {
+      const dobCheck = validateAdultDob(dateOfBirth);
+      if (!dobCheck.valid) {
+        setErrorMsg(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
         return;
       }
     }
@@ -352,7 +368,8 @@ const Auth: React.FC = () => {
           specialization: userType === 'agent' ? specialization.trim() : undefined,
           yearsExp: userType === 'agent' ? parseInt(yearsExp) || 0 : undefined,
           serviceType: userType === 'agent' ? serviceDelivery : undefined,
-          bio: userType === 'agent' ? bio.trim() : undefined
+          bio: userType === 'agent' ? bio.trim() : undefined,
+          dateOfBirth
         });
 
         if (res.success) {
@@ -397,6 +414,11 @@ const Auth: React.FC = () => {
       setErrorMsg('Please provide your WhatsApp phone number for booking updates.');
       return;
     }
+    const dobCheck = validateAdultDob(dateOfBirth);
+    if (!dobCheck.valid) {
+      setErrorMsg(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
+      return;
+    }
     if (userType === 'agent' && !specialization.trim()) {
       setErrorMsg('Please select or specify your beauty craft specialization.');
       return;
@@ -434,7 +456,8 @@ const Auth: React.FC = () => {
         specialization: userType === 'agent' ? specialization.trim() : undefined,
         yearsExp: userType === 'agent' ? parseInt(yearsExp) || 0 : undefined,
         serviceType: userType === 'agent' ? serviceDelivery : undefined,
-        bio: userType === 'agent' ? bio.trim() : undefined
+        bio: userType === 'agent' ? bio.trim() : undefined,
+        dateOfBirth
       });
 
       if (res.success) {
@@ -767,6 +790,8 @@ const Auth: React.FC = () => {
                     onChange={(e) => setPhone(e.target.value)}
                     required
                   />
+
+                  <DobInput value={dateOfBirth} onChange={setDateOfBirth} />
 
                   {/* Location Area & State */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -1198,6 +1223,8 @@ const Auth: React.FC = () => {
                         required
                       />
 
+                      <DobInput value={dateOfBirth} onChange={setDateOfBirth} />
+
                       <div className="space-y-2">
                         <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
                           <span className="text-brand-interactive"><MapPin className="w-4 h-4" /></span>
@@ -1287,6 +1314,8 @@ const Auth: React.FC = () => {
                             onChange={(e) => setPhone(e.target.value)}
                             required
                           />
+
+                          <DobInput value={dateOfBirth} onChange={setDateOfBirth} />
 
                           <div className="space-y-1">
                             <PasswordInput

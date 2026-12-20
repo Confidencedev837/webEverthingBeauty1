@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   motion,
   AnimatePresence,
@@ -39,6 +39,7 @@ import {
   KeyRound,
   Copy,
   Check,
+  ShieldAlert,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
@@ -74,6 +75,8 @@ import {
 import {
   launchBookingPaystackCheckout,
   verifyBookingPaystack,
+  getPendingPaystackRefs,
+  clearPendingPaystackRef,
   unlockBookingRefundOnDecline,
   getCustomerActiveCompletionCodes,
 } from '../services/paymentService';
@@ -89,6 +92,7 @@ import {
 } from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
+import SafetySosDrawer from '../components/SafetySosDrawer';
 import ServiceCard from '../components/ServiceCard';
 import ConfirmActionModal from '../components/ConfirmActionModal';
 import CustomerProfileEditor from '../components/customer/CustomerProfileEditor';
@@ -271,6 +275,7 @@ const CustomerDashboard: React.FC = () => {
   const [bookingPendingCancel, setBookingPendingCancel] = useState<Booking | null>(null);
   const [cancellingBooking, setCancellingBooking] = useState<boolean>(false);
   const [bookingToReschedule, setBookingToReschedule] = useState<Booking | null>(null);
+  const [safetySosBooking, setSafetySosBooking] = useState<Booking | null>(null);
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
   const [activeChatBooking, setActiveChatBooking] = useState<Booking | null>(null);
@@ -536,6 +541,87 @@ const CustomerDashboard: React.FC = () => {
       window.removeEventListener('eb:chat-updated', onChatUpdated);
     };
   }, [authLoading, user, profile?.user_type, role, navigate]);
+
+  // Auto-reconcile any unpaid active bookings that have a Paystack reference (covers back-button, closed tabs, or delayed bank transfers)
+  const reconcilingRefsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!user) return;
+
+    const reconcilePendingPayments = async () => {
+      const pendingFromStorage = getPendingPaystackRefs();
+      const candidates: Array<{ bookingId: string; reference: string }> = [];
+      const seenRefs = new Set<string>();
+
+      for (const b of bookings) {
+        const isActiveUnpaid =
+          (b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED) &&
+          b.paymentStatus !== 'paid' &&
+          b.paymentStatus !== 'refunded' &&
+          b.paymentStatus !== 'refund_pending';
+        if (!isActiveUnpaid) continue;
+
+        const stored = pendingFromStorage.find((item) => item.bookingId === b.id);
+        const ref = (b.paymentReference || stored?.reference || '').trim();
+        if (ref && !seenRefs.has(ref) && !reconcilingRefsRef.current.has(ref)) {
+          seenRefs.add(ref);
+          candidates.push({ bookingId: b.id, reference: ref });
+        }
+      }
+
+      if (candidates.length === 0) return;
+
+      let confirmedAny = false;
+      for (const item of candidates) {
+        reconcilingRefsRef.current.add(item.reference);
+        try {
+          const res = await verifyBookingPaystack({
+            reference: item.reference,
+            bookingId: item.bookingId,
+          });
+          if (res.success) {
+            confirmedAny = true;
+            setBookings((prev) =>
+              prev.map((b) =>
+                b.id === item.bookingId
+                  ? {
+                      ...b,
+                      paymentStatus: 'paid',
+                      paymentReference: res.reference || item.reference,
+                      amountPaidKobo: res.amountKobo ?? b.amountPaidKobo,
+                      paidAt: res.paidAt || new Date().toISOString(),
+                    }
+                  : b
+              )
+            );
+          } else if (res.status && ['abandoned', 'failed'].includes(res.status.toLowerCase())) {
+            clearPendingPaystackRef(item.reference, item.bookingId);
+          }
+        } finally {
+          reconcilingRefsRef.current.delete(item.reference);
+        }
+      }
+
+      if (confirmedAny) {
+        showSnackbar('Payment confirmed! Your money is safely held in escrow.', 'success');
+        void fetchDashboardData(true);
+      }
+    };
+
+    void reconcilePendingPayments();
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void reconcilePendingPayments();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [user, bookings.length]);
 
   // Verify Paystack redirect callback (?reference=... or ?trxref=...) cleanly on return
   useEffect(() => {
@@ -1654,6 +1740,16 @@ const CustomerDashboard: React.FC = () => {
 
                                   {/* Compact Inline Journey Dots */}
                                   <CompactJourneyStrip booking={spotlightBooking} />
+
+                                  {spotlightBooking.arrivedAt &&
+                                    spotlightBooking.status === BookingStatus.CONFIRMED && (
+                                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5 pt-1">
+                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                        <span>
+                                          Specialist arrived · Session in progress
+                                        </span>
+                                      </p>
+                                    )}
                                 </div>
                               </div>
 
@@ -1701,20 +1797,37 @@ const CustomerDashboard: React.FC = () => {
                                     </button>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      triggerHaptic(10);
-                                      setInspectedBooking({
-                                        booking: spotlightBooking,
-                                        layoutId: `booking-surface-${spotlightBooking.id}`,
-                                      });
-                                    }}
-                                    className="min-h-[40px] px-3 py-1.5 rounded-full text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-400/15 inline-flex items-center justify-center sm:justify-start gap-1 transition-all active:scale-95 cursor-pointer"
-                                  >
-                                    <span>Details &amp; Receipt</span>
-                                    <ChevronRight className="w-3.5 h-3.5" />
-                                  </button>
+                                  <div className="flex items-center justify-between sm:justify-end gap-3">
+                                    {spotlightBooking.status === BookingStatus.CONFIRMED &&
+                                      spotlightBooking.paymentStatus === 'paid' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            triggerHaptic(10);
+                                            setSafetySosBooking(spotlightBooking);
+                                          }}
+                                          className="min-h-[40px] px-3 py-1.5 rounded-full text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                                        >
+                                          <ShieldAlert className="w-3.5 h-3.5" />
+                                          <span>Safety Shield</span>
+                                        </button>
+                                      )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        triggerHaptic(10);
+                                        setInspectedBooking({
+                                          booking: spotlightBooking,
+                                          layoutId: `booking-surface-${spotlightBooking.id}`,
+                                        });
+                                      }}
+                                      className="min-h-[40px] px-3 py-1.5 rounded-full text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-400/15 inline-flex items-center justify-center sm:justify-start gap-1 transition-all active:scale-95 cursor-pointer"
+                                    >
+                                      <span>Details &amp; Receipt</span>
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             </motion.section>
@@ -1743,6 +1856,7 @@ const CustomerDashboard: React.FC = () => {
                                         showSnackbar('Coming soon — message your specialist in chat if you need to adjust your time.', 'info')
                                       }
                                       onRequestCancel={() => setBookingPendingCancel(booking)}
+                                      onOpenSafetyShield={() => setSafetySosBooking(booking)}
                                     />
                                   ))}
                                 </div>
@@ -2436,6 +2550,23 @@ const CustomerDashboard: React.FC = () => {
           currentUserRole="CUSTOMER"
         />
 
+        {/* TWO-WAY EMERGENCY SAFETY SHIELD */}
+        {(user?.id || currentUser?.id) && (
+          <SafetySosDrawer
+            isOpen={Boolean(safetySosBooking)}
+            onClose={() => setSafetySosBooking(null)}
+            booking={safetySosBooking}
+            userId={user?.id || currentUser?.id || ''}
+            viewerRole="customer"
+            trustedContact={{
+              name: currentUser?.emergencyContactName,
+              phone: currentUser?.emergencyContactPhone,
+              relationship: currentUser?.emergencyContactRelationship,
+            }}
+            onTrustedContactSaved={refreshProfile}
+          />
+        )}
+
         {/* CUSTOMER SUPPORT DESK */}
         <SupportDeskDrawer
           isOpen={isSupportOpen}
@@ -2491,11 +2622,13 @@ const CompactJourneyStrip: React.FC<{ booking: Booking }> = ({ booking }) => {
   const isConfirmed =
     booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
   const isPaid = booking.paymentStatus === 'paid';
+  const isArrived = Boolean(booking.arrivedAt) || booking.status === BookingStatus.COMPLETED;
   const steps = [
     { label: 'Requested', done: true },
-    { label: 'Confirmed', done: isConfirmed },
     { label: 'Paid', done: isPaid },
-    { label: 'Session', done: booking.status === BookingStatus.COMPLETED },
+    { label: 'Confirmed', done: isConfirmed },
+    { label: 'Arrived', done: isArrived },
+    { label: 'Finished', done: booking.status === BookingStatus.COMPLETED },
   ];
 
   return (
@@ -2597,6 +2730,7 @@ const BookingLedgerRow: React.FC<{
   onOpenChat: () => void;
   onRequestReschedule: () => void;
   onRequestCancel: () => void;
+  onOpenSafetyShield?: () => void;
 }> = ({
   booking,
   isPaying = false,
@@ -2608,6 +2742,7 @@ const BookingLedgerRow: React.FC<{
   onOpenChat,
   onRequestReschedule,
   onRequestCancel,
+  onOpenSafetyShield,
 }) => {
     const prefersReducedMotion = useReducedMotion();
     const isActive =
@@ -2672,6 +2807,13 @@ const BookingLedgerRow: React.FC<{
               <span>{formatHumanDateTime(booking.date, booking.time)}</span>
             </p>
 
+            {booking.arrivedAt && booking.status === BookingStatus.CONFIRMED && (
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Specialist arrived · In progress</span>
+              </p>
+            )}
+
             {cleanNote && (
               <p className="text-xs text-[#6E677D] dark:text-[#8E899E] truncate">
                 {cleanNote}
@@ -2680,11 +2822,11 @@ const BookingLedgerRow: React.FC<{
           </div>
         </button>
 
-        {/* Full-Width Mobile-First Action Row (Zero Squishing, Zero Orphaned Text) */}
-        <div className="flex flex-wrap items-center gap-2 sm:pl-[160px]">
-          {isActive && (
-            <>
-              {booking.paymentStatus !== 'paid' && onPayNow && (
+        {/* Full-Width Mobile-First Action Rows (Max 2 buttons per row; secondary links cleanly below) */}
+        {isActive && (
+          <div className="space-y-2 sm:pl-[160px]">
+            <div className="flex items-center gap-2">
+              {booking.paymentStatus !== 'paid' && onPayNow ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -2692,7 +2834,7 @@ const BookingLedgerRow: React.FC<{
                     onPayNow();
                   }}
                   disabled={isPaying}
-                  className="min-h-[40px] px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-60 cursor-pointer shadow-sm"
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-60 cursor-pointer shadow-sm"
                 >
                   <CreditCard className="w-3.5 h-3.5" />
                   <span>
@@ -2701,41 +2843,77 @@ const BookingLedgerRow: React.FC<{
                       : `Pay Now · ₦${Math.round(booking.price || 0).toLocaleString()}`}
                   </span>
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onOpenChat();
+                  }}
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-full bg-brand-interactive/10 text-brand-interactive hover:bg-brand-interactive hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(8);
-                  onOpenChat();
-                }}
-                className="min-h-[40px] px-4 py-1.5 rounded-full bg-brand-interactive/10 text-brand-interactive hover:bg-brand-interactive hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Chat</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(8);
-                  onRequestReschedule();
-                }}
-                className="min-h-[40px] px-4 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#191521] dark:text-white hover:bg-brand-interactive hover:text-white transition-all active:scale-95 cursor-pointer"
-              >
-                Reschedule
-              </button>
+
+              {booking.paymentStatus !== 'paid' && onPayNow ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onOpenChat();
+                  }}
+                  className="min-h-[40px] px-4 py-1.5 rounded-full bg-brand-interactive/10 text-brand-interactive hover:bg-brand-interactive hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onRequestReschedule();
+                  }}
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#191521] dark:text-white hover:bg-brand-interactive hover:text-white inline-flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                >
+                  Reschedule
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-4 pt-0.5 text-xs">
+              {booking.status === BookingStatus.CONFIRMED &&
+                booking.paymentStatus === 'paid' &&
+                onOpenSafetyShield && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      onOpenSafetyShield();
+                    }}
+                    className="min-h-[34px] font-semibold text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Safety Shield</span>
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => {
                   triggerHaptic(8);
                   onRequestCancel();
                 }}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#6E677D] hover:text-rose-600 hover:bg-rose-500/10 transition-all active:scale-95 cursor-pointer ml-auto sm:ml-0"
+                className="min-h-[34px] font-semibold text-[#6E677D] hover:text-rose-600 transition-colors cursor-pointer"
               >
-                Cancel
+                Cancel Visit
               </button>
-            </>
-          )}
+            </div>
+          </div>
+        )}
 
+        <div className="flex flex-wrap items-center gap-2 sm:pl-[160px]">
           {!isActive && (
             <>
               {canClaimRefund && onClaimRefund && (

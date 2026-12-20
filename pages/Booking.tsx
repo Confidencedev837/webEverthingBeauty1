@@ -23,13 +23,24 @@ import {
   Edit3,
   Search,
   CreditCard,
-  Lock
+  Lock,
+  Home,
+  Building2,
+  Building,
+  Users
 } from 'lucide-react';
-import { Service, AgentAvailability, ServiceGalleryItem, UserRole, ChatContextTarget } from '../types';
+import { Service, AgentAvailability, ServiceGalleryItem, UserRole, ChatContextTarget, BookingAddressType } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import LoadingState from '../components/LoadingState';
 import BookingChatDrawer from '../components/BookingChatDrawer';
+import DobInput from '../components/DobInput';
+import {
+  VENUE_TYPE_OPTIONS,
+  formatVenueTypeLabel,
+  validateAdultDob,
+  saveProfileSafetyInfo
+} from '../services/safetyService';
 import {
   getServiceById,
   createBooking,
@@ -69,12 +80,12 @@ import {
 const ALL_TIME_SLOTS = [
   '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM',
   '12:00 PM', '01:00 PM', '02:00 PM', '03:00 PM',
-  '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM'
+  '04:00 PM', '05:00 PM'
 ];
 
 const SLOT_MINUTES = 60;
 const SAME_DAY_LEAD_MINUTES = 60;
-const LAST_END_MINUTES = 21 * 60;
+const LAST_END_MINUTES = 18 * 60;
 const MAX_DAYS_AHEAD = 90;
 
 const CANCELLATION_POLICY = 'Free cancellation or rescheduling up to 4 hours before your appointment.';
@@ -411,7 +422,7 @@ const Booking: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const prefersReducedMotion = useReducedMotion();
-  const { user, currentUser, role, loading: authLoading, signOut } = useAuth();
+  const { user, currentUser, role, loading: authLoading, signOut, refreshProfile } = useAuth();
   const { showSnackbar, dismissSnackbar } = useSnackbar();
 
   const lagosNow = useMemo(() => getLagosNow(), []);
@@ -483,6 +494,15 @@ const Booking: React.FC = () => {
     initialDraft?.detectedAddressLabel || ''
   );
   const [coords, setCoords] = useState<Coords | null>(initialDraft?.coords ?? null);
+  const [liveVerifiedGps, setLiveVerifiedGps] = useState<{
+    lat: number;
+    lng: number;
+    accuracy: number;
+    city: 'Lagos' | 'Ibadan';
+  } | null>(null);
+  const [addressType, setAddressType] = useState<BookingAddressType | ''>('');
+  const [legacyDob, setLegacyDob] = useState('');
+  const [savingLegacyDob, setSavingLegacyDob] = useState(false);
   const [locating, setLocating] = useState(false);
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeResults, setPlaceResults] = useState<NigerianPlaceHit[]>([]);
@@ -592,6 +612,7 @@ const Booking: React.FC = () => {
             date,
             time,
             address: resolvedAddressSummary || `${area || stateName}`,
+            addressTypeLabel: formatVenueTypeLabel(addressType || 'private_home'),
             totalAmount,
             isPaid: true,
           });
@@ -1079,11 +1100,45 @@ const Booking: React.FC = () => {
 
       setGoogleMapQueryPin('');
       setCoords({ lat, lng, accuracy });
+      setLiveVerifiedGps({ lat, lng, accuracy, city: detectedLaunchCity as 'Lagos' | 'Ibadan' });
       setDetectedAddressLabel(labelBuilt);
       setLocationMode('gps_confirm');
     } catch {
-      showSnackbar('We could not detect your exact spot. Search your street or type your address below.', 'info');
-      setLocationMode('manual');
+      showSnackbar('We could not verify your live GPS spot. Turn on Location Services (or switch off VPN) and tap again.', 'info');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  // Dedicated 1-tap live GPS check for customers who typed or searched their address
+  const handleVerifyLiveDeviceGps = async () => {
+    if (!navigator.geolocation) {
+      setErrorMessage('Location verification is not available on this browser. Please open Everything Beauty on your phone to book.');
+      return;
+    }
+    setErrorMessage('');
+    setLocating(true);
+    try {
+      const pos = await sampleHighPrecisionPosition(10000);
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      const accuracy = Math.round(pos.coords.accuracy);
+      const detectedCity = detectLaunchCityFromCoords(lat, lng);
+      if (!detectedCity) {
+        setLiveVerifiedGps(null);
+        setErrorMessage(OUTSIDE_LAUNCH_AREA_MESSAGE);
+        return;
+      }
+      setLiveVerifiedGps({ lat, lng, accuracy, city: detectedCity as 'Lagos' | 'Ibadan' });
+      setStateName(detectedCity);
+      if (!coords) {
+        setCoords({ lat, lng, accuracy });
+      }
+      showSnackbar(`Live ${detectedCity} location verified for specialist safety.`, 'success');
+    } catch {
+      setErrorMessage(
+        'Could not confirm your live GPS. Enable Location access (and disable any VPN) or book from your phone.'
+      );
     } finally {
       setLocating(false);
     }
@@ -1092,6 +1147,15 @@ const Booking: React.FC = () => {
   const handleConfirmGpsLocation = () => {
     if (!coords && !googleMapQueryPin) {
       setErrorMessage('Pick your location first: tap Use My Current Location or search your street.');
+      return;
+    }
+    if (!liveVerifiedGps) {
+      setErrorMessage('For specialist safety, tap Verify Live Location so we can confirm you are currently in Lagos or Ibadan.');
+      return;
+    }
+    if (!addressType) {
+      setShowFieldErrors(true);
+      setErrorMessage('Please select where the visit will take place (Home, Estate, Hotel, or Public Space).');
       return;
     }
     if (!gpsFormValid) {
@@ -1124,26 +1188,30 @@ const Booking: React.FC = () => {
   };
 
   const handleConfirmManualAddress = () => {
+    if (!addressType) {
+      setShowFieldErrors(true);
+      setErrorMessage('Please select where the visit will take place (Home, Estate, Hotel, or Public Space).');
+      return;
+    }
+    if (!liveVerifiedGps) {
+      setShowFieldErrors(true);
+      setErrorMessage('For specialist safety, tap Verify Live Location to confirm your device is currently in Lagos or Ibadan.');
+      return;
+    }
     if (!manualAddressValidation.isValid) {
       setShowFieldErrors(true);
       setErrorMessage(manualAddressValidation.error || 'Please complete your doorstep address details.');
       return;
     }
 
-    // Clear stale GPS coords when customer explicitly switches to a typed address elsewhere, then quietly geocode it
-    setCoords(null);
-    const q = encodeURIComponent(`${streetLine.trim()}, ${area.trim()}, ${stateName}, Nigeria`);
-    fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=1&q=${q}`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows) => {
-        const hit = Array.isArray(rows) ? rows[0] : null;
-        const lat = Number(hit?.lat);
-        const lng = Number(hit?.lon);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          setCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)), accuracy: 50 });
-        }
-      })
-      .catch(() => { });
+    // Keep verified live city coords attached so server-side geofence passes cleanly
+    if (!coords) {
+      setCoords({
+        lat: liveVerifiedGps.lat,
+        lng: liveVerifiedGps.lng,
+        accuracy: liveVerifiedGps.accuracy
+      });
+    }
 
     setErrorMessage('');
     setCurrentStep(3);
@@ -1203,6 +1271,18 @@ const Booking: React.FC = () => {
       return false;
     }
 
+    if (!liveVerifiedGps) {
+      setErrorMessage('Please verify your live Lagos or Ibadan location in Step 2 before proceeding.');
+      setCurrentStep(2);
+      return false;
+    }
+
+    if (!addressType) {
+      setErrorMessage('Please choose where the visit will take place in Step 2 before proceeding.');
+      setCurrentStep(2);
+      return false;
+    }
+
     if (!user) {
       showSnackbar('Please sign in or create a customer account to finalize your booking.', 'info');
       navigate(prepareAuthRedirect(`/book/${service.id}`));
@@ -1217,9 +1297,27 @@ const Booking: React.FC = () => {
     return true;
   };
 
-  const handleContinueToPaymentStep = (e: React.FormEvent) => {
+  const handleContinueToPaymentStep = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateStep3BeforePayment()) return;
+
+    // For older accounts created before DOB verification, confirm 18+ once before payment
+    if (!currentUser?.dateOfBirth && user) {
+      const dobCheck = validateAdultDob(legacyDob);
+      if (!dobCheck.valid) {
+        setErrorMessage(dobCheck.error || 'Please confirm your date of birth (18+) before continuing.');
+        return;
+      }
+      setSavingLegacyDob(true);
+      const saveRes = await saveProfileSafetyInfo(user.id, { dateOfBirth: legacyDob });
+      setSavingLegacyDob(false);
+      if (!saveRes.success) {
+        setErrorMessage(saveRes.error || 'Could not verify your date of birth right now.');
+        return;
+      }
+      await refreshProfile();
+    }
+
     setErrorMessage('');
     setCurrentStep(4);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1248,6 +1346,17 @@ const Booking: React.FC = () => {
     if (notes.trim()) noteParts.push(`Client Notes: ${notes.trim()}`);
     const customerNotesCompiled = noteParts.join(' | ');
 
+    const effectiveCoords =
+      coords && detectLaunchCityFromCoords(coords.lat, coords.lng) === liveVerifiedGps?.city
+        ? coords
+        : liveVerifiedGps;
+
+    if (!effectiveCoords || !liveVerifiedGps || !addressType) {
+      setErrorMessage('Please verify your live Lagos or Ibadan location and venue type in Step 2.');
+      setCurrentStep(2);
+      return null;
+    }
+
     const result = await createBooking({
       customerId: user.id,
       agentId: service.agentId,
@@ -1255,6 +1364,14 @@ const Booking: React.FC = () => {
       date,
       time,
       address: fullAddress,
+      addressType,
+      bookingCity: liveVerifiedGps.city,
+      bookingLat: effectiveCoords.lat,
+      bookingLng: effectiveCoords.lng,
+      gpsVerified: true,
+      gpsAccuracyM: liveVerifiedGps.accuracy,
+      servicePriceNgn: Math.round(Number(service.price || 0)),
+      platformFeeNgn: Math.round(Number(bookingFeeNgn || 0)),
       customerNotes: customerNotesCompiled,
       totalAmount,
     });
@@ -1315,6 +1432,7 @@ const Booking: React.FC = () => {
       date,
       time,
       address: fullAddress,
+      addressTypeLabel: formatVenueTypeLabel(addressType || 'private_home'),
       totalAmount,
       isPaid: true,
     });
@@ -1451,6 +1569,146 @@ const Booking: React.FC = () => {
   }
 
   const meta = STEP_META[currentStep];
+
+  const renderVenueAndLiveGpsBlock = () => {
+    const venueIcon = (id: BookingAddressType) => {
+      switch (id) {
+        case 'private_home':
+          return <Home className="w-4 h-4 shrink-0" />;
+        case 'residential_estate':
+          return <Building2 className="w-4 h-4 shrink-0" />;
+        case 'hotel_shortlet':
+          return <Building className="w-4 h-4 shrink-0" />;
+        case 'public_space':
+          return <Users className="w-4 h-4 shrink-0" />;
+      }
+    };
+
+    return (
+      <div className="space-y-4 pt-1">
+        {/* Mandatory 4-Option Venue / Address Type Selector */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#6E6C68] dark:text-[#9694A2]">
+              Where is this visit taking place?<RequiredMark />
+            </span>
+            {addressType && (
+              <span className="text-[11px] font-semibold text-brand-interactive">
+                {formatVenueTypeLabel(addressType)}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            {VENUE_TYPE_OPTIONS.map((opt) => {
+              const selected = addressType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setAddressType(opt.id);
+                    if (errorMessage) setErrorMessage('');
+                  }}
+                  className={`relative p-3 rounded-2xl text-left transition-all active:scale-[0.98] cursor-pointer border ${selected
+                      ? opt.isCaution
+                        ? 'border-amber-500/70 bg-amber-500/10 dark:bg-amber-500/15'
+                        : 'border-brand-interactive bg-brand-interactive/10 dark:bg-brand-interactive/20'
+                      : showFieldErrors && !addressType
+                        ? 'border-rose-500/60 bg-[#EFEFEA] dark:bg-[#202028]'
+                        : 'border-transparent bg-[#EFEFEA] dark:bg-[#202028] hover:border-black/10 dark:hover:border-white/15'
+                    }`}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="booking-venue-active"
+                      transition={IOS_SPRING}
+                      className={`absolute top-2.5 right-2.5 w-4 h-4 rounded-full flex items-center justify-center ${opt.isCaution ? 'bg-amber-500 text-white' : 'bg-brand-interactive text-white'
+                        }`}
+                    >
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </motion.span>
+                  )}
+                  <div
+                    className={`mb-1.5 ${selected
+                        ? opt.isCaution
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-brand-interactive'
+                        : 'text-[#6E6C68] dark:text-[#9694A2]'
+                      }`}
+                  >
+                    {venueIcon(opt.id)}
+                  </div>
+                  <p className="text-xs sm:text-sm font-bold text-[#191817] dark:text-white leading-tight pr-4">
+                    {opt.label}
+                  </p>
+                  <p className="text-[11px] text-[#6E6C68] dark:text-[#8E8C99] mt-0.5 leading-snug">
+                    {opt.shortDesc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+          {addressType === 'hotel_shortlet' && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5 py-0.5 leading-relaxed">
+              Specialists see the venue type before accepting. Standard daylight check-in and safety monitoring apply.
+            </p>
+          )}
+        </div>
+
+        {/* Live Lagos / Ibadan GPS Safety Check */}
+        <div className="pt-1">
+          {liveVerifiedGps ? (
+            <div className="flex items-center justify-between gap-3 py-2.5 px-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 truncate">
+                  Live {liveVerifiedGps.city} location verified
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleVerifyLiveDeviceGps}
+                disabled={locating}
+                className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline shrink-0 cursor-pointer"
+              >
+                {locating ? 'Checking...' : 'Refresh'}
+              </button>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <LocateFixed className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+                <div className="text-xs text-[#4F4A59] dark:text-[#D5D1E0] leading-relaxed">
+                  <span className="font-bold text-[#191817] dark:text-white block">
+                    Confirm you are in Lagos or Ibadan
+                  </span>
+                  For specialist safety, we verify your device GPS before booking. If you are on a laptop or VPN, switch off VPN or open on your phone.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleVerifyLiveDeviceGps}
+                disabled={locating}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+              >
+                {locating ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Verifying Live GPS...</span>
+                  </>
+                ) : (
+                  <>
+                    <LocateFixed className="w-3.5 h-3.5" />
+                    <span>Verify Live Location</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[#F4F4F0] dark:bg-[#0B0B0E] text-[#191817] dark:text-white pb-24 pt-16 sm:pt-20 transition-colors">
@@ -1736,8 +1994,12 @@ const Booking: React.FC = () => {
                           Arrival time
                         </span>
                         <span className="text-xs text-[#6E6C68] dark:text-[#8E8C99]">
-                          Tap a slot
+                          8:00 AM – 6:00 PM visits
                         </span>
+                      </div>
+
+                      <div className="border-l-2 border-brand-interactive/50 pl-3 py-0.5 text-xs text-[#6E6C68] dark:text-[#9694A2] leading-relaxed">
+                        For everyone&apos;s safety, doorstep visits run during daylight hours (8:00 AM – 6:00 PM).
                       </div>
 
                       {!hasOpenSlotsSelectedDate && !dayOffWarning && (
@@ -2049,6 +2311,8 @@ const Booking: React.FC = () => {
                           </div>
                         </div>
 
+                        {renderVenueAndLiveGpsBlock()}
+
                         <div className="space-y-2.5 pt-1">
                           <button
                             type="button"
@@ -2185,6 +2449,8 @@ const Booking: React.FC = () => {
                           />
                         </div>
 
+                        {renderVenueAndLiveGpsBlock()}
+
                         <div className="flex items-center gap-2 text-xs text-[#6E6C68] dark:text-[#9694A2]">
                           <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                           <span>Your exact address and phone stay hidden until confirmation.</span>
@@ -2246,7 +2512,7 @@ const Booking: React.FC = () => {
                               {resolvedAddressSummary || `${streetLine}, ${area}`}
                             </p>
                             <p className="text-xs text-[#6E6C68] dark:text-[#8E8C99] truncate">
-                              {coords ? 'Google Maps pin attached privately' : stateLabel(stateName)}
+                              {formatVenueTypeLabel(addressType || 'private_home')} · {liveVerifiedGps ? `${liveVerifiedGps.city} GPS verified` : stateLabel(stateName)}
                             </p>
                           </div>
                         </div>
@@ -2272,6 +2538,18 @@ const Booking: React.FC = () => {
                       />
                     </div>
 
+                    {!currentUser?.dateOfBirth && (
+                      <div className="p-4 rounded-2xl bg-[#F6F5F1] dark:bg-[#1E1E26] border border-black/[0.06] dark:border-white/[0.08]">
+                        <DobInput
+                          compact
+                          value={legacyDob}
+                          onChange={setLegacyDob}
+                          label="Quick 18+ confirmation (one-time)"
+                          helperText="Saved once on your account so you never have to enter it again."
+                        />
+                      </div>
+                    )}
+
                     <div className="space-y-1 text-xs text-[#6E6C68] dark:text-[#8E8C99]">
                       <p>{CANCELLATION_POLICY}</p>
                       <p>{PAYMENT_NOTE}</p>
@@ -2279,11 +2557,13 @@ const Booking: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={handleContinueToPaymentStep}
-                      disabled={isLoading}
+                      onClick={(e) => void handleContinueToPaymentStep(e)}
+                      disabled={isLoading || savingLegacyDob}
                       className="w-full py-4 rounded-2xl bg-[#191817] dark:bg-white text-white dark:text-[#0B0B0E] font-bold text-sm hover:opacity-90 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 flex items-center justify-center gap-2 shadow-lg"
                     >
-                      <span>Continue to Payment · ₦{totalAmount.toLocaleString()}</span>
+                      <span>
+                        {savingLegacyDob ? 'Saving Age Check...' : `Continue to Payment · ₦${totalAmount.toLocaleString()}`}
+                      </span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </motion.section>

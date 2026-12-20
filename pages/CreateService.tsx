@@ -65,7 +65,11 @@ const CreateService: React.FC = () => {
         isOpen={isShareOpen}
         onClose={() => {
           setIsShareOpen(false);
-          navigate('/agent/dashboard?tab=services');
+          if (publishedService?.id) {
+            navigate(`/services?all=true&highlight=${encodeURIComponent(publishedService.id)}`);
+          } else {
+            navigate('/services?all=true');
+          }
         }}
       />
     </div>

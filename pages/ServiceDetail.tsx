@@ -22,6 +22,10 @@ import { buildPublicShareUrl } from '../constants';
 import { notifyServiceLiked, notifyServiceMilestone } from '../services/emailService';
 import BookingModal from '../components/BookingModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
+import InstagramMediaCarousel, {
+  CarouselMediaSlide,
+  InstagramCarouselDots,
+} from '../components/InstagramMediaCarousel';
 import {
   setLastServiceId,
   clearLastServiceId,
@@ -507,6 +511,11 @@ const ServiceDetail: React.FC = () => {
   const gallery: ServiceGalleryItem[] = service.gallery && service.gallery.length > 0
     ? service.gallery
     : (service.image ? [{ type: isVideoUrl(service.image) ? 'video' : 'image', url: service.image }] : []);
+  const carouselSlides: CarouselMediaSlide[] = gallery.map((item) => ({
+    type: item.type === 'video' || isVideoUrl(item.url) ? 'video' : 'image',
+    url: item.url,
+    thumbnail: item.thumbnail,
+  }));
   const currentMedia = gallery[currentMediaIndex] || gallery[0];
 
   return (
@@ -538,233 +547,83 @@ const ServiceDetail: React.FC = () => {
           {/* Main Content */}
           <div className="lg:col-span-2">
             <div className="mb-8 group">
-              {/* Main Media Viewer with Swipe & Click to Enlarge - Tall Luxury Portrait Aspect */}
+              {/* Continuous Zero-Gap Instagram Filmstrip Viewer (Exact 3:4 Portrait Ratio) */}
               <motion.div
-                initial={{ opacity: 0, y: 20 }}
+                initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
-                onTouchStart={handleTouchStart}
-                onTouchMove={handleTouchMove}
-                onTouchEnd={handleTouchEnd}
-                className="relative h-[480px] sm:h-[580px] md:h-[660px] rounded-[2.5rem] overflow-hidden bg-black shadow-2xl select-none group"
+                className="relative w-full max-w-2xl mx-auto lg:max-w-none"
               >
-                <AnimatePresence mode='wait'>
-                  <motion.div
-                    key={currentMediaIndex}
-                    drag="x"
-                    dragConstraints={{ left: 0, right: 0 }}
-                    dragElastic={0.25}
-                    onDragEnd={(_, info) => {
-                      if (info.offset.x < -40 || info.velocity.x < -300) {
-                        handleNextSlide();
-                      } else if (info.offset.x > 40 || info.velocity.x > 300) {
-                        handlePrevSlide();
-                      }
-                    }}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{
-                      opacity: 1,
-                      x: gallery.length > 1 && !hasNudged ? [0, -20, 14, -6, 0] : 0
-                    }}
-                    transition={{
-                      opacity: { duration: 0.25 },
-                      x: { duration: 0.8, ease: [0.25, 0.46, 0.45, 0.94], delay: 0.3 }
-                    }}
-                    onAnimationComplete={() => setHasNudged(true)}
-                    className="w-full h-full flex items-center justify-center bg-black relative cursor-grab active:cursor-grabbing"
-                  >
-                    {currentMedia?.type === 'video' && !videoError ? (
-                      <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-                        {/* Ambient Glassmorphic Video Background */}
-                        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                          {currentMedia.thumbnail ? (
-                            <img
-                              src={currentMedia.thumbnail}
-                              className="w-full h-full object-cover blur-3xl opacity-45 scale-125"
-                              alt=""
-                            />
-                          ) : (
-                            <div className="w-full h-full bg-gradient-to-tr from-brand-primary/40 via-black to-brand-interactive/30 blur-2xl" />
-                          )}
-                          <div className="absolute inset-0 bg-black/45 backdrop-blur-xl" />
-                        </div>
-
-                        {/* Video Element */}
-                        <video
-                          ref={videoRef}
-                          src={currentMedia.url}
-                          className="w-full h-full object-contain relative z-10 cursor-pointer"
-                          poster={currentMedia.thumbnail || undefined}
-                          playsInline
-                          onTimeUpdate={handleTimeUpdate}
-                          onEnded={() => setIsPlaying(false)}
-                          onError={() => setVideoError(true)}
-                          onClick={handleVideoTap}
-                        />
-
-                        {/* Bottom fade so the light controls stay readable without a boxed panel */}
-                        <div
-                          aria-hidden="true"
-                          className={`absolute inset-x-0 bottom-0 h-2/5 z-20 pointer-events-none bg-gradient-to-t from-black/55 to-transparent transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0'}`}
-                        />
-
-                        {/* Small round play/pause, shown only while controls are visible */}
+                <InstagramMediaCarousel
+                  slides={carouselSlides}
+                  activeIndex={currentMediaIndex}
+                  onIndexChange={setCurrentMediaIndex}
+                  aspectClass="aspect-[3/4] max-h-[78vh]"
+                  frameClassName="rounded-[2rem] shadow-2xl"
+                  videoControls="full"
+                  ariaLabel={service.name}
+                  optimizeWidth={1080}
+                  counterBadgePositionClass="top-4 left-4"
+                  onTapMedia={(idx) => {
+                    const tapped = carouselSlides[idx];
+                    if (tapped && tapped.type === 'image') {
+                      setIsLightboxOpen(true);
+                    }
+                  }}
+                  overlay={
+                    <>
+                      {/* Top-Right Standalone Glassmorphic Action Buttons */}
+                      <div className="absolute top-4 right-4 sm:top-5 sm:right-5 z-20 flex items-center space-x-2 sm:space-x-2.5">
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            togglePlay();
-                            showVideoControls();
-                          }}
-                          aria-label={isPlaying ? 'Pause video' : 'Play video'}
-                          tabIndex={areControlsShown ? 0 : -1}
-                          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-14 h-14 rounded-full backdrop-blur-md bg-black/35 hover:bg-black/50 border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${areControlsShown ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+                          onClick={(e) => { e.stopPropagation(); handleToggleLike(); }}
+                          title={isLiked ? 'Unlike service' : 'Like service'}
+                          className={`p-2.5 sm:p-3 backdrop-blur-xl rounded-2xl border transition-all duration-200 shadow-xl flex items-center space-x-1.5 active:scale-95 cursor-pointer ${isLiked
+                            ? 'bg-rose-950/60 border-rose-500/60 text-rose-400 shadow-rose-500/25'
+                            : 'bg-black/45 hover:bg-black/65 border-white/25 hover:border-white/45 text-white hover:text-rose-400'
+                            }`}
                         >
-                          {isPlaying ? (
-                            <Pause className="w-6 h-6 fill-current" />
-                          ) : (
-                            <Play className="w-6 h-6 fill-current ml-0.5" />
-                          )}
+                          <Heart className={`w-5 h-5 ${isLiked ? 'fill-current text-rose-500' : ''}`} />
+                          <span className="text-xs sm:text-sm font-black tracking-tight tabular-nums">{likesCount}</span>
                         </button>
 
-                        {/* Bottom controls: no box, just a scrubber with small icons (fades out during playback) */}
-                        <div
-                          className="absolute bottom-36 sm:bottom-40 left-4 right-4 sm:left-6 sm:right-6 z-30 pointer-events-auto"
-                          onClick={(e) => e.stopPropagation()}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); handleToggleFavorite(); }}
+                          title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                          className={`p-2.5 sm:p-3 backdrop-blur-xl rounded-2xl border transition-all duration-200 shadow-xl flex items-center active:scale-95 cursor-pointer ${isFavorite
+                            ? 'bg-amber-950/60 border-amber-500/60 text-amber-400 shadow-amber-500/25'
+                            : 'bg-black/45 hover:bg-black/65 border-white/25 hover:border-white/45 text-white hover:text-amber-400'
+                            }`}
                         >
-                          <div className="flex items-center gap-3 text-white">
-                            <span className={`text-[11px] font-semibold tabular-nums text-white/90 drop-shadow transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0'}`}>
-                              {videoCurrentTime}
-                            </span>
+                          <Bookmark className={`w-5 h-5 ${isFavorite ? 'fill-current text-amber-500' : ''}`} />
+                        </button>
 
-                            {/* Scrub bar: tall invisible hit area, thin visible line that stays on screen */}
-                            <div
-                              role="slider"
-                              aria-label="Seek video"
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={Math.round(videoProgress)}
-                              className="flex-grow py-3 cursor-pointer"
-                              onClick={(e) => {
-                                handleSeek(e);
-                                showVideoControls();
-                              }}
-                            >
-                              <div className={`w-full rounded-full bg-white/30 overflow-hidden transition-all duration-300 ${areControlsShown ? 'h-1.5' : 'h-[3px]'}`}>
-                                <div
-                                  className="h-full bg-white rounded-full"
-                                  style={{ width: `${videoProgress}%` }}
-                                />
-                              </div>
-                            </div>
-
-                            <span className={`text-[11px] font-semibold tabular-nums text-white/90 drop-shadow transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0'}`}>
-                              {videoDuration || '0:00'}
-                            </span>
-
-                            <div className={`flex items-center -mr-2 transition-opacity duration-300 ${areControlsShown ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  toggleMute();
-                                  showVideoControls();
-                                }}
-                                aria-label={isMuted ? 'Unmute video' : 'Mute video'}
-                                tabIndex={areControlsShown ? 0 : -1}
-                                className="w-11 h-11 flex items-center justify-center rounded-full text-white hover:bg-white/15 active:scale-90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-                              >
-                                {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={toggleFullscreen}
-                                aria-label="Full screen"
-                                tabIndex={areControlsShown ? 0 : -1}
-                                className="w-11 h-11 flex items-center justify-center rounded-full text-white hover:bg-white/15 active:scale-90 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-                              >
-                                <Maximize className="w-5 h-5" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); handleShare(); }}
+                          title="Share service"
+                          className="p-2.5 sm:p-3 bg-black/45 hover:bg-black/65 backdrop-blur-xl rounded-2xl border border-white/25 hover:border-white/45 text-white hover:text-brand-interactive transition-all duration-200 shadow-xl active:scale-95 cursor-pointer"
+                        >
+                          <Share2 className="w-5 h-5" />
+                        </button>
                       </div>
-                    ) : currentMedia?.url ? (
-                      <div
-                        onClick={() => setIsLightboxOpen(true)}
-                        className="w-full h-full flex items-center justify-center cursor-zoom-in relative group/img"
-                        title="Click to view full image"
-                      >
-                        <img
-                          src={currentMedia.url}
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover/img:scale-[1.02]"
-                          alt={service.name}
-                        />
-                        {/* Hover Zoom Cue Badge */}
-                        <div className="absolute bottom-4 right-4 px-3 py-1.5 rounded-xl bg-black/60 backdrop-blur-md text-white text-xs font-bold opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center space-x-1.5 shadow-lg border border-white/20 pointer-events-none">
-                          <Maximize className="w-3.5 h-3.5 text-brand-interactive" />
-                          <span>View Fullscreen</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center text-brand-interactive p-6 text-center">
-                        <span className="font-serif font-bold text-2xl text-white mb-2">{service.name}</span>
-                        <span className="text-xs font-black text-brand-interactive">{service.category}</span>
-                      </div>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-
-                {/* Top-Right Standalone Glassmorphic Buttons (No outer wrapper box) */}
-                <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20 flex items-center space-x-2.5 sm:space-x-3">
-                  {/* Standalone Like Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); handleToggleLike(); }}
-                    title={isLiked ? "Unlike service" : "Like service"}
-                    className={`p-3 sm:p-3.5 backdrop-blur-xl rounded-2xl border transition-all duration-200 shadow-xl flex items-center space-x-2 active:scale-95 ${isLiked
-                      ? 'bg-rose-950/60 border-rose-500/60 text-rose-400 shadow-rose-500/25'
-                      : 'bg-black/45 hover:bg-black/65 border-white/25 hover:border-white/45 text-white hover:text-rose-400'
-                      }`}
-                  >
-                    <Heart className={`w-5 h-5 sm:w-5.5 sm:h-5.5 ${isLiked ? 'fill-current text-rose-500' : ''}`} />
-                    <span className="text-xs sm:text-sm font-black tracking-tight">{likesCount}</span>
-                  </button>
-
-                  {/* Standalone Favorite Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); handleToggleFavorite(); }}
-                    title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
-                    className={`p-3 sm:p-3.5 backdrop-blur-xl rounded-2xl border transition-all duration-200 shadow-xl flex items-center active:scale-95 ${isFavorite
-                      ? 'bg-amber-950/60 border-amber-500/60 text-amber-400 shadow-amber-500/25'
-                      : 'bg-black/45 hover:bg-black/65 border-white/25 hover:border-white/45 text-white hover:text-amber-400'
-                      }`}
-                  >
-                    <Bookmark className={`w-5 h-5 sm:w-5.5 sm:h-5.5 ${isFavorite ? 'fill-current text-amber-500' : ''}`} />
-                  </button>
-
-                  {/* Standalone Share Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); handleShare(); }}
-                    title="Share service"
-                    className="p-3 sm:p-3.5 bg-black/45 hover:bg-black/65 backdrop-blur-xl rounded-2xl border border-white/25 hover:border-white/45 text-white hover:text-brand-interactive transition-all duration-200 shadow-xl active:scale-95"
-                  >
-                    <Share2 className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
-                  </button>
-                </div>
-
-                {/* Smooth Bottom Fade Gradient Mask - Blends portrait into page background without pushing content */}
-                <div
-                  className={`absolute inset-x-0 bottom-0 h-44 sm:h-52 bg-gradient-to-t pointer-events-none z-10 transition-colors duration-300 ${currentMedia?.type === 'video'
-                    ? 'from-black/80 via-black/35 to-transparent'
-                    : 'from-brand-background dark:from-[#0D0D0D] via-brand-background/85 dark:via-[#0D0D0D]/85 to-transparent'
-                    }`}
-                  aria-hidden="true"
+                    </>
+                  }
                 />
+
+                {/* Clean Pill-Free Instagram Dots BELOW Media */}
+                {carouselSlides.length > 1 && (
+                  <InstagramCarouselDots
+                    total={carouselSlides.length}
+                    activeIndex={currentMediaIndex}
+                    onSelect={setCurrentMediaIndex}
+                    className="pt-3 pb-1"
+                  />
+                )}
               </motion.div>
 
-              {/* Hero Action Row: Thumbnail Strip on Left + Radiant Book Now Button on Right (Layered gracefully over faded portrait) */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 -mt-24 sm:-mt-28 relative z-20 px-2 sm:px-4">
+              {/* Hero Action Row: Thumbnail Strip on Left + Radiant Book Now Button on Right */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-4 relative z-20 px-1">
                 {/* Thumbnail Strip */}
                 {gallery.length > 1 ? (
                   <div className="flex space-x-3 overflow-x-auto pb-1 scrollbar-hide flex-1 min-w-0">
@@ -1300,7 +1159,13 @@ const ServiceDetail: React.FC = () => {
                       : 'border-white/20 opacity-60 hover:opacity-100'
                       }`}
                   >
-                    <img src={item.url} className="w-full h-full object-cover" alt="" />
+                    {item.type === 'video' ? (
+                      <div className="w-full h-full bg-black flex items-center justify-center text-white">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </div>
+                    ) : (
+                      <img src={item.url} className="w-full h-full object-cover" alt="" />
+                    )}
                   </button>
                 ))}
               </div>

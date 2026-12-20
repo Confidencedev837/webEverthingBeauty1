@@ -32,10 +32,15 @@ import {
   ArrowRight,
   Volume2,
   VolumeX,
-  CheckCircle2
+  CheckCircle2,
+  BadgeCheck
 } from 'lucide-react';
 import { Agent, Service, VerificationStatus, UserRole } from '../types';
 import { smoothScrollTo } from '../components/SmoothScroll';
+import InstagramMediaCarousel, {
+  CarouselMediaSlide,
+  InstagramCarouselDots,
+} from '../components/InstagramMediaCarousel';
 import { formatPhoneNumberForWhatsApp } from '../services/whatsappService';
 import {
   getAgentById,
@@ -414,22 +419,49 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
   isNudged = false
 }) => {
   const { showSnackbar } = useSnackbar();
+  const articleRef = useRef<HTMLElement | null>(null);
+  const [isInView, setIsInView] = useState(false);
   const [heartBurst, setHeartBurst] = useState(false);
-  const [isMuted, setIsMuted] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [slideIdx, setSlideIdx] = useState(0);
 
-  const isVideo = isVideoUrl(service.image);
-  const galleryVideos = (service.gallery || []).filter(
-    (item) => item.type === 'video' || isVideoUrl(item.url)
-  );
-  const firstVideoUrl = isVideo ? service.image : galleryVideos[0]?.url || null;
-  const hasVideo = Boolean(firstVideoUrl);
+  useEffect(() => {
+    const el = articleRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => setIsInView(entry.isIntersecting));
+      },
+      { threshold: 0.35 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
 
-  const handleMediaDoubleTap = (e: React.MouseEvent) => {
+  const mediaSlides = useMemo<CarouselMediaSlide[]>(() => {
+    const list: CarouselMediaSlide[] = [];
+    const seen = new Set<string>();
+    const add = (url?: string, explicitType?: 'image' | 'video', thumbnail?: string) => {
+      if (!url || !url.trim()) return;
+      const clean = url.trim();
+      if (seen.has(clean)) return;
+      seen.add(clean);
+      list.push({
+        type: explicitType === 'video' || isVideoUrl(clean) ? 'video' : 'image',
+        url: clean,
+        thumbnail,
+      });
+    };
+    add(service.image);
+    (service.gallery || []).forEach((item) => add(item.url, item.type, item.thumbnail));
+    return list;
+  }, [service.image, service.gallery]);
+
+  const handleMediaDoubleTap = () => {
     setHeartBurst(true);
     setTimeout(() => setHeartBurst(false), 900);
     if (!isLiked) {
-      onToggleLike(e);
+      onToggleLike({ stopPropagation: () => {}, preventDefault: () => {} } as React.MouseEvent);
     }
   };
 
@@ -447,6 +479,7 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
 
   return (
     <motion.article
+      ref={articleRef}
       id={`post-service-${service.id}`}
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
@@ -477,6 +510,15 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
               <span className="font-bold text-xs sm:text-sm text-[#1A1A1A] dark:text-white truncate">
                 {cleanHandle}
               </span>
+              {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                <BadgeCheck
+                  className="w-4 h-4 shrink-0"
+                  fill="#1D9BF0"
+                  stroke="#FFFFFF"
+                  strokeWidth={2}
+                  aria-label="Verified specialist"
+                />
+              )}
               <span className="text-[#8E8E8E] text-xs">•</span>
               <span className="text-xs font-semibold text-brand-interactive truncate">
                 {service.category}
@@ -496,71 +538,51 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
         </div>
       </div>
 
-      {/* 2. POST MEDIA (Double-Tap to Like with Floating Shopping Tag) */}
-      <div
-        className="relative aspect-square sm:aspect-[4/3] max-h-[500px] bg-black/5 dark:bg-black/40 overflow-hidden cursor-pointer select-none group"
-        onDoubleClick={handleMediaDoubleTap}
-      >
-        {hasVideo && firstVideoUrl ? (
-          <AutoPlayVideoTile
-            src={firstVideoUrl}
-            poster={!isVideo ? service.image : undefined}
-            muted={isMuted}
-          />
-        ) : service.image ? (
-          <img
-            src={service.image}
-            alt={service.name}
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-            loading="lazy"
-            onError={(e) => {
-              e.currentTarget.src = getInitialsSvg(service.name);
-            }}
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-brand-surface dark:bg-[#1E1E1E]">
-            <span className="text-base font-black text-brand-interactive">
-              {service.name}
-            </span>
-          </div>
-        )}
+      {/* 2. POST MEDIA (Exact Instagram 3:4 Continuous Filmstrip + Double-Tap to Like) */}
+      <InstagramMediaCarousel
+        slides={mediaSlides}
+        activeIndex={slideIdx}
+        onIndexChange={setSlideIdx}
+        aspectClass="aspect-[3/4]"
+        isInView={isInView}
+        videoControls="none"
+        ariaLabel={service.name}
+        onDoubleTapMedia={handleMediaDoubleTap}
+        overlay={
+          <>
+            {/* Double-Tap Heart Burst Animation */}
+            <AnimatePresence>
+              {heartBurst && (
+                <motion.div
+                  initial={{ scale: 0, opacity: 0 }}
+                  animate={{ scale: [0, 1.3, 1], opacity: [0, 1, 0] }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.85, ease: 'easeOut' }}
+                  className="absolute inset-0 flex items-center justify-center pointer-events-none z-20"
+                >
+                  <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-[0_4px_20px_rgba(244,63,94,0.6)]" />
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-        {/* Double-Tap Heart Burst Animation */}
-        <AnimatePresence>
-          {heartBurst && (
-            <motion.div
-              initial={{ scale: 0, opacity: 0 }}
-              animate={{ scale: [0, 1.3, 1], opacity: [0, 1, 0] }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.85, ease: 'easeOut' }}
-              className="absolute inset-0 flex items-center justify-center pointer-events-none z-20"
-            >
-              <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-[0_4px_20px_rgba(244,63,94,0.6)]" />
-            </motion.div>
-          )}
-        </AnimatePresence>
+            {/* Floating Instagram Shopping Price Tag */}
+            <div className="absolute bottom-3 left-3 px-3 py-1.5 rounded-full bg-black/80 backdrop-blur-md text-white text-xs font-black shadow-lg border border-white/20 flex items-center space-x-1.5 pointer-events-none z-10">
+              <Tag className="w-3.5 h-3.5 text-brand-accent" />
+              <span>₦{service.price.toLocaleString()}</span>
+            </div>
+          </>
+        }
+      />
 
-        {/* Floating Instagram Shopping Price Tag */}
-        <div className="absolute bottom-3 left-3 px-3 py-1.5 rounded-full bg-black/80 backdrop-blur-md text-white text-xs font-black shadow-lg border border-white/20 flex items-center space-x-1.5 pointer-events-none z-10">
-          <Tag className="w-3.5 h-3.5 text-brand-accent" />
-          <span>₦{service.price.toLocaleString()}</span>
-        </div>
-
-        {/* Video Sound Toggle Button */}
-        {hasVideo && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsMuted(!isMuted);
-            }}
-            className="absolute bottom-3 right-3 p-2 rounded-full bg-black/75 backdrop-blur-md text-white hover:bg-black/90 transition-colors z-10 cursor-pointer shadow-md border border-white/10"
-            title={isMuted ? 'Unmute video' : 'Mute video'}
-          >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-        )}
-      </div>
+      {/* Clean Instagram Pill-Free Dots BELOW Media (Matching Screenshot 1) */}
+      {mediaSlides.length > 1 && (
+        <InstagramCarouselDots
+          total={mediaSlides.length}
+          activeIndex={slideIdx}
+          onSelect={setSlideIdx}
+          className="pt-2.5 pb-0.5"
+        />
+      )}
 
       {/* 3. INSTAGRAM ACTION TOOLKIT BAR */}
       <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3 border-b border-[#E9ECEF]/70 dark:border-[#222222]">
@@ -1190,21 +1212,24 @@ const AgentProfile: React.FC = () => {
                   </div>
                 </div>
               </div>
-
-              {/* Prominent VERIFIED Badge Next to profile pic */}
-              <div className="mt-3 inline-flex items-center space-x-1.5 px-3.5 py-1 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-xs font-black shadow-sm tracking-wide">
-                <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                <span>VERIFIED </span>
-              </div>
             </div>
 
             {/* PC Right Details: Handle, Action Buttons, Stats, Name & Bio */}
             <div className="flex-1 min-w-0 space-y-5 pt-2">
 
-              {/* Top Row: Handle + Action Buttons */}
+              {/* Top Row: Handle + Blue Verified Tick + Action Buttons (buttons untouched) */}
               <div className="flex items-center flex-wrap gap-4">
-                <h1 className="text-2xl lg:text-3xl font-black tracking-tight text-[#1A1A1A] dark:text-white flex items-center gap-2">
+                <h1 className="text-2xl lg:text-3xl font-black tracking-tight text-[#1A1A1A] dark:text-white flex items-center gap-1.5">
                   <span>{cleanHandle}</span>
+                  {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                    <BadgeCheck
+                      className="w-6 h-6 text-[#1D9BF0] shrink-0"
+                      fill="#1D9BF0"
+                      stroke="#FFFFFF"
+                      strokeWidth={2}
+                      aria-label="Verified specialist"
+                    />
+                  )}
                 </h1>
 
                 <div className="flex items-center space-x-3 ml-auto">
@@ -1324,42 +1349,41 @@ const AgentProfile: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Badges strip */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {agent.rating > 0 ? (
-                    <span className="inline-flex items-center px-3 py-1 rounded-xl bg-amber-400/10 text-amber-500 dark:text-amber-400 text-xs font-black border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                      <Star className="w-3.5 h-3.5 fill-current mr-1.5" />
-                      {agent.rating.toFixed(1)} {agent.reviews > 0 && `(${agent.reviews} reviews)`}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center px-3 py-1 rounded-xl bg-brand-surface dark:bg-[#1E1E1E] text-brand-interactive text-xs font-black border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                      Top Rated Specialist
+                {/* Unboxed inline metadata (no card/pill containers) */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
+                  {agent.rating > 0 && (
+                    <span className="inline-flex items-center text-amber-500 dark:text-amber-400 font-bold">
+                      <Star className="w-3.5 h-3.5 fill-current mr-1" />
+                      {agent.rating.toFixed(1)}
+                      {agent.reviews > 0 && (
+                        <span className="ml-1 text-[#6C757D] dark:text-[#A0A0A0] font-medium">
+                          ({agent.reviews} reviews)
+                        </span>
+                      )}
                     </span>
                   )}
 
                   {agent.location && (
-                    <span className="inline-flex items-center px-3 py-1 rounded-xl bg-brand-surface dark:bg-[#1E1E1E] text-[#6C757D] dark:text-[#C0C0C0] text-xs font-semibold border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                      <MapPin className="w-3.5 h-3.5 mr-1 text-brand-interactive" />
+                    <span className="inline-flex items-center text-[#5E586B] dark:text-[#B8B4C4] font-medium">
+                      <MapPin className="w-3.5 h-3.5 mr-1 text-brand-interactive shrink-0" />
                       {agent.location}
                     </span>
                   )}
 
                   {agent.experience > 0 && (
-                    <span className="inline-flex items-center px-3 py-1 rounded-xl bg-brand-surface dark:bg-[#1E1E1E] text-[#6C757D] dark:text-[#C0C0C0] text-xs font-semibold border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                      <Award className="w-3.5 h-3.5 mr-1 text-brand-interactive" />
+                    <span className="inline-flex items-center text-[#5E586B] dark:text-[#B8B4C4] font-medium">
+                      <Award className="w-3.5 h-3.5 mr-1 text-brand-interactive shrink-0" />
                       {agent.experience}+ years experience
                     </span>
                   )}
                 </div>
 
-                {/* PC Rich High-Contrast Bio in Squircle */}
-                <div className="p-4 lg:p-5 rounded-2xl bg-brand-surface/80 dark:bg-[#181818] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                  <p className="text-sm lg:text-base font-medium leading-relaxed text-[#1A1A1A] dark:text-[#F3F4F6]">
-                    {agent.bio && agent.bio.trim() !== ''
-                      ? agent.bio
-                      : 'Certified beauty specialist providing on-demand appointments, editorial styling, and custom glam.'}
-                  </p>
-                </div>
+                {/* Clean unboxed bio sitting directly on the page */}
+                <p className="text-sm lg:text-base font-medium leading-relaxed text-[#1A1A1A] dark:text-[#E8E6F0] max-w-2xl pt-0.5">
+                  {agent.bio && agent.bio.trim() !== ''
+                    ? agent.bio
+                    : 'Certified beauty specialist providing on-demand appointments, editorial styling, and custom glam.'}
+                </p>
               </div>
 
             </div>
@@ -1437,59 +1461,61 @@ const AgentProfile: React.FC = () => {
               </div>
             </div>
 
-            {/* Row 2: Name + VERIFIED BADGE (As requested: "ADD A VERFIED BADTE NEXT TO THE PROFILE PIC THAT SAYS VERIFIED") */}
+            {/* Row 2: Name + X/Instagram Blue Verified Tick + Unboxed Meta & Bio */}
             <div className="mb-3.5 space-y-1.5">
-              <div className="flex items-center space-x-2 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
                 <span className="text-base font-black text-[#1A1A1A] dark:text-white">
                   {agent.name}
                 </span>
-                <span className="text-xs text-[#6C757D] dark:text-[#A0A0A0] font-medium">
-                  • {agent.specialty || 'Beauty Professional'}
+                {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                  <BadgeCheck
+                    className="w-[18px] h-[18px] text-[#1D9BF0] shrink-0"
+                    fill="#1D9BF0"
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                    aria-label="Verified specialist"
+                  />
+                )}
+                <span className="text-xs text-[#6C757D] dark:text-[#A0A0A0] font-medium ml-1">
+                  · {agent.specialty || 'Beauty Professional'}
                 </span>
-
-                {/* Explicit Verified Badge next to name */}
-                <div className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-black shadow-sm tracking-wide">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span>VERIFIED</span>
-                </div>
               </div>
 
-              {/* Badges Row */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                {agent.rating > 0 ? (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-400/10 text-amber-500 text-[10px] font-black border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                    <Star className="w-2.5 h-2.5 fill-current mr-1" />
-                    {agent.rating.toFixed(1)} {agent.reviews > 0 && `(${agent.reviews})`}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-brand-surface dark:bg-[#1E1E1E] text-brand-interactive text-[10px] font-black border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                    Top Rated
+              {/* Clean unboxed inline metadata (no card/pill boxes) */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                {agent.rating > 0 && (
+                  <span className="inline-flex items-center text-amber-500 dark:text-amber-400 font-bold">
+                    <Star className="w-3 h-3 fill-current mr-0.5" />
+                    {agent.rating.toFixed(1)}
+                    {agent.reviews > 0 && (
+                      <span className="ml-0.5 text-[#6C757D] dark:text-[#A0A0A0] font-medium">
+                        ({agent.reviews})
+                      </span>
+                    )}
                   </span>
                 )}
 
                 {agent.location && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-brand-surface dark:bg-[#1E1E1E] text-[#6C757D] dark:text-[#C0C0C0] text-[10px] font-semibold border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                    <MapPin className="w-2.5 h-2.5 mr-1 text-brand-interactive" />
+                  <span className="inline-flex items-center text-[#5E586B] dark:text-[#B8B4C4] font-medium">
+                    <MapPin className="w-3 h-3 mr-0.5 text-brand-interactive shrink-0" />
                     {agent.location}
                   </span>
                 )}
 
                 {agent.experience > 0 && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-brand-surface dark:bg-[#1E1E1E] text-[#6C757D] dark:text-[#C0C0C0] text-[10px] font-semibold border border-[#E9ECEF] dark:border-[#2D2D2D]">
-                    <Award className="w-2.5 h-2.5 mr-1 text-brand-interactive" />
+                  <span className="inline-flex items-center text-[#5E586B] dark:text-[#B8B4C4] font-medium">
+                    <Award className="w-3 h-3 mr-0.5 text-brand-interactive shrink-0" />
                     {agent.experience}+ yrs
                   </span>
                 )}
               </div>
 
-              {/* High-Contrast Bio in Squircle */}
-              <div className="mt-2 p-3 rounded-2xl bg-brand-surface/70 dark:bg-[#181818] border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-sm">
-                <p className="text-xs sm:text-sm font-medium leading-relaxed text-[#1A1A1A] dark:text-[#F3F4F6]">
-                  {agent.bio && agent.bio.trim() !== ''
-                    ? agent.bio
-                    : 'Certified beauty specialist providing on-demand appointments, editorial styling, and custom glam.'}
-                </p>
-              </div>
+              {/* Clean unboxed bio directly on the page */}
+              <p className="pt-1 text-xs sm:text-sm font-medium leading-relaxed text-[#1A1A1A] dark:text-[#E8E6F0]">
+                {agent.bio && agent.bio.trim() !== ''
+                  ? agent.bio
+                  : 'Certified beauty specialist providing on-demand appointments, editorial styling, and custom glam.'}
+              </p>
             </div>
 
             {/* Row 3: Action Buttons with physical 3D tactile perspective skew & sideways jiggle */}

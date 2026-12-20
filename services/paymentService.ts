@@ -44,7 +44,68 @@ declare global {
 }
 
 const PAYSTACK_INLINE_SRC = 'https://js.paystack.co/v2/inline.js';
+const PENDING_PAYSTACK_REFS_KEY = 'eb_pending_paystack_refs';
+const PENDING_REF_TTL_MS = 72 * 60 * 60 * 1000;
 let paystackScriptPromise: Promise<boolean> | null = null;
+
+interface StoredPendingRef {
+  bookingId: string;
+  reference: string;
+  createdAt: number;
+}
+
+export function savePendingPaystackRef(bookingId: string, reference: string): void {
+  if (typeof window === 'undefined' || !bookingId || !reference) return;
+  try {
+    const existing = getPendingPaystackRefs().filter((item) => item.bookingId !== bookingId);
+    existing.push({ bookingId, reference, createdAt: Date.now() });
+    localStorage.setItem(PENDING_PAYSTACK_REFS_KEY, JSON.stringify(existing.slice(-20)));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export function getPendingPaystackRefs(): StoredPendingRef[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PENDING_PAYSTACK_REFS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - PENDING_REF_TTL_MS;
+    return parsed.filter(
+      (item): item is StoredPendingRef =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof (item as StoredPendingRef).bookingId === 'string' &&
+            typeof (item as StoredPendingRef).reference === 'string' &&
+            typeof (item as StoredPendingRef).createdAt === 'number' &&
+            (item as StoredPendingRef).createdAt > cutoff
+        )
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function clearPendingPaystackRef(reference?: string, bookingId?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const remaining = getPendingPaystackRefs().filter(
+      (item) =>
+        (!reference || item.reference !== reference) &&
+        (!bookingId || item.bookingId !== bookingId)
+    );
+    if (remaining.length === 0) {
+      localStorage.removeItem(PENDING_PAYSTACK_REFS_KEY);
+    } else {
+      localStorage.setItem(PENDING_PAYSTACK_REFS_KEY, JSON.stringify(remaining));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 /** Dynamically loads Paystack Inline V2 script once on demand with a hard timeout so checkout never hangs. */
 export function loadPaystackInlineScript(timeoutMs = 3500): Promise<boolean> {
@@ -138,6 +199,10 @@ export async function initializeBookingPaystack(params: {
       };
     }
 
+    if (data.success && data.reference && !data.alreadyPaid) {
+      savePendingPaystackRef(params.bookingId, data.reference);
+    }
+
     return data;
   } catch (err: unknown) {
     return {
@@ -171,6 +236,7 @@ export async function verifyBookingPaystack(params: {
     }
 
     if (data?.success) {
+      clearPendingPaystackRef(params.reference, data.bookingId || params.bookingId);
       invalidateCache('bookings:');
       invalidateCache('metrics:platform');
     }

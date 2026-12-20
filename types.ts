@@ -34,6 +34,12 @@ export type BookingPaymentStatus =
 
 export type BookingPayoutStatus = 'unpaid' | 'processing' | 'paid';
 
+export type BookingAddressType =
+  | 'private_home'
+  | 'residential_estate'
+  | 'hotel_shortlet'
+  | 'public_space';
+
 export interface User {
   id: string;
   name: string;
@@ -45,6 +51,10 @@ export interface User {
   address?: string;
   bio?: string;
   serviceType?: string;
+  dateOfBirth?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  emergencyContactRelationship?: string;
 }
 
 export interface ServiceGalleryItem {
@@ -129,6 +139,19 @@ export interface Booking {
   payoutReference?: string;
   refundReference?: string;
   address: string;
+  addressType?: BookingAddressType;
+  bookingCity?: string;
+  bookingLat?: number;
+  bookingLng?: number;
+  gpsVerified?: boolean;
+  servicePriceNgn?: number;
+  platformFeeNgn?: number;
+  acceptedAt?: string;
+  arrivedAt?: string;
+  serviceStartedAt?: string;
+  expectedEndAt?: string;
+  pinRequestedAt?: string;
+  unsafeFlaggedAt?: string;
   notes?: string;
   createdAt?: string;
 }
@@ -262,7 +285,45 @@ export type AdminAlertCategory =
   | 'booking_declined'
   | 'payout_requested'
   | 'dispute'
-  | 'system';
+  | 'system'
+  | 'safety_sos'
+  | 'late_checkin'
+  | 'overdue_visit'
+  | 'verification_submitted'
+  | 'unsafe_decline';
+
+export interface BookingLifecycleEvent {
+  id: string;
+  bookingId: string;
+  eventType: string;
+  actorId?: string | null;
+  actorRole: 'CUSTOMER' | 'AGENT' | 'ADMIN' | 'SYSTEM';
+  lat?: number | null;
+  lng?: number | null;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type SpecialistIdType =
+  | 'nin_slip'
+  | 'drivers_license'
+  | 'voters_card'
+  | 'intl_passport';
+
+export interface SpecialistVerificationRecord {
+  agentId: string;
+  idType: SpecialistIdType;
+  idDocumentPath: string;
+  liveSelfiePath: string;
+  guarantorName: string;
+  guarantorPhone: string;
+  guarantorRelationship: string;
+  guarantorAddress: string;
+  status: 'draft' | 'submitted' | 'approved' | 'rejected';
+  adminNotes?: string | null;
+  submittedAt: string;
+  reviewedAt?: string | null;
+}
 
 export interface AdminAlertRecord {
   id: string;

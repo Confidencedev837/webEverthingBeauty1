@@ -58,7 +58,9 @@ import {
   Smile,
   Coins,
   Palette,
-  Receipt
+  Receipt,
+  ShieldAlert,
+  AlertTriangle
 } from 'lucide-react';
 import {
   VerificationStatus,
@@ -70,7 +72,8 @@ import {
   AgentBankDetails,
   ChatThreadSummary,
   ChatContextTarget,
-  PayoutWithdrawalRecord
+  PayoutWithdrawalRecord,
+  SpecialistVerificationRecord
 } from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -108,6 +111,15 @@ import AgentProfileEditor from '../components/agent/AgentProfileEditor';
 import EditServiceModal from '../components/agent/EditServiceModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
+import SafetySosDrawer from '../components/SafetySosDrawer';
+import SpecialistSafetyVerification from '../components/agent/SpecialistSafetyVerification';
+import {
+  buildEmergencyContactShareUrl,
+  confirmSpecialistArrival,
+  dispatchSafetySos,
+  formatVenueTypeLabel,
+  getSpecialistVerification
+} from '../services/safetyService';
 import { useSnackbar } from '../components/Snackbar';
 import { prepareAuthRedirect } from '../services/navigationState';
 import { formatHumanDate, formatHumanTime, formatChatListTimestamp, sanitizeBookingNotesForDisplay } from '../services/dateFormatter';
@@ -240,11 +252,15 @@ const SkewedBounceTypewriter: React.FC<SkewedBounceTypewriterProps> = ({ text, t
 };
 
 const AgentDashboard: React.FC = () => {
-  const { user, currentUser, signOut, loading: authLoading } = useAuth();
+  const { user, currentUser, signOut, refreshProfile, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { showSnackbar } = useSnackbar();
+  const checkinBookingIdParam = searchParams.get('checkin') || '';
+  const [safetySosBooking, setSafetySosBooking] = useState<Booking | null>(null);
+  const [isKycModalOpen, setIsKycModalOpen] = useState(false);
+  const [specialistVerification, setSpecialistVerification] = useState<SpecialistVerificationRecord | null>(null);
 
   // Navigation tab
   type AgentTabId = 'overview' | 'bookings' | 'insights' | 'messages' | 'availability' | 'services' | 'transactions' | 'payouts' | 'reviews' | 'profile';
@@ -422,9 +438,13 @@ const AgentDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const agentId = user?.id;
 
-  // Sync tab from query param if changed
+  // Sync tab from query param if changed (including ?checkin=<bookingId> from live visit check-in email)
   useEffect(() => {
     const tabParam = searchParams.get('tab');
+    if (searchParams.get('checkin')) {
+      setView('bookings');
+      return;
+    }
     if (tabParam && ['overview', 'bookings', 'insights', 'messages', 'availability', 'services', 'transactions', 'payouts', 'reviews', 'profile'].includes(tabParam)) {
       setView(tabParam as AgentTabId);
     }
@@ -457,14 +477,16 @@ const AgentDashboard: React.FC = () => {
 
       // 2. SECONDARY PREFERENCES & ANALYTICS IN BACKGROUND (Non-blocking)
       const fetchedServiceIds = (myServicesRes.data || []).map((s) => s.id);
-      const [availData, bankSec, agentReviews, agentWithdrawals, svcAnalytics] = await Promise.all([
+      const [availData, bankSec, agentReviews, agentWithdrawals, svcAnalytics, kycRecord] = await Promise.all([
         getAgentAvailability(agentId),
         getAgentBankDetails(agentId, user?.created_at),
         getReviewsForAgent(agentId),
         getAgentWithdrawals(agentId),
         getAgentServicesAnalytics(fetchedServiceIds),
+        getSpecialistVerification(agentId),
       ]);
 
+      setSpecialistVerification(kycRecord);
       setAnalyticsByService(svcAnalytics);
       setAvailability(availData);
       setBankStatus(bankSec);
@@ -579,6 +601,105 @@ const AgentDashboard: React.FC = () => {
       }
     } else {
       showSnackbar('Could not update that booking right now. Please try again.', 'error');
+    }
+  };
+
+  // Called immediately after specialist confirms authenticated live arrival + service start
+  const handleConfirmArrival = async (bookingId: string) => {
+    const quickGps = await new Promise<{ lat?: number; lng?: number }>((resolve) => {
+      if (!navigator.geolocation) {
+        resolve({});
+        return;
+      }
+      let done = false;
+      const t = setTimeout(() => {
+        if (!done) {
+          done = true;
+          resolve({});
+        }
+      }, 3000);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!done) {
+            done = true;
+            clearTimeout(t);
+            resolve({
+              lat: Number(pos.coords.latitude.toFixed(6)),
+              lng: Number(pos.coords.longitude.toFixed(6)),
+            });
+          }
+        },
+        () => {
+          if (!done) {
+            done = true;
+            clearTimeout(t);
+            resolve({});
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 15000, timeout: 3000 }
+      );
+    });
+
+    const res = await confirmSpecialistArrival(
+      bookingId,
+      typeof quickGps.lat === 'number' && typeof quickGps.lng === 'number'
+        ? { lat: quickGps.lat, lng: quickGps.lng }
+        : null
+    );
+    if (!res.success) {
+      showSnackbar(res.error || 'Could not record arrival right now. Please try again.', 'error');
+      return false;
+    }
+
+    const arrivedIso = res.arrived_at || new Date().toISOString();
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === bookingId
+          ? {
+            ...b,
+            arrivedAt: arrivedIso,
+            serviceStartedAt: arrivedIso,
+            expectedEndAt: res.expected_end_at || b.expectedEndAt,
+          }
+          : b
+      )
+    );
+    showSnackbar('Arrival recorded — your session is now live and protected.', 'success');
+    return true;
+  };
+
+  // Zero-penalty safety decline or unsafe arrival abort
+  const handleUnsafeBookingAction = async (bookingId: string, mode: 'unsafe_decline' | 'unsafe_arrival') => {
+    const targetBooking = bookings.find((b) => b.id === bookingId);
+    const res = await dispatchSafetySos({
+      bookingId,
+      mode,
+      notes:
+        mode === 'unsafe_arrival'
+          ? 'Specialist flagged an unsafe arrival environment and stepped away.'
+          : 'Specialist declined booking due to safety concerns (zero penalty).',
+    });
+
+    if (!res.success) {
+      showSnackbar(res.error || 'Could not report safety concern right now. Call 112 if in danger.', 'error');
+      return;
+    }
+
+    if (mode === 'unsafe_decline') {
+      await handleStatusChange(bookingId, BookingStatus.CANCELLED);
+      showSnackbar('Declined safely with zero penalty. Our safety team has been notified.', 'info');
+    } else {
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId ? { ...b, unsafeFlaggedAt: new Date().toISOString() } : b
+        )
+      );
+      showSnackbar(
+        targetBooking
+          ? `Safety alert sent for ${targetBooking.customerName}'s visit. Please move to a safe public area.`
+          : 'Safety alert sent to our team. Please move to a safe public area.',
+        'info'
+      );
     }
   };
 
@@ -1071,6 +1192,56 @@ const AgentDashboard: React.FC = () => {
                 {/* TAB 1: OVERVIEW */}
                 {view === 'overview' && (
                   <div className="space-y-10">
+                    {/* Calm Specialist Safety Verification Strip (non-intrusive hairline banner) */}
+                    {(!specialistVerification ||
+                      specialistVerification.status === 'rejected' ||
+                      !currentUser?.emergencyContactPhone) && (
+                      <div className="py-4 px-1 border-b border-[#EFEAF6] dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                            <ShieldCheck className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#191521] dark:text-white leading-snug">
+                              {specialistVerification?.status === 'rejected'
+                                ? 'Safety verification needs an update'
+                                : currentUser?.verificationStatus === VerificationStatus.VERIFIED
+                                  ? 'Add your private safety ID & emergency contact'
+                                  : 'Complete your safety verification to go live'}
+                            </p>
+                            <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5 leading-relaxed">
+                              {specialistVerification?.status === 'rejected' && specialistVerification.adminNotes
+                                ? specialistVerification.adminNotes
+                                : 'Private Government ID, live selfie, emergency contact, and guarantor keep both you and clients safe.'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsKycModalOpen(true)}
+                          className="shrink-0 min-h-[40px] px-4 rounded-full bg-brand-interactive text-white text-xs font-bold hover:bg-[#5B2A90] active:scale-95 transition-all cursor-pointer self-start sm:self-center"
+                        >
+                          {specialistVerification?.status === 'rejected' ? 'Resubmit ID' : 'Verify Safety Info'}
+                        </button>
+                      </div>
+                    )}
+
+                    {specialistVerification?.status === 'submitted' && currentUser?.emergencyContactPhone && (
+                      <div className="py-3.5 px-1 border-b border-[#EFEAF6] dark:border-white/[0.08] flex items-center justify-between gap-3 text-xs">
+                        <span className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-semibold">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>Safety verification submitted · Emergency contact active</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsKycModalOpen(true)}
+                          className="text-brand-interactive font-semibold hover:underline shrink-0 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+
                     {/* Open Hairline Summary Row (clean, card-free hierarchy) */}
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-5 gap-x-6 py-6 border-y border-[#EFEAF6] dark:border-white/[0.08]">
                       <button
@@ -1207,9 +1378,18 @@ const AgentDashboard: React.FC = () => {
                           <BookingCard
                             key={b.id}
                             booking={b}
+                            highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                            emergencyContact={{
+                              name: currentUser?.emergencyContactName,
+                              phone: currentUser?.emergencyContactPhone,
+                            }}
                             onStatusChange={handleStatusChange}
+                            onConfirmArrival={handleConfirmArrival}
+                            onUnsafeAction={handleUnsafeBookingAction}
                             onCompletedWithPin={handleCompletionVerified}
                             onOpenChat={() => setActiveChatBooking(b)}
+                            onOpenSafetyShield={() => setSafetySosBooking(b)}
+                            onOpenSafetySetup={() => setIsKycModalOpen(true)}
                           />
                         ))}
                         {bookings.length === 0 && (
@@ -1276,9 +1456,18 @@ const AgentDashboard: React.FC = () => {
                           <BookingCard
                             key={b.id}
                             booking={b}
+                            highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                            emergencyContact={{
+                              name: currentUser?.emergencyContactName,
+                              phone: currentUser?.emergencyContactPhone,
+                            }}
                             onStatusChange={handleStatusChange}
+                            onConfirmArrival={handleConfirmArrival}
+                            onUnsafeAction={handleUnsafeBookingAction}
                             onCompletedWithPin={handleCompletionVerified}
                             onOpenChat={() => setActiveChatBooking(b)}
+                            onOpenSafetyShield={() => setSafetySosBooking(b)}
+                            onOpenSafetySetup={() => setIsKycModalOpen(true)}
                           />
                         ))
                       ) : (
@@ -2168,7 +2357,14 @@ const AgentDashboard: React.FC = () => {
         <ServiceShareModal
           service={createdServiceForShare}
           isOpen={isShareModalOpen}
-          onClose={() => setIsShareModalOpen(false)}
+          onClose={() => {
+            const newId = createdServiceForShare?.id;
+            setIsShareModalOpen(false);
+            setCreatedServiceForShare(null);
+            if (newId) {
+              navigate(`/services?all=true&highlight=${encodeURIComponent(newId)}`);
+            }
+          }}
         />
 
         {/* MODAL 4: Custom Confirmation Popup for Withdrawal */}
@@ -2198,6 +2394,54 @@ const AgentDashboard: React.FC = () => {
           currentUserName={currentUser?.name || 'Specialist'}
           currentUserRole="AGENT"
         />
+
+        {/* SPECIALIST SAFETY VERIFICATION FLOW (Private ID + Selfie + Emergency Contact + Guarantor) */}
+        {agentId && (
+          <SpecialistSafetyVerification
+            isOpen={isKycModalOpen}
+            onClose={() => setIsKycModalOpen(false)}
+            userId={agentId}
+            specialistPhone={currentUser?.phone}
+            existingDob={currentUser?.dateOfBirth}
+            existingEmergencyContact={{
+              name: currentUser?.emergencyContactName,
+              phone: currentUser?.emergencyContactPhone,
+              relationship: currentUser?.emergencyContactRelationship,
+            }}
+            existingVerification={specialistVerification}
+            onSubmitted={async () => {
+              await refreshProfile();
+              const latest = await getSpecialistVerification(agentId);
+              setSpecialistVerification(latest);
+            }}
+          />
+        )}
+
+        {/* TWO-WAY EMERGENCY SAFETY SHIELD DRAWER */}
+        {agentId && (
+          <SafetySosDrawer
+            isOpen={Boolean(safetySosBooking)}
+            onClose={() => setSafetySosBooking(null)}
+            booking={safetySosBooking}
+            userId={agentId}
+            viewerRole="agent"
+            trustedContact={{
+              name: currentUser?.emergencyContactName,
+              phone: currentUser?.emergencyContactPhone,
+              relationship: currentUser?.emergencyContactRelationship,
+            }}
+            onTrustedContactSaved={refreshProfile}
+            onSosDispatched={() => {
+              if (safetySosBooking) {
+                setBookings((prev) =>
+                  prev.map((b) =>
+                    b.id === safetySosBooking.id ? { ...b, unsafeFlaggedAt: new Date().toISOString() } : b
+                  )
+                );
+              }
+            }}
+          />
+        )}
 
         {/* SPECIALIST SUPPORT DESK */}
         <SupportDeskDrawer
@@ -2693,12 +2937,32 @@ function extractDispatchNavigation(
 
 const BookingCard: React.FC<{
   booking: Booking;
+  highlighted?: boolean;
+  emergencyContact?: { name?: string; phone?: string };
   onStatusChange: (id: string, status: BookingStatus) => void;
+  onConfirmArrival: (id: string) => Promise<boolean>;
+  onUnsafeAction: (id: string, mode: 'unsafe_decline' | 'unsafe_arrival') => Promise<void>;
   onCompletedWithPin: (bookingId: string, completedAtIso: string) => void;
   onOpenChat: () => void;
-}> = ({ booking, onStatusChange, onCompletedWithPin, onOpenChat }) => {
+  onOpenSafetyShield: () => void;
+  onOpenSafetySetup: () => void;
+}> = ({
+  booking,
+  highlighted = false,
+  emergencyContact,
+  onStatusChange,
+  onConfirmArrival,
+  onUnsafeAction,
+  onCompletedWithPin,
+  onOpenChat,
+  onOpenSafetyShield,
+  onOpenSafetySetup,
+}) => {
   const [updating, setUpdating] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
   const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
+  const [confirmUnsafeDeclineOpen, setConfirmUnsafeDeclineOpen] = useState(false);
+  const [confirmUnsafeArrivalOpen, setConfirmUnsafeArrivalOpen] = useState(false);
   const canViewExactDetails =
     booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
 
@@ -2714,6 +2978,36 @@ const BookingCard: React.FC<{
     setConfirmDeclineOpen(false);
   };
 
+  const handleArrivalTap = async () => {
+    setCheckingIn(true);
+    await onConfirmArrival(booking.id);
+    setCheckingIn(false);
+  };
+
+  const handleShareSafetyCard = () => {
+    if (!emergencyContact?.phone) {
+      onOpenSafetySetup();
+      return;
+    }
+    const shareLat = booking.bookingLat ?? dispatchInfo.coords?.lat;
+    const shareLng = booking.bookingLng ?? dispatchInfo.coords?.lng;
+    const url = buildEmergencyContactShareUrl({
+      emergencyPhone: emergencyContact.phone,
+      isUrgentSos: false,
+      serviceName: booking.serviceName,
+      otherPartyName: booking.customerName,
+      venueLabel: formatVenueTypeLabel(booking.addressType),
+      address: booking.address || dispatchInfo.maskedArea,
+      bookingRef: `EB-${booking.id.slice(0, 8).toUpperCase()}`,
+      expectedEndLabel: expectedEndLabel || undefined,
+      mapsUrl:
+        typeof shareLat === 'number' && typeof shareLng === 'number'
+          ? `https://maps.google.com/?q=${shareLat},${shareLng}`
+          : undefined,
+    });
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   const whenLabel = [
     booking.date ? formatHumanDate(booking.date) : 'Flexible date',
     booking.time ? formatHumanTime(booking.time) : null,
@@ -2721,13 +3015,24 @@ const BookingCard: React.FC<{
     .filter(Boolean)
     .join(' · ');
 
+  const venueLabel = formatVenueTypeLabel(booking.addressType);
+  const isHotelVenue = booking.addressType === 'hotel_shortlet';
+  const startedTimeLabel = booking.arrivedAt
+    ? new Date(booking.arrivedAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
+    : null;
+  const expectedEndLabel = booking.expectedEndAt
+    ? new Date(booking.expectedEndAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
+    : null;
+
   return (
     <motion.div
       layout
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-      className="py-5 sm:py-6 flex flex-col gap-4"
+      className={`py-5 sm:py-6 flex flex-col gap-4 transition-colors ${
+        highlighted ? 'ring-2 ring-brand-interactive/50 rounded-2xl px-3 -mx-3 bg-brand-interactive/[0.04]' : ''
+      }`}
     >
       {/* Top row: Circular avatar + name/service + price (no nested cards) */}
       <div className="flex items-start gap-3.5 sm:gap-4">
@@ -2778,7 +3083,26 @@ const BookingCard: React.FC<{
                 </span>
               </span>
             )}
+
+            {booking.addressType && (
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                  isHotelVenue
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-[#5E586B] dark:text-[#A09BAE]'
+                }`}
+              >
+                <Building className="w-3.5 h-3.5 shrink-0" />
+                <span>{venueLabel}</span>
+              </span>
+            )}
           </div>
+
+          {isHotelVenue && booking.status === BookingStatus.PENDING && (
+            <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5">
+              Hotel or shortlet visit — you can decline freely with zero penalty if you prefer home or estate visits.
+            </p>
+          )}
 
           {!canViewExactDetails && booking.address && (
             <p className="mt-1.5 text-[12px] text-[#7A7288] dark:text-[#8E89A0]">
@@ -2819,13 +3143,97 @@ const BookingCard: React.FC<{
         </div>
       </div>
 
-      {/* Action rows — strict max 2 buttons per row; destructive action separated below */}
+      {/* Action rows — strict max 2 buttons per row; safety/destructive links cleanly separated below */}
       {booking.status === BookingStatus.CONFIRMED && booking.paymentStatus === 'paid' ? (
-        <CompletionPinFlow
-          booking={booking}
-          onOpenChat={onOpenChat}
-          onCompleted={onCompletedWithPin}
-        />
+        <div className="space-y-3">
+          {!booking.arrivedAt ? (
+            <div className="space-y-2.5 sm:pl-16 md:pl-[72px]">
+              <p className="text-xs text-[#6E657A] dark:text-[#9892A8]">
+                Tap below once you arrive at {booking.customerName}&apos;s location and begin the session.
+              </p>
+              <div className="flex items-center gap-2.5">
+                <motion.button
+                  type="button"
+                  disabled={checkingIn}
+                  whileTap={{ scale: 0.95 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                  onClick={() => void handleArrivalTap()}
+                  className="flex-1 sm:flex-none min-h-[44px] px-6 rounded-full bg-brand-interactive hover:bg-[#5B2A90] disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                >
+                  {checkingIn ? 'Checking In...' : 'I Have Arrived & Started'}
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                  onClick={onOpenChat}
+                  className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                  aria-label={`Message ${booking.customerName}`}
+                >
+                  <MessageSquare className="w-4 h-4 text-brand-interactive" />
+                  <span>Chat</span>
+                </motion.button>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={onOpenSafetyShield}
+                  className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Safety Shield</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnsafeArrivalOpen(true)}
+                  className="inline-flex items-center gap-1.5 font-semibold text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Unsafe Arrival — Leave &amp; Alert Admin</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="sm:pl-16 md:pl-[72px] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    In progress · Started {startedTimeLabel}
+                    {expectedEndLabel ? ` · Est. finish ${expectedEndLabel}` : ''}
+                  </span>
+                </span>
+              </div>
+
+              <CompletionPinFlow
+                booking={booking}
+                onOpenChat={onOpenChat}
+                onCompleted={onCompletedWithPin}
+              />
+
+              <div className="sm:pl-16 md:pl-[72px] flex flex-wrap items-center gap-x-5 gap-y-1 pt-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={handleShareSafetyCard}
+                  className="inline-flex items-center gap-1.5 font-semibold text-brand-interactive hover:underline cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>
+                    {emergencyContact?.phone ? 'Share Safety Card' : 'Add Emergency Contact'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSafetyShield}
+                  className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Safety Shield</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
           {booking.status === BookingStatus.PENDING && booking.paymentStatus === 'paid' && (
@@ -2884,7 +3292,7 @@ const BookingCard: React.FC<{
           </div>
 
           {booking.status === BookingStatus.PENDING && (
-            <div className="pt-0.5">
+            <div className="pt-0.5 flex flex-wrap items-center gap-x-5 gap-y-1">
               <motion.button
                 type="button"
                 disabled={updating}
@@ -2895,6 +3303,14 @@ const BookingCard: React.FC<{
               >
                 Decline Request
               </motion.button>
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() => setConfirmUnsafeDeclineOpen(true)}
+                className="min-h-[36px] px-1 text-amber-700 dark:text-amber-300 hover:underline font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Feels Unsafe — Decline (Zero Penalty)
+              </button>
             </div>
           )}
         </div>
@@ -2914,6 +3330,40 @@ const BookingCard: React.FC<{
         isLoading={updating}
         onClose={() => setConfirmDeclineOpen(false)}
         onConfirm={() => void handleAction(BookingStatus.CANCELLED)}
+      />
+
+      <ConfirmActionModal
+        isOpen={confirmUnsafeDeclineOpen}
+        question="Are you sure you want to decline this booking for safety?"
+        description="You will not be penalized. The client receives a full refund and our safety team privately logs your flag."
+        cancelLabel="Go Back"
+        confirmLabel="Yes, Decline Safely"
+        tone="danger"
+        isLoading={updating}
+        onClose={() => setConfirmUnsafeDeclineOpen(false)}
+        onConfirm={async () => {
+          setUpdating(true);
+          await onUnsafeAction(booking.id, 'unsafe_decline');
+          setUpdating(false);
+          setConfirmUnsafeDeclineOpen(false);
+        }}
+      />
+
+      <ConfirmActionModal
+        isOpen={confirmUnsafeArrivalOpen}
+        question="Are you sure you want to flag an unsafe arrival?"
+        description="Leave the location immediately. We will log an urgent alert for our safety team and email the full visit record right away."
+        cancelLabel="Go Back"
+        confirmLabel="Yes, Alert Safety Team"
+        tone="danger"
+        isLoading={updating}
+        onClose={() => setConfirmUnsafeArrivalOpen(false)}
+        onConfirm={async () => {
+          setUpdating(true);
+          await onUnsafeAction(booking.id, 'unsafe_arrival');
+          setUpdating(false);
+          setConfirmUnsafeArrivalOpen(false);
+        }}
       />
     </motion.div>
   );

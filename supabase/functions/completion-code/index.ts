@@ -198,6 +198,20 @@ serve(async (req: Request) => {
       );
     }
 
+    // Record exact timestamp on booking + append immutable lifecycle audit event
+    await admin
+      .from("bookings")
+      .update({ pin_requested_at: nowIso })
+      .eq("id", booking.id);
+
+    await admin.from("booking_lifecycle_events").insert({
+      booking_id: booking.id,
+      event_type: "completion_code_requested",
+      actor_id: caller.id,
+      actor_role: "AGENT",
+      details: { requested_at: nowIso, expires_at: expiresAtIso },
+    });
+
     const serviceObj = Array.isArray(booking.service) ? booking.service[0] : booking.service;
     const customerObj = Array.isArray(booking.customer) ? booking.customer[0] : booking.customer;
     const agentObj = Array.isArray(booking.agent) ? booking.agent[0] : booking.agent;

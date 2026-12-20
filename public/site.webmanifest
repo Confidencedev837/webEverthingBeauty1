@@ -1,19 +1,26 @@
 {
+  "id": "/",
   "name": "Everything Beauty",
   "short_name": "Everything Beauty",
+  "description": "Book verified doorstep beauty specialists in Lagos and Ibadan with escrow protection.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#32104D",
+  "background_color": "#32104D",
   "icons": [
     {
       "src": "/android-chrome-192x192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "/android-chrome-512x512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
-  ],
-  "theme_color": "#32104D",
-  "background_color": "#32104D",
-  "display": "standalone"
+  ]
 }

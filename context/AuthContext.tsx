@@ -23,6 +23,7 @@ interface AuthContextType {
     yearsExp?: number;
     serviceType?: string;
     bio?: string;
+    dateOfBirth?: string;
   }) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   completeProfile: (profileData: {
     fullName: string;
@@ -33,6 +34,7 @@ interface AuthContextType {
     yearsExp?: number;
     serviceType?: string;
     bio?: string;
+    dateOfBirth?: string;
   }) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -56,7 +58,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     address: profile?.location || '',
     bio: profile?.bio || '',
     serviceType: profile?.service_type || '',
-    verificationStatus: mapVerificationStatus(profile?.verification_status)
+    verificationStatus: mapVerificationStatus(profile?.verification_status),
+    dateOfBirth: profile?.date_of_birth || undefined,
+    emergencyContactName: profile?.emergency_contact_name || undefined,
+    emergencyContactPhone: profile?.emergency_contact_phone || undefined,
+    emergencyContactRelationship: profile?.emergency_contact_relationship || undefined
   } : null;
 
   const fetchProfile = async (userId: string) => {
@@ -201,6 +207,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     yearsExp?: number;
     serviceType?: string;
     bio?: string;
+    dateOfBirth?: string;
   }) => {
     if (!user?.id) {
       return { success: false, error: 'No active session found. Please sign in again.' };
@@ -236,7 +243,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         avatar_url: profile?.avatar_url || user.user_metadata?.avatar_url || '',
         terms_accepted_at: profile?.terms_accepted_at || new Date().toISOString(),
         terms_version: CURRENT_TERMS_VERSION,
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
+        ...(profileData.dateOfBirth ? { date_of_birth: profileData.dateOfBirth } : {})
       };
 
       const { error } = await supabase
@@ -269,6 +277,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       yearsExp?: number;
       serviceType?: string;
       bio?: string;
+      dateOfBirth?: string;
     }
   ) => {
     try {
@@ -318,11 +327,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: email,
             terms_accepted_at: new Date().toISOString(),
             terms_version: CURRENT_TERMS_VERSION,
-            updated_at: new Date().toISOString()
+            updated_at: new Date().toISOString(),
+            ...(profileData.dateOfBirth ? { date_of_birth: profileData.dateOfBirth } : {})
           });
 
         if (profileErr) {
           console.error('[Everything Beauty System Error]:', profileErr);
+          if (/18 or older|age|date_of_birth/i.test(profileErr.message || '')) {
+            return { success: false, error: 'You must be at least 18 years old to join Everything Beauty.' };
+          }
         }
 
         await fetchProfile(data.user.id);

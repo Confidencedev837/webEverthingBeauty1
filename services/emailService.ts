@@ -105,6 +105,7 @@ export async function sendBookingCreatedEmails(params: {
   date: string;
   time: string;
   address: string;
+  addressTypeLabel?: string;
   totalAmount: number;
   isPaid?: boolean;
 }): Promise<void> {
@@ -117,6 +118,7 @@ export async function sendBookingCreatedEmails(params: {
     date: params.date,
     time: params.time,
     address: params.address,
+    addressTypeLabel: params.addressTypeLabel,
     totalAmount: params.totalAmount,
     isPaid: params.isPaid ?? true,
   };

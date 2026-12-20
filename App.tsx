@@ -28,6 +28,9 @@ import ErrorBoundary from './components/ErrorBoundary';
 import SmoothScroll from './components/SmoothScroll';
 import ScrollProgressBar from './components/ScrollProgressBar';
 import ScrollToTopButton from './components/ScrollToTopButton';
+import InstallAppPrompt from './components/InstallAppPrompt';
+import { openInstallAppSheet, detectIsStandalone } from './hooks/usePwaInstall';
+import { Download } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 import { supabase } from './lib/supabase';
 import { runThemeTransition, resolveIsDark, ThemeTransitionOrigin } from './services/themeTransition';
@@ -321,6 +324,18 @@ const App: React.FC = () => {
                         <LinkedInIcon />
                         <FacebookIcon />
                       </div>
+                      {!detectIsStandalone() && (
+                        <div className="mt-6">
+                          <button
+                            type="button"
+                            onClick={openInstallAppSheet}
+                            className="min-h-[42px] px-4 py-2 rounded-full bg-brand-interactive/10 dark:bg-white/[0.07] hover:bg-brand-interactive text-brand-primary dark:text-white hover:text-white border border-brand-interactive/20 dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+                          >
+                            <Download className="w-4 h-4 shrink-0" />
+                            <span>Install App</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {/* Platform Links */}
@@ -366,6 +381,7 @@ const App: React.FC = () => {
               </footer>
               </FooterGate>
               <ScrollToTopButton />
+              <InstallAppPrompt />
               <Analytics />
             </div>
           </SnackbarProvider>

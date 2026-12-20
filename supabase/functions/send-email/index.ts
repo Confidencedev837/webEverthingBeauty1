@@ -17,6 +17,12 @@ export type EmailTemplateType =
   | "BOOKING_STATUS_UPDATE"
   | "BOOKING_REMINDER"
   | "BOOKING_COMPLETION_CODE"
+  | "VISIT_START_CHECKIN"
+  | "VISIT_LATE_CHECKIN"
+  | "VISIT_OVERDUE_CHECK"
+  | "VISIT_PIN_NUDGE"
+  | "SAFETY_SOS"
+  | "ADMIN_DAILY_DIGEST"
   | "ADMIN_ALERT"
   | "AGENT_VERIFIED"
   | "AGENT_REJECTED"
@@ -468,6 +474,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             ${renderDetailRows([
             { label: "Service", value: data.serviceName },
             { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
+            { label: "Venue type", value: data.addressTypeLabel },
             { label: "Area", value: data.address },
             { label: "Held for you", value: priceText },
             { label: "Reference", value: ref },
@@ -522,6 +529,182 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           ctaLabel: "Open Your Dashboard",
           ctaUrl: `${APP_URL}/dashboard`,
           footerNote: "This code expires in 2 hours. If your service has not finished yet, simply keep this code private.",
+        }),
+      };
+    }
+
+    case "VISIT_START_CHECKIN": {
+      const bookingIdStr = String(data.bookingId || "");
+      return {
+        subject: `Have you arrived for ${data.serviceName || "your appointment"}? — Everything Beauty`,
+        html: renderEmailShell({
+          preheader: `Tap to confirm you have arrived and started with ${data.customerName || "your client"}.`,
+          heading: "Time for your appointment — have you arrived?",
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
+            <p style="margin:0 0 14px;">Your session for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.customerName || "your client")}</strong> is scheduled to start now. Once you arrive safely and begin, tap the button below so we can keep your safety check-in active.</p>
+            <div style="border-left:3px solid #10B981;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
+              Confirming arrival records your live safety timestamp, notifies your client, and unlocks your 1-tap Safety Card to share with your Emergency Contact.
+            </div>
+            ${renderDetailRows([
+              { label: "Service", value: data.serviceName },
+              { label: "Client", value: data.customerName },
+              { label: "Scheduled", value: data.time },
+              { label: "Address", value: data.address },
+              { label: "Reference", value: ref },
+            ])}
+          `,
+          ctaLabel: "Yes, I've Arrived & Started",
+          ctaUrl: `${APP_URL}/agent/dashboard?tab=bookings${bookingIdStr ? `&checkin=${encodeURIComponent(bookingIdStr)}` : ""}`,
+          footerNote: "If anything feels unsafe on arrival, leave immediately and tap Unsafe Arrival inside your dashboard with zero penalty.",
+        }),
+      };
+    }
+
+    case "VISIT_LATE_CHECKIN": {
+      const isAgentRecip = String(data.recipientRole || "AGENT").toUpperCase() === "AGENT";
+      const bookingIdStr = String(data.bookingId || "");
+      return {
+        subject: isAgentRecip
+          ? `Quick check-in: did you arrive for ${data.serviceName || "your appointment"}?`
+          : `Quick check-in: has ${data.otherName || "your specialist"} arrived yet?`,
+        html: renderEmailShell({
+          preheader: isAgentRecip
+            ? `We haven't seen your arrival check-in yet for ${data.time || "today's session"}.`
+            : `Checking in on your ${data.time || ""} appointment for ${data.serviceName || "your service"}.`,
+          heading: isAgentRecip ? "Just checking in on your arrival" : "Has your specialist arrived yet?",
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.recipientName || "there")},</p>
+            <p style="margin:0 0 14px;">${
+              isAgentRecip
+                ? `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your client")}</strong> passed 35 minutes without an arrival check-in. If you have arrived, tap below to confirm; if you are delayed or need help, message your client or Support right away.`
+                : `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your specialist")}</strong> hasn't been marked as started yet. Open your dashboard to let us know if they are with you, or tap Support if you need help.`
+            }</p>
+          `,
+          ctaLabel: isAgentRecip ? "Confirm Arrival & Start" : "Open Your Dashboard",
+          ctaUrl: isAgentRecip
+            ? `${APP_URL}/agent/dashboard?tab=bookings${bookingIdStr ? `&checkin=${encodeURIComponent(bookingIdStr)}` : ""}`
+            : `${APP_URL}/dashboard`,
+        }),
+      };
+    }
+
+    case "VISIT_OVERDUE_CHECK": {
+      const isAgentRecip = String(data.recipientRole || "AGENT").toUpperCase() === "AGENT";
+      return {
+        subject: `Have you finished ${data.serviceName || "your session"}? — Everything Beauty`,
+        html: renderEmailShell({
+          preheader: "Checking in — your session passed its scheduled wrap-up time.",
+          heading: "Checking in on your session",
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.recipientName || "there")},</p>
+            <p style="margin:0 0 14px;">Your session for <strong>${escapeHtml(data.serviceName || "your appointment")}</strong> with <strong>${escapeHtml(data.otherName || "")}</strong> was scheduled to wrap up a little while ago. If everything is finished, ${
+              isAgentRecip
+                ? "tap <strong>Service Completed — Request Code</strong> in your dashboard so your 2-hour payout countdown starts right away."
+                : "you can share your 4-digit completion code once you are happy with the result."
+            }</p>
+            <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
+              Still working? No rush—just keep your Safety Shield handy, or tap Support anytime if anything feels off.
+            </div>
+          `,
+          ctaLabel: isAgentRecip ? "Open Bookings & Finish" : "Open Your Dashboard",
+          ctaUrl: isAgentRecip ? `${APP_URL}/agent/dashboard?tab=bookings` : `${APP_URL}/dashboard`,
+        }),
+      };
+    }
+
+    case "VISIT_PIN_NUDGE":
+      return {
+        subject: `Reminder: share your 4-digit code if ${data.serviceName || "your session"} is done`,
+        html: renderEmailShell({
+          preheader: `${data.agentName || "Your specialist"} requested your completion code over 30 minutes ago.`,
+          heading: "Ready to wrap up your appointment?",
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
+            <p style="margin:0 0 14px;"><strong>${escapeHtml(data.agentName || "Your specialist")}</strong> marked <strong>${escapeHtml(data.serviceName || "your service")}</strong> finished a little while ago and sent your 4-digit completion code.</p>
+            <p style="margin:0;">If everything looks great and your service is complete, please share the 4-digit code on your dashboard with them to close out the booking. If something isn't right yet, keep your code private and tap Support in your dashboard.</p>
+          `,
+          ctaLabel: "View Code on Dashboard",
+          ctaUrl: `${APP_URL}/dashboard`,
+        }),
+      };
+
+    case "SAFETY_SOS": {
+      const safeMapsUrl = sanitizeHttpUrl(data.mapsUrl);
+      return {
+        subject: `URGENT SAFETY ALERT: ${data.title || "Immediate action required"} — Everything Beauty`,
+        html: renderEmailShell({
+          preheader: data.message || "Immediate safety escalation on Everything Beauty.",
+          heading: data.title || "Urgent Safety Alert",
+          bodyHtml: `
+            <p style="margin:0 0 14px;"><strong>IMMEDIATE ACTION REQUIRED — Everything Beauty Safety Team</strong></p>
+            <div style="border-left:4px solid #E11D48;padding:6px 0 6px 16px;font-size:15px;line-height:1.65;color:#191421;margin:8px 0 16px;">
+              ${escapeHtml(data.message || "A safety alert was triggered during an active appointment.")}
+            </div>
+            ${renderDetailRows([
+              { label: "Booking ref", value: data.shortCode || ref },
+              { label: "Triggered by", value: `${data.reporterName || "—"} (${data.reporterRole || "—"})` },
+              { label: "Reporter phone", value: data.reporterPhone },
+              { label: "Reporter emergency contact", value: data.reporterEmergency },
+              { label: "Other party", value: data.otherName },
+              { label: "Other party phone", value: data.otherPhone },
+              { label: "Service", value: data.serviceName },
+              { label: "Venue type", value: data.venueLabel },
+              { label: "Exact address", value: data.address },
+              { label: "Specialist guarantor", value: data.specialistGuarantor },
+              { label: "Paystack reference", value: data.paymentReference },
+              { label: "Live GPS link", value: safeMapsUrl || "Not available" },
+              { label: "Additional note", value: data.notes },
+            ])}
+          `,
+          ctaLabel: safeMapsUrl ? "Open Live GPS Location" : "Open Admin Safety Alerts",
+          ctaUrl: safeMapsUrl || `${APP_URL}/admin/dashboard?tab=alerts`,
+          footerNote: "Nigeria Emergency: 112 · Lagos Emergency: 767. Full immutable chat & payment evidence is preserved on Admin Dashboard.",
+        }),
+      };
+    }
+
+    case "ADMIN_DAILY_DIGEST": {
+      const lines = Array.isArray(data.recentAlertLines) ? data.recentAlertLines : [];
+      const alertsHtml =
+        lines.length > 0
+          ? `<div style="margin:18px 0 8px;">
+               <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Recent dashboard alerts</div>
+               ${lines
+                 .slice(0, 6)
+                 .map(
+                   (line: string) =>
+                     `<div style="border-left:2px solid #F59E0B;padding:2px 0 2px 12px;margin-bottom:6px;font-size:13px;color:#3F3A4C;">${escapeHtml(String(line))}</div>`
+                 )
+                 .join("")}
+             </div>`
+          : `<p style="margin:14px 0 0;font-size:13px;color:#6E657A;">No unresolved alerts logged recently.</p>`;
+
+      return {
+        subject: `Daily Operations & Safety Summary — ${data.dateLabel || "Everything Beauty"}`,
+        html: renderEmailShell({
+          preheader: `Bookings, escrow, Booking Protection revenue, and safety status for ${data.dateLabel || "today"}.`,
+          heading: `Daily operations summary`,
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi Everything Beauty Admin,</p>
+            <p style="margin:0 0 14px;">Here is your live platform summary for <strong>${escapeHtml(data.dateLabel || "today")}</strong>:</p>
+            ${renderDetailRows([
+              { label: "New bookings (24h)", value: String(data.bookings24h ?? 0) },
+              { label: "Active visits in progress", value: String(data.activeInProgress ?? 0) },
+              { label: "Gross paid volume", value: formatNaira(data.grossPaidNgn) || "₦0" },
+              { label: "Active in escrow", value: formatNaira(data.activeEscrowNgn) || "₦0" },
+              { label: "Booking Protection fees (commission)", value: formatNaira(data.commissionEarnedNgn) || "₦0" },
+              { label: "Released payouts", value: formatNaira(data.payoutsReleasedNgn) || "₦0" },
+              { label: "Total refunded", value: formatNaira(data.refundsTotalNgn) || "₦0" },
+              { label: "Unread dashboard alerts", value: String(data.unreadAlertsCount ?? 0) },
+              { label: "Open safety incidents", value: String(data.openIncidentsCount ?? 0) },
+              { label: "Pending specialist verifications", value: String(data.pendingVerificationsCount ?? 0) },
+            ])}
+            ${alertsHtml}
+          `,
+          ctaLabel: "Open Admin Dashboard",
+          ctaUrl: `${APP_URL}/admin/dashboard?tab=alerts`,
+          footerNote: "Sent periodically to ebeautyuniversal@gmail.com from Everything Beauty Operations.",
         }),
       };
     }

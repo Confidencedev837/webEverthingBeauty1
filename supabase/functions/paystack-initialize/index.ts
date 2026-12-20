@@ -115,6 +115,10 @@ serve(async (req: Request) => {
         total_amount,
         payment_status,
         payment_reference,
+        booking_city,
+        booking_lat,
+        booking_lng,
+        gps_verified,
         services:service_id ( id, name, price ),
         customer:customer_id ( full_name, email, phone )
       `)
@@ -187,13 +191,38 @@ serve(async (req: Request) => {
       );
     }
 
-    // Keep bookings.total_amount aligned with authoritative server total
-    if (Math.round(Number(booking.total_amount || 0)) !== authoritativeNgn) {
-      await admin
-        .from("bookings")
-        .update({ total_amount: authoritativeNgn })
-        .eq("id", booking.id);
+    // Server-side Lagos & Ibadan launch geofence guard on verified coordinates
+    if (typeof booking.booking_lat === "number" && typeof booking.booking_lng === "number") {
+      const inLagos =
+        booking.booking_lat >= 6.35 &&
+        booking.booking_lat <= 6.72 &&
+        booking.booking_lng >= 2.7 &&
+        booking.booking_lng <= 4.38;
+      const inIbadan =
+        booking.booking_lat >= 7.18 &&
+        booking.booking_lat <= 7.58 &&
+        booking.booking_lng >= 3.72 &&
+        booking.booking_lng <= 4.12;
+      if (!inLagos && !inIbadan) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "We are currently live in Lagos and Ibadan only — bookings in your area are coming soon.",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
     }
+
+    // Keep bookings.total_amount + permanent commission record synced server-side
+    await admin
+      .from("bookings")
+      .update({
+        total_amount: authoritativeNgn,
+        service_price_ngn: dbServicePriceNgn > 0 ? dbServicePriceNgn : authoritativeNgn,
+        platform_fee_ngn: dbServicePriceNgn > 0 ? bookingFeeNgn : 0,
+      })
+      .eq("id", booking.id);
 
     const customerEmail =
       (typeof customerRow?.email === "string" && customerRow.email.includes("@")

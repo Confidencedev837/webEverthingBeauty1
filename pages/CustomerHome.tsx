@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   ArrowRight,
   ShieldCheck,
+  BadgeCheck,
   Zap,
   Award,
   CheckCircle2,
@@ -26,7 +27,7 @@ import {
   Phone
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Service, Agent, Booking, BookingStatus, UserRole } from '../types';
+import { Service, Agent, Booking, BookingStatus, UserRole, VerificationStatus } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import { getServices, getAgents, getBookingsForUser, isVideoUrl, getCached } from '../services/supabaseService';
@@ -595,13 +596,19 @@ const CustomerHome: React.FC = () => {
                                   </div>
                                 </div>
                               </div>
-                              <div className="absolute -bottom-0.5 -right-0.5 p-0.5 bg-brand-interactive text-white rounded-full shadow-sm border border-white dark:border-[#161616]">
-                                <ShieldCheck className="w-3 h-3" />
-                              </div>
                             </div>
                             <div className="min-w-0">
-                              <h4 className="font-bold text-sm sm:text-base text-[#1A1A1A] dark:text-white truncate">
-                                {agent.name}
+                              <h4 className="font-bold text-sm sm:text-base text-[#1A1A1A] dark:text-white flex items-center gap-1 min-w-0">
+                                <span className="truncate">{agent.name}</span>
+                                {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                                  <BadgeCheck
+                                    className="w-4 h-4 shrink-0"
+                                    fill="#1D9BF0"
+                                    stroke="#FFFFFF"
+                                    strokeWidth={2}
+                                    aria-label="Verified specialist"
+                                  />
+                                )}
                               </h4>
                               <p className="text-xs text-brand-interactive font-medium truncate">
                                 {agent.specialty}
@@ -731,14 +738,20 @@ const CustomerHome: React.FC = () => {
                                 </div>
                               </div>
                             </div>
-                            <div className="absolute -bottom-0.5 -right-0.5 p-0.5 bg-brand-interactive text-white rounded-full shadow-sm border border-white dark:border-[#161616]">
-                              <ShieldCheck className="w-3 h-3" />
-                            </div>
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between">
-                              <h4 className="font-bold text-base text-[#1A1A1A] dark:text-white truncate">
-                                {agent.name}
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="font-bold text-base text-[#1A1A1A] dark:text-white flex items-center gap-1 min-w-0">
+                                <span className="truncate">{agent.name}</span>
+                                {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                                  <BadgeCheck
+                                    className="w-4 h-4 shrink-0"
+                                    fill="#1D9BF0"
+                                    stroke="#FFFFFF"
+                                    strokeWidth={2}
+                                    aria-label="Verified specialist"
+                                  />
+                                )}
                               </h4>
                               <div className="flex items-center text-xs font-black text-amber-500">
                                 <Star className="w-3.5 h-3.5 fill-current mr-0.5" />
@@ -1026,15 +1039,21 @@ const CustomerHome: React.FC = () => {
                                 </div>
                               </div>
                             </div>
-                            <div className="absolute -bottom-0.5 -right-0.5 p-0.5 bg-brand-interactive text-white rounded-full shadow-[0_0_8px_rgba(108,53,166,0.4)] border border-white dark:border-[#161616]">
-                              <ShieldCheck className="w-3 h-3" />
-                            </div>
                           </div>
 
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-2">
-                              <h4 className="font-bold text-[15px] sm:text-base text-[#1A1A1A] dark:text-white truncate">
-                                {agent.name}
+                              <h4 className="font-bold text-[15px] sm:text-base text-[#1A1A1A] dark:text-white flex items-center gap-1 min-w-0">
+                                <span className="truncate">{agent.name}</span>
+                                {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                                  <BadgeCheck
+                                    className="w-4 h-4 shrink-0"
+                                    fill="#1D9BF0"
+                                    stroke="#FFFFFF"
+                                    strokeWidth={2}
+                                    aria-label="Verified specialist"
+                                  />
+                                )}
                               </h4>
                               <div className="flex items-center text-xs font-bold text-amber-500 shrink-0">
                                 <Star className="w-3.5 h-3.5 fill-current mr-0.5" />

@@ -20,10 +20,12 @@ import {
   Home,
   Store,
   LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSnackbar } from '../Snackbar';
 import { updateAgentProfile, uploadMedia } from '../../services/supabaseService';
+import { saveProfileSafetyInfo, isValidNigerianPhone11 } from '../../services/safetyService';
 import { compressImageForUpload } from '../../services/imageOptimizer';
 
 const IOS_SPRING: Transition = {
@@ -183,6 +185,15 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
   const [editableAddress, setEditableAddress] = useState<string>(
     currentUser?.address || ''
   );
+  const [trustedName, setTrustedName] = useState<string>(
+    currentUser?.emergencyContactName || ''
+  );
+  const [trustedPhone, setTrustedPhone] = useState<string>(
+    currentUser?.emergencyContactPhone ? sanitizeCustomerPhone(currentUser.emergencyContactPhone) : ''
+  );
+  const [trustedRelation, setTrustedRelation] = useState<string>(
+    currentUser?.emergencyContactRelationship || ''
+  );
   const [savingProfile, setSavingProfile] = useState<boolean>(false);
 
   const [isLocationFinderOpen, setIsLocationFinderOpen] = useState<boolean>(
@@ -214,6 +225,11 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
     setVisitPref(normalizeVisitPref(currentUser.serviceType));
     setPhone(currentUser.phone ? sanitizeCustomerPhone(currentUser.phone) : '');
     setEditableAddress(currentUser.address || '');
+    setTrustedName(currentUser.emergencyContactName || '');
+    setTrustedPhone(
+      currentUser.emergencyContactPhone ? sanitizeCustomerPhone(currentUser.emergencyContactPhone) : ''
+    );
+    setTrustedRelation(currentUser.emergencyContactRelationship || '');
     if (currentUser.address && !googleMapEmbedTarget) {
       setGoogleMapEmbedTarget(`${currentUser.address}, Nigeria`);
     }
@@ -225,6 +241,9 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
     currentUser?.serviceType,
     currentUser?.phone,
     currentUser?.address,
+    currentUser?.emergencyContactName,
+    currentUser?.emergencyContactPhone,
+    currentUser?.emergencyContactRelationship,
   ]);
 
   const activeCity = useMemo(
@@ -507,6 +526,15 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
       return;
     }
 
+    const cleanedTrustedPhone = sanitizeCustomerPhone(trustedPhone);
+    if (cleanedTrustedPhone.length > 0 && !isValidNigerianPhone11(cleanedTrustedPhone)) {
+      showSnackbar(
+        'Enter a valid 11-digit Nigerian phone number for your trusted contact (e.g. 08012345678).',
+        'error'
+      );
+      return;
+    }
+
     setSavingProfile(true);
     const res = await updateAgentProfile(user.id, {
       fullName: trimmedName,
@@ -515,6 +543,19 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
       bio: trimmedBio,
       serviceType: visitPref,
     });
+
+    if (res.success && (trustedName.trim() || cleanedTrustedPhone || currentUser?.emergencyContactPhone)) {
+      const safetyRes = await saveProfileSafetyInfo(user.id, {
+        emergencyContactName: trustedName.trim(),
+        emergencyContactPhone: cleanedTrustedPhone,
+        emergencyContactRelationship: trustedRelation.trim(),
+      });
+      if (!safetyRes.success) {
+        setSavingProfile(false);
+        showSnackbar(safetyRes.error || 'Could not save your trusted contact right now.', 'error');
+        return;
+      }
+    }
     setSavingProfile(false);
 
     if (!res.success) {
@@ -534,15 +575,21 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
     const origPref = normalizeVisitPref(currentUser?.serviceType);
     const origPhone = sanitizeCustomerPhone(currentUser?.phone || '');
     const origLoc = (currentUser?.address || '').trim();
+    const origTrustedName = (currentUser?.emergencyContactName || '').trim();
+    const origTrustedPhone = sanitizeCustomerPhone(currentUser?.emergencyContactPhone || '');
+    const origTrustedRel = (currentUser?.emergencyContactRelationship || '').trim();
 
     return (
       fullName.trim() !== origName ||
       bio.trim() !== origBio ||
       visitPref !== origPref ||
       sanitizeCustomerPhone(phone) !== origPhone ||
-      editableAddress.trim() !== origLoc
+      editableAddress.trim() !== origLoc ||
+      trustedName.trim() !== origTrustedName ||
+      sanitizeCustomerPhone(trustedPhone) !== origTrustedPhone ||
+      trustedRelation.trim() !== origTrustedRel
     );
-  }, [fullName, bio, visitPref, phone, editableAddress, currentUser]);
+  }, [fullName, bio, visitPref, phone, editableAddress, trustedName, trustedPhone, trustedRelation, currentUser]);
 
   const googleMapsExternalUrl = useMemo(() => {
     const target = googleMapEmbedTarget || editableAddress.trim();
@@ -988,7 +1035,47 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
             </div>
           </div>
 
-          {/* 6. Read-only Account Email */}
+          {/* 6. Optional Trusted Contact (Uber-style safety sharing) */}
+          <div className="py-5 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 items-start">
+            <div className="space-y-1">
+              <span className="text-sm font-semibold text-[#191521] dark:text-white inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-brand-interactive shrink-0" />
+                <span>Trusted contact</span>
+              </span>
+              <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] leading-relaxed">
+                Optional. Lets you share your live visit details on WhatsApp in one tap.
+              </p>
+            </div>
+            <div className="sm:col-span-2 space-y-2.5">
+              <input
+                type="text"
+                value={trustedName}
+                onChange={(e) => setTrustedName(e.target.value)}
+                placeholder="Trusted friend or family member name"
+                className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-[#15131D] border border-[#DDD1EE] dark:border-[#2C2638] text-sm font-medium text-[#191521] dark:text-white placeholder:text-[#968FA6] focus:outline-none focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/20"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={11}
+                  value={trustedPhone}
+                  onChange={(e) => setTrustedPhone(sanitizeCustomerPhone(e.target.value))}
+                  placeholder="08012345678"
+                  className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-[#15131D] border border-[#DDD1EE] dark:border-[#2C2638] text-sm font-medium text-[#191521] dark:text-white placeholder:text-[#968FA6] tabular-nums focus:outline-none focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/20"
+                />
+                <input
+                  type="text"
+                  value={trustedRelation}
+                  onChange={(e) => setTrustedRelation(e.target.value)}
+                  placeholder="Relationship (e.g. Sister, Partner)"
+                  className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-[#15131D] border border-[#DDD1EE] dark:border-[#2C2638] text-sm font-medium text-[#191521] dark:text-white placeholder:text-[#968FA6] focus:outline-none focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/20"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 7. Read-only Account Email */}
           <div className="py-5 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-6 sm:items-center">
             <span className="text-sm font-semibold text-[#191521] dark:text-white">
               Account email

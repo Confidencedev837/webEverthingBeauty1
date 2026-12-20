@@ -14,3 +14,12 @@ root.render(
     <App />
   </React.StrictMode>
 );
+
+// Register lightweight service worker so Chrome/Edge/Android expose the native Install App prompt
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // Non-critical if browser restricts service workers (e.g. strict private browsing)
+    });
+  });
+}

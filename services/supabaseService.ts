@@ -8,6 +8,7 @@ import {
   BookingStatus,
   BookingPaymentStatus,
   BookingPayoutStatus,
+  BookingAddressType,
   VerificationStatus,
   ServiceGalleryItem,
   AgentAvailability,
@@ -835,7 +836,10 @@ export async function getBookingsForUser(userId: string, role: 'customer' | 'age
     return await withInFlight(CACHE_KEY, async () => {
       const buildBookingsQuery = (includeExtendedPaymentCols: boolean) => {
         const paymentCols = includeExtendedPaymentCols
-          ? 'payment_status, payment_reference, amount_paid_kobo, paid_at, completed_at, payout_status, payout_reference, refund_reference,'
+          ? `payment_status, payment_reference, amount_paid_kobo, paid_at, completed_at, payout_status, payout_reference, refund_reference,
+            service_price_ngn, platform_fee_ngn,
+            booking_city, booking_lat, booking_lng, gps_verified, gps_accuracy_m, address_type,
+            accepted_at, arrived_at, service_started_at, expected_end_at, arrived_lat, arrived_lng, pin_requested_at, unsafe_flagged_at,`
           : 'payment_status,';
         let q = supabase
           .from('bookings')
@@ -856,6 +860,7 @@ export async function getBookingsForUser(userId: string, role: 'customer' | 'age
               id,
               name,
               price,
+              duration_mins,
               image_url
             ),
             customer:customer_id (
@@ -930,7 +935,20 @@ export async function getBookingsForUser(userId: string, role: 'customer' | 'age
           payoutStatus: mapPayoutStatus(b.payout_status),
           payoutReference: b.payout_reference || undefined,
           refundReference: b.refund_reference || undefined,
+          servicePriceNgn: typeof b.service_price_ngn === 'number' ? b.service_price_ngn : undefined,
+          platformFeeNgn: typeof b.platform_fee_ngn === 'number' ? b.platform_fee_ngn : undefined,
           address: b.address || '',
+          addressType: (b.address_type as BookingAddressType) || undefined,
+          bookingCity: b.booking_city || undefined,
+          bookingLat: typeof b.booking_lat === 'number' ? b.booking_lat : undefined,
+          bookingLng: typeof b.booking_lng === 'number' ? b.booking_lng : undefined,
+          gpsVerified: typeof b.gps_verified === 'boolean' ? b.gps_verified : undefined,
+          acceptedAt: b.accepted_at || undefined,
+          arrivedAt: b.arrived_at || undefined,
+          serviceStartedAt: b.service_started_at || undefined,
+          expectedEndAt: b.expected_end_at || undefined,
+          pinRequestedAt: b.pin_requested_at || undefined,
+          unsafeFlaggedAt: b.unsafe_flagged_at || undefined,
           notes: b.customer_notes || '',
           createdAt: b.created_at
         };
@@ -952,6 +970,14 @@ export async function createBooking(payload: {
   date: string;
   time: string;
   address: string;
+  addressType: BookingAddressType;
+  bookingCity: string;
+  bookingLat: number;
+  bookingLng: number;
+  gpsVerified: boolean;
+  gpsAccuracyM?: number;
+  servicePriceNgn?: number;
+  platformFeeNgn?: number;
   customerNotes?: string;
   totalAmount: number;
 }): Promise<{ success: boolean; data?: any; error?: string }> {
@@ -966,21 +992,31 @@ export async function createBooking(payload: {
       }
     }
 
+    const insertRow: Record<string, unknown> = {
+      customer_id: payload.customerId,
+      agent_id: payload.agentId,
+      service_id: payload.serviceId,
+      date: payload.date,
+      time: payload.time,
+      address: payload.address,
+      address_type: payload.addressType,
+      booking_city: payload.bookingCity,
+      booking_lat: payload.bookingLat,
+      booking_lng: payload.bookingLng,
+      gps_verified: payload.gpsVerified,
+      gps_accuracy_m: typeof payload.gpsAccuracyM === 'number' ? Math.round(payload.gpsAccuracyM) : null,
+      service_price_ngn: typeof payload.servicePriceNgn === 'number' ? Math.round(payload.servicePriceNgn) : null,
+      platform_fee_ngn: typeof payload.platformFeeNgn === 'number' ? Math.round(payload.platformFeeNgn) : null,
+      customer_notes: payload.customerNotes || '',
+      total_amount: Math.round(Number(payload.totalAmount) || 0),
+      status: 'pending',
+      payment_status: 'unpaid',
+      currency: 'NGN'
+    };
+
     const { data, error } = await supabase
       .from('bookings')
-      .insert({
-        customer_id: payload.customerId,
-        agent_id: payload.agentId,
-        service_id: payload.serviceId,
-        date: payload.date,
-        time: payload.time,
-        address: payload.address,
-        customer_notes: payload.customerNotes || '',
-        total_amount: Math.round(Number(payload.totalAmount) || 0),
-        status: 'pending',
-        payment_status: 'unpaid',
-        currency: 'NGN'
-      })
+      .insert(insertRow)
       .select()
       .single();
 

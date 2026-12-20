@@ -192,12 +192,14 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
     const isConfirmed =
       booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
     const isPaid = booking.paymentStatus === 'paid' || booking.paymentStatus === 'refunded';
+    const isArrived = Boolean(booking.arrivedAt) || booking.status === BookingStatus.COMPLETED;
     const isCompleted = booking.status === BookingStatus.COMPLETED;
     return [
       { label: 'Requested', done: true },
-      { label: 'Confirmed', done: isConfirmed },
       { label: 'Paid', done: isPaid },
-      { label: 'Completed', done: isCompleted },
+      { label: 'Confirmed', done: isConfirmed },
+      { label: 'Arrived', done: isArrived },
+      { label: 'Finished', done: isCompleted },
     ];
   }, [booking]);
 

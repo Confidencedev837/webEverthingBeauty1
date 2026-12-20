@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Star, ShieldCheck, MapPin, LocateFixed, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
+import { Search, Star, ShieldCheck, BadgeCheck, MapPin, LocateFixed, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
 import { Link, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Agent, Service, UserRole } from '../types';
 import { getAgents, getServices, getCached } from '../services/supabaseService';
@@ -559,36 +559,37 @@ const Agents: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                      {agent.verificationStatus === 'VERIFIED' && (
-                        <div
-                          className="absolute -bottom-0.5 -right-0.5 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center border-2 border-white dark:border-[#161616] shadow-sm"
-                          title="Verified Specialist"
-                        >
-                          <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
-                        </div>
-                      )}
                     </div>
 
                     {/* Middle: Details, Specialty, Bio, Stats */}
                     <div className="flex-1 min-w-0 space-y-1 sm:space-y-1.5">
-                      {/* Header Row: Name & Rating */}
-                      <div className="flex items-center justify-between gap-1.5">
+                      {/* Header Row: Name + Blue Verified Tick & Unboxed Rating */}
+                      <div className="flex items-center justify-between gap-2">
                         <Link
                           to={`/${agent.slug || agent.id}`}
-                          className="text-sm sm:text-base md:text-lg font-serif font-bold text-[#1A1A1A] dark:text-white truncate group-hover:text-brand-interactive transition-colors"
+                          className="inline-flex items-center gap-1 min-w-0 text-sm sm:text-base md:text-lg font-serif font-bold text-[#1A1A1A] dark:text-white group-hover:text-brand-interactive transition-colors"
                         >
-                          {agent.name}
+                          <span className="truncate">{agent.name}</span>
+                          {agent.verificationStatus === 'VERIFIED' && (
+                            <BadgeCheck
+                              className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0"
+                              fill="#1D9BF0"
+                              stroke="#FFFFFF"
+                              strokeWidth={2}
+                              aria-label="Verified specialist"
+                            />
+                          )}
                         </Link>
 
-                        <div className="flex items-center space-x-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] sm:text-xs font-black shrink-0">
-                          <Star className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${agent.rating > 0 ? 'fill-current' : 'text-gray-300 dark:text-gray-600'}`} />
-                          <span>{agent.rating > 0 ? agent.rating.toFixed(1) : 'New'}</span>
+                        <div className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 text-[11px] sm:text-xs font-bold shrink-0">
+                          <Star className={`w-3.5 h-3.5 ${agent.rating > 0 ? 'fill-amber-400 text-amber-400' : 'fill-amber-400 text-amber-500 dark:text-amber-400'}`} />
+                          <span className="tabular-nums">{agent.rating > 0 ? agent.rating.toFixed(1) : 'New'}</span>
                         </div>
                       </div>
 
-                      {/* Specialty & Location */}
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <span className="px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-black uppercase tracking-wider bg-brand-interactive/10 text-brand-interactive border border-brand-interactive/20">
+                      {/* Specialty & Location (Unboxed, natural case) */}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="text-[11px] sm:text-xs font-semibold text-brand-interactive">
                           {agent.specialty}
                         </span>
                         {agent.location && (

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { motion, LayoutGroup, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'framer-motion';
 import {
   Activity,
   ShieldCheck,
+  ShieldAlert,
   Users,
   MessageSquare,
   Headphones,
@@ -19,10 +20,16 @@ import {
   Briefcase,
   X,
   ChevronRight,
+  ChevronDown,
   Mail,
   Send,
   Bell,
   Check,
+  Phone,
+  MapPin,
+  Clock,
+  FileCheck2,
+  Loader2,
 } from 'lucide-react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
@@ -32,7 +39,17 @@ import {
   ChatContextTarget,
   UserRole,
   AdminAlertRecord,
+  BookingLifecycleEvent,
+  SpecialistVerificationRecord,
 } from '../types';
+import {
+  fetchBookingLifecycleEvents,
+  formatVenueTypeLabel,
+  getAllSpecialistVerificationsForAdmin,
+  getPrivateKycSignedUrl,
+  reviewSpecialistVerification,
+  sendAdminSummaryDigestNow,
+} from '../services/safetyService';
 import {
   getAgents,
   updateAgentVerification,
@@ -120,6 +137,15 @@ const AdminDashboard: React.FC = () => {
   const [bookingFeeLabel, setBookingFeeLabel] = useState<string>(DEFAULT_BOOKING_FEE.label);
   const [savingBookingFee, setSavingBookingFee] = useState(false);
 
+  // Trust & Safety Admin state: private KYC docs, immutable booking lifecycle timelines, manual summary digest
+  const [verificationsByAgent, setVerificationsByAgent] = useState<Record<string, SpecialistVerificationRecord>>({});
+  const [expandedKycAgentId, setExpandedKycAgentId] = useState<string | null>(null);
+  const [signedKycUrls, setSignedKycUrls] = useState<Record<string, { idUrl: string | null; selfieUrl: string | null; loading?: boolean }>>({});
+  const [expandedBookingId, setExpandedBookingId] = useState<string | null>(null);
+  const [lifecycleByBooking, setLifecycleByBooking] = useState<Record<string, BookingLifecycleEvent[]>>({});
+  const [loadingTimelineId, setLoadingTimelineId] = useState<string | null>(null);
+  const [sendingDigest, setSendingDigest] = useState(false);
+
   // Strict route guard: only authenticated ADMIN users may view AdminDashboard
   useEffect(() => {
     if (authLoading) return;
@@ -159,7 +185,7 @@ const AdminDashboard: React.FC = () => {
       setError(null);
 
       try {
-        const [agentsRes, threadsRes, liveRes, supportRes, recipientsRes, alertsRes, feeRes] = await Promise.all([
+        const [agentsRes, threadsRes, liveRes, supportRes, recipientsRes, alertsRes, feeRes, kycMap] = await Promise.all([
           getAgents(),
           getChatThreadsForUser(user.id, 'admin'),
           fetchAdminLiveSnapshot(),
@@ -167,6 +193,7 @@ const AdminDashboard: React.FC = () => {
           fetchAdminBroadcastRecipients(),
           fetchAdminAlerts(80),
           getBookingFeeSettings(true),
+          getAllSpecialistVerificationsForAdmin(),
         ]);
 
         if (agentsRes.error) setError(agentsRes.error);
@@ -179,6 +206,7 @@ const AdminDashboard: React.FC = () => {
         setAlerts(alertsRes);
         setBookingFeeAmount(String(feeRes.amountNgn));
         setBookingFeeLabel(feeRes.label);
+        setVerificationsByAgent(kycMap);
       } catch {
         setError('Could not load live company data right now. Please refresh.');
       } finally {
@@ -204,6 +232,13 @@ const AdminDashboard: React.FC = () => {
     const target = agents.find((a) => a.id === agentId);
     const ok = await updateAgentVerification(agentId, 'verified');
     if (ok) {
+      if (verificationsByAgent[agentId] && user?.id) {
+        void reviewSpecialistVerification(agentId, 'approved', user.id, 'Approved via Admin Verification');
+        setVerificationsByAgent((prev) => ({
+          ...prev,
+          [agentId]: { ...prev[agentId], status: 'approved' },
+        }));
+      }
       setAgents((prev) =>
         prev.map((a) =>
           a.id === agentId ? { ...a, verificationStatus: VerificationStatus.VERIFIED } : a
@@ -230,6 +265,13 @@ const AdminDashboard: React.FC = () => {
     setAgentPendingReject(null);
 
     if (ok) {
+      if (verificationsByAgent[target.id] && user?.id) {
+        void reviewSpecialistVerification(target.id, 'rejected', user.id, 'Please resubmit a clearer ID, live selfie, and reachable guarantor.');
+        setVerificationsByAgent((prev) => ({
+          ...prev,
+          [target.id]: { ...prev[target.id], status: 'rejected' },
+        }));
+      }
       setAgents((prev) =>
         prev.map((a) =>
           a.id === target.id ? { ...a, verificationStatus: VerificationStatus.REJECTED } : a
@@ -253,9 +295,55 @@ const AdminDashboard: React.FC = () => {
   };
 
   const pendingAgents = useMemo(
-    () => agents.filter((a) => a.verificationStatus === VerificationStatus.PENDING),
-    [agents]
+    () =>
+      agents.filter(
+        (a) =>
+          a.verificationStatus === VerificationStatus.PENDING ||
+          verificationsByAgent[a.id]?.status === 'submitted'
+      ),
+    [agents, verificationsByAgent]
   );
+
+  const handleToggleKycInspect = async (agentId: string) => {
+    if (expandedKycAgentId === agentId) {
+      setExpandedKycAgentId(null);
+      return;
+    }
+    setExpandedKycAgentId(agentId);
+    const kyc = verificationsByAgent[agentId];
+    if (!kyc || signedKycUrls[agentId]?.idUrl || signedKycUrls[agentId]?.selfieUrl) return;
+
+    setSignedKycUrls((prev) => ({ ...prev, [agentId]: { idUrl: null, selfieUrl: null, loading: true } }));
+    const [idUrl, selfieUrl] = await Promise.all([
+      kyc.idDocumentPath ? getPrivateKycSignedUrl(kyc.idDocumentPath) : Promise.resolve(null),
+      kyc.liveSelfiePath ? getPrivateKycSignedUrl(kyc.liveSelfiePath) : Promise.resolve(null),
+    ]);
+    setSignedKycUrls((prev) => ({ ...prev, [agentId]: { idUrl, selfieUrl, loading: false } }));
+  };
+
+  const handleToggleBookingTimeline = async (bookingId: string) => {
+    if (expandedBookingId === bookingId) {
+      setExpandedBookingId(null);
+      return;
+    }
+    setExpandedBookingId(bookingId);
+    if (lifecycleByBooking[bookingId]) return;
+    setLoadingTimelineId(bookingId);
+    const events = await fetchBookingLifecycleEvents(bookingId);
+    setLifecycleByBooking((prev) => ({ ...prev, [bookingId]: events }));
+    setLoadingTimelineId(null);
+  };
+
+  const handleSendSummaryEmailNow = async () => {
+    setSendingDigest(true);
+    const res = await sendAdminSummaryDigestNow();
+    setSendingDigest(false);
+    if (res.success) {
+      showSnackbar('Operations & alerts summary sent to ebeautyuniversal@gmail.com.', 'success');
+    } else {
+      showSnackbar(res.error || 'Could not send summary email right now.', 'error');
+    }
+  };
 
   const openSupportThreads = useMemo(
     () => supportThreads.filter((t) => t.status !== 'resolved' || t.unreadForAdmin > 0),
@@ -291,6 +379,13 @@ const AdminDashboard: React.FC = () => {
   }
 
   const unreadAlerts = useMemo(() => alerts.filter((a) => !a.isRead), [alerts]);
+  const urgentSafetyAlerts = useMemo(
+    () =>
+      unreadAlerts.filter(
+        (a) => a.severity === 'urgent' || a.category === 'safety_sos' || a.category === 'overdue_visit'
+      ),
+    [unreadAlerts]
+  );
 
   const handleMarkAlertRead = async (alertId: string) => {
     const ok = await markAdminAlertRead(alertId);
@@ -606,8 +701,39 @@ const AdminDashboard: React.FC = () => {
             {/* TAB 1: LIVE PULSE (Stats + Unread Alert Strip + Booking Lookup + Chronological Activity Stream) */}
             {activeTab === 'pulse' && (
               <div className="space-y-8">
+                {/* Urgent Safety SOS Priority Banner */}
+                {urgentSafetyAlerts.length > 0 && (
+                  <section
+                    aria-label="Urgent safety alerts"
+                    className="border-l-4 border-rose-600 pl-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-500/12 rounded-r-2xl pr-4"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300">
+                        <ShieldAlert className="w-4 h-4 shrink-0" />
+                        <span>
+                          {urgentSafetyAlerts.length} urgent safety {urgentSafetyAlerts.length === 1 ? 'alert' : 'alerts'}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm font-bold text-[#191521] dark:text-white truncate">
+                        {urgentSafetyAlerts[0].title}
+                      </p>
+                      <p className="text-xs text-[#4E475B] dark:text-[#D5D1E0] line-clamp-2">
+                        {urgentSafetyAlerts[0].message}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectAdminTab('alerts')}
+                      className="shrink-0 min-h-[40px] px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                    >
+                      <span>Review Urgent Alert</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </section>
+                )}
+
                 {/* Live Unread Operations Alerts Banner right on Admin Home */}
-                {unreadAlerts.length > 0 && (
+                {unreadAlerts.length > 0 && urgentSafetyAlerts.length === 0 && (
                   <section
                     aria-label="Unread operations alerts"
                     className="border-l-2 border-amber-400 pl-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-400/[0.08] rounded-r-2xl pr-4"
@@ -660,11 +786,11 @@ const AdminDashboard: React.FC = () => {
                     </p>
                   </div>
                   <div className="sm:pl-4 sm:border-l border-[#E5DCF2] dark:border-white/[0.08]">
-                    <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white">
-                      ₦{(stats?.releasedPayoutsNgn || 0).toLocaleString()}
+                    <div className="text-xl sm:text-2xl font-bold tabular-nums text-brand-interactive">
+                      ₦{(stats?.totalCommissionNgn || 0).toLocaleString()}
                     </div>
                     <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
-                      Paid to specialists
+                      Platform commission · ₦{(stats?.releasedPayoutsNgn || 0).toLocaleString()} released
                     </p>
                   </div>
                   <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
@@ -824,33 +950,150 @@ const AdminDashboard: React.FC = () => {
 
                   <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
                     {matchingBookings.length > 0 ? (
-                      matchingBookings.map((b) => (
-                        <div
-                          key={b.id}
-                          className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-bold tabular-nums text-brand-interactive">
-                                {b.shortCode}
-                              </span>
-                              <span className="font-bold text-[#191521] dark:text-white truncate">
-                                {b.serviceName}
-                              </span>
-                              <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE]">
-                                · {b.status} · {b.paymentStatus}
-                              </span>
-                            </div>
-                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                              {b.customerName} with {b.agentName} · {formatHumanDateTime(b.date, b.time)}
-                              {b.paymentReference ? ` · Ref: ${b.paymentReference}` : ''}
-                            </p>
+                      matchingBookings.map((b) => {
+                        const isExpanded = expandedBookingId === b.id;
+                        const events = lifecycleByBooking[b.id] || [];
+                        return (
+                          <div key={b.id} className="py-3.5 space-y-2.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleBookingTimeline(b.id)}
+                              className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left text-xs sm:text-sm cursor-pointer group"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold tabular-nums text-brand-interactive">
+                                    {b.shortCode}
+                                  </span>
+                                  <span className="font-bold text-[#191521] dark:text-white truncate">
+                                    {b.serviceName}
+                                  </span>
+                                  <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                    · {b.status} · {b.paymentStatus}
+                                  </span>
+                                  {b.unsafeFlaggedAt && (
+                                    <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                                      · Safety flagged
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                                  {b.customerName} with {b.agentName} · {formatHumanDateTime(b.date, b.time)}
+                                  {b.addressType ? ` · ${formatVenueTypeLabel(b.addressType)}` : ''}
+                                  {b.bookingCity ? ` (${b.bookingCity})` : ''}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <div className="text-right">
+                                  <div className="font-bold tabular-nums">
+                                    ₦{b.amountNgn.toLocaleString()}
+                                  </div>
+                                  {typeof b.platformFeeNgn === 'number' && b.platformFeeNgn > 0 && (
+                                    <div className="text-[11px] font-semibold text-brand-interactive tabular-nums">
+                                      Fee: ₦{b.platformFeeNgn.toLocaleString()}
+                                    </div>
+                                  )}
+                                </div>
+                                <ChevronDown
+                                  className={`w-4 h-4 text-[#8C859B] transition-transform ${
+                                    isExpanded ? 'rotate-180 text-brand-interactive' : ''
+                                  }`}
+                                />
+                              </div>
+                            </button>
+
+                            <AnimatePresence initial={false}>
+                              {isExpanded && (
+                                <motion.div
+                                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  className="overflow-hidden"
+                                >
+                                  <div className="pt-2 pb-1 pl-3 border-l-2 border-brand-interactive/35 space-y-2.5 text-xs">
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#5E586B] dark:text-[#A09BAE]">
+                                      {typeof b.servicePriceNgn === 'number' && (
+                                        <span>
+                                          Service: <strong className="text-[#191521] dark:text-white">₦{b.servicePriceNgn.toLocaleString()}</strong>
+                                        </span>
+                                      )}
+                                      {typeof b.platformFeeNgn === 'number' && (
+                                        <span>
+                                          Commission recorded: <strong className="text-brand-interactive">₦{b.platformFeeNgn.toLocaleString()}</strong>
+                                        </span>
+                                      )}
+                                      {b.paymentReference && (
+                                        <span className="font-mono text-[11px]">Ref: {b.paymentReference}</span>
+                                      )}
+                                    </div>
+
+                                    {loadingTimelineId === b.id ? (
+                                      <div className="inline-flex items-center gap-2 text-[#6E677D]">
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        <span>Loading visit timestamps...</span>
+                                      </div>
+                                    ) : events.length > 0 ? (
+                                      <ol className="space-y-1.5">
+                                        {events.map((ev) => {
+                                          const noteText =
+                                            typeof ev.details?.notes === 'string'
+                                              ? ev.details.notes
+                                              : typeof ev.details?.reason === 'string'
+                                                ? ev.details.reason
+                                                : '';
+                                          return (
+                                            <li key={ev.id} className="flex items-start justify-between gap-3">
+                                              <div className="min-w-0">
+                                                <span className="font-semibold text-[#191521] dark:text-white">
+                                                  {ev.eventType.replace(/_/g, ' ')}
+                                                </span>
+                                                {noteText && (
+                                                  <span className="text-[#5E586B] dark:text-[#A09BAE]">
+                                                    {' — '}
+                                                    {noteText}
+                                                  </span>
+                                                )}
+                                                {typeof ev.lat === 'number' && typeof ev.lng === 'number' && (
+                                                  <a
+                                                    href={`https://maps.google.com/?q=${ev.lat},${ev.lng}`}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="ml-2 text-brand-interactive font-semibold hover:underline inline-flex items-center gap-0.5"
+                                                  >
+                                                    <MapPin className="w-3 h-3" />
+                                                    <span>GPS</span>
+                                                  </a>
+                                                )}
+                                              </div>
+                                              <span className="text-[11px] text-[#8C859B] tabular-nums shrink-0">
+                                                {new Date(ev.createdAt).toLocaleString('en-NG', {
+                                                  month: 'short',
+                                                  day: 'numeric',
+                                                  hour: 'numeric',
+                                                  minute: '2-digit',
+                                                })}
+                                              </span>
+                                            </li>
+                                          );
+                                        })}
+                                      </ol>
+                                    ) : (
+                                      <p className="text-[#6E677D] dark:text-[#9690A6] flex items-center gap-1.5">
+                                        <Clock className="w-3.5 h-3.5" />
+                                        <span>
+                                          Booked {new Date(b.createdAt).toLocaleString('en-NG')}
+                                          {b.arrivedAt ? ` · Arrived ${new Date(b.arrivedAt).toLocaleString('en-NG')}` : ''}
+                                          {b.completedAt ? ` · Completed ${new Date(b.completedAt).toLocaleString('en-NG')}` : ''}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
-                          <div className="font-bold tabular-nums shrink-0">
-                            ₦{b.amountNgn.toLocaleString()}
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     ) : (
                       <div className="py-8 text-xs text-[#6E677D] text-center">
                         No bookings matched that search.
@@ -926,16 +1169,27 @@ const AdminDashboard: React.FC = () => {
                       automatically.
                     </p>
                   </div>
-                  {unreadAlerts.length > 0 && (
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => void handleMarkAllAlertsRead()}
-                      className="shrink-0 min-h-[40px] px-4 rounded-full bg-brand-interactive/12 hover:bg-brand-interactive text-brand-interactive hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      disabled={sendingDigest}
+                      onClick={() => void handleSendSummaryEmailNow()}
+                      className="min-h-[40px] px-4 rounded-full bg-brand-interactive text-white hover:bg-[#5B2A90] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Mark All Reviewed ({unreadAlerts.length})</span>
+                      {sendingDigest ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+                      <span>{sendingDigest ? 'Sending...' : 'Send Summary Email'}</span>
                     </button>
-                  )}
+                    {unreadAlerts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkAllAlertsRead()}
+                        className="min-h-[40px] px-4 rounded-full bg-brand-interactive/12 hover:bg-brand-interactive text-brand-interactive hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Mark Reviewed ({unreadAlerts.length})</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {alerts.length > 0 ? (
@@ -1066,62 +1320,209 @@ const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 3: AGENT VERIFICATION */}
+            {/* TAB 3: AGENT VERIFICATION (Private KYC ID + Live Selfie + 18+ DOB + Guarantor) */}
             {activeTab === 'verification' && (
               <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
                 {pendingAgents.length > 0 ? (
-                  pendingAgents.map((agent) => (
-                    <div
-                      key={agent.id}
-                      className="py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center font-bold shrink-0 overflow-hidden">
-                          {agent.image ? (
-                            <img
-                              src={agent.image}
-                              alt={agent.name}
-                              className="w-full h-full rounded-full aspect-square object-cover"
-                            />
-                          ) : (
-                            <User className="w-5 h-5" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="font-bold text-base truncate">{agent.name}</h3>
-                          <p className="text-xs text-brand-interactive font-semibold truncate">
-                            {agent.specialty} · {agent.location}
-                          </p>
-                          {agent.bio && (
-                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] line-clamp-2 mt-1">
-                              {agent.bio}
-                            </p>
-                          )}
-                        </div>
-                      </div>
+                  pendingAgents.map((agent) => {
+                    const kyc = verificationsByAgent[agent.id];
+                    const safetyProfile = snapshot?.profileSafetyById?.[agent.id];
+                    const isExpanded = expandedKycAgentId === agent.id;
+                    const media = signedKycUrls[agent.id];
+                    return (
+                      <div key={agent.id} className="py-5 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center font-bold shrink-0 overflow-hidden">
+                              {agent.image ? (
+                                <img
+                                  src={agent.image}
+                                  alt={agent.name}
+                                  className="w-full h-full rounded-full aspect-square object-cover"
+                                />
+                              ) : (
+                                <User className="w-5 h-5" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="font-bold text-base truncate">{agent.name}</h3>
+                                {kyc ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    <FileCheck2 className="w-3.5 h-3.5" />
+                                    <span>ID &amp; Guarantor submitted</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                    Awaiting ID upload
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-brand-interactive font-semibold truncate">
+                                {agent.specialty} · {agent.location}
+                                {safetyProfile?.dateOfBirth ? ` · DOB ${safetyProfile.dateOfBirth}` : ''}
+                              </p>
+                              {agent.bio && (
+                                <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] line-clamp-2 mt-1">
+                                  {agent.bio}
+                                </p>
+                              )}
+                            </div>
+                          </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={processingId === agent.id}
-                          onClick={() => void handleVerify(agent.id)}
-                          className="min-h-[40px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
-                        >
-                          <CheckCircle className="w-4 h-4" />
-                          <span>Approve</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={processingId === agent.id}
-                          onClick={() => setAgentPendingReject(agent)}
-                          className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
-                        >
-                          <XCircle className="w-4 h-4" />
-                          <span>Decline</span>
-                        </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={processingId === agent.id}
+                              onClick={() => void handleVerify(agent.id)}
+                              className="min-h-[40px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                            >
+                              <CheckCircle className="w-4 h-4" />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={processingId === agent.id}
+                              onClick={() => setAgentPendingReject(agent)}
+                              className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                            >
+                              <XCircle className="w-4 h-4" />
+                              <span>Decline</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="sm:pl-16">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleKycInspect(agent.id)}
+                            className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>
+                              {isExpanded ? 'Hide Private ID & Guarantor' : 'Inspect Private ID, Selfie & Guarantor'}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                            />
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {isExpanded && (
+                              <motion.div
+                                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                className="overflow-hidden"
+                              >
+                                <div className="mt-3 pt-3 border-t border-[#E5DCF2] dark:border-white/[0.08] space-y-4 text-xs">
+                                  {/* Contacts & Guarantor row */}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div className="space-y-1">
+                                      <p className="font-bold text-[#191521] dark:text-white">
+                                        Emergency Contact
+                                      </p>
+                                      {safetyProfile?.emergencyContactPhone ? (
+                                        <p className="text-[#5E586B] dark:text-[#A09BAE]">
+                                          {safetyProfile.emergencyContactName || 'Contact'} (
+                                          {safetyProfile.emergencyContactRelationship || 'Emergency'}) ·{' '}
+                                          <a
+                                            href={`tel:${safetyProfile.emergencyContactPhone}`}
+                                            className="font-bold text-brand-interactive hover:underline inline-flex items-center gap-1"
+                                          >
+                                            <Phone className="w-3 h-3" />
+                                            <span>{safetyProfile.emergencyContactPhone}</span>
+                                          </a>
+                                        </p>
+                                      ) : (
+                                        <p className="text-amber-700 dark:text-amber-300">Not added yet</p>
+                                      )}
+                                    </div>
+
+                                    <div className="space-y-1">
+                                      <p className="font-bold text-[#191521] dark:text-white">
+                                        Guarantor
+                                      </p>
+                                      {kyc?.guarantorName ? (
+                                        <div className="text-[#5E586B] dark:text-[#A09BAE] space-y-0.5">
+                                          <p>
+                                            {kyc.guarantorName} ({kyc.guarantorRelationship}) ·{' '}
+                                            <a
+                                              href={`tel:${kyc.guarantorPhone}`}
+                                              className="font-bold text-brand-interactive hover:underline inline-flex items-center gap-1"
+                                            >
+                                              <Phone className="w-3 h-3" />
+                                              <span>{kyc.guarantorPhone}</span>
+                                            </a>
+                                          </p>
+                                          <p>{kyc.guarantorAddress}</p>
+                                        </div>
+                                      ) : (
+                                        <p className="text-amber-700 dark:text-amber-300">Not submitted yet</p>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Private Signed ID & Selfie Previews */}
+                                  {kyc ? (
+                                    media?.loading ? (
+                                      <div className="inline-flex items-center gap-2 text-[#5E586B]">
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        <span>Decrypting temporary 5-minute ID preview...</span>
+                                      </div>
+                                    ) : (
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div className="space-y-1.5">
+                                          <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                            Government ID ({kyc.idType.replace(/_/g, ' ')})
+                                          </p>
+                                          {media?.idUrl ? (
+                                            <a href={media.idUrl} target="_blank" rel="noopener noreferrer" className="block">
+                                              <img
+                                                src={media.idUrl}
+                                                alt={`${agent.name} Government ID`}
+                                                className="w-full aspect-[4/3] object-cover rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5"
+                                              />
+                                            </a>
+                                          ) : (
+                                            <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
+                                              ID file unavailable
+                                            </div>
+                                          )}
+                                        </div>
+                                        <div className="space-y-1.5">
+                                          <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                            Live Verification Selfie
+                                          </p>
+                                          {media?.selfieUrl ? (
+                                            <a href={media.selfieUrl} target="_blank" rel="noopener noreferrer" className="block">
+                                              <img
+                                                src={media.selfieUrl}
+                                                alt={`${agent.name} Live Selfie`}
+                                                className="w-full aspect-[4/3] object-cover rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5"
+                                              />
+                                            </a>
+                                          ) : (
+                                            <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
+                                              Selfie file unavailable
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )
+                                  ) : (
+                                    <p className="text-[#6E677D] dark:text-[#9690A6]">
+                                      This specialist has not uploaded their Government ID and live selfie yet. Ask them to complete Safety Verification from their dashboard before approving.
+                                    </p>
+                                  )}
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <div className="py-12 text-center text-sm text-[#5E586B]">
                     All specialist applications have been reviewed.

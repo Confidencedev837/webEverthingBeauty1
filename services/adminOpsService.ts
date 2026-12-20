@@ -16,11 +16,21 @@ export interface AdminLiveStats {
   cancelledBookings: number;
   todayBookings: number;
   grossPaidNgn: number;
+  totalCommissionNgn: number;
   protectedEscrowNgn: number;
   releasedPayoutsNgn: number;
   pendingRefundsNgn: number;
   refundedNgn: number;
   openSupportCount: number;
+}
+
+export interface AdminProfileSafetySummary {
+  id: string;
+  dateOfBirth?: string;
+  phone?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  emergencyContactRelationship?: string;
 }
 
 export interface AdminBookingRecord {
@@ -35,6 +45,13 @@ export interface AdminBookingRecord {
   paymentStatus: string;
   payoutStatus: string;
   amountNgn: number;
+  servicePriceNgn?: number;
+  platformFeeNgn?: number;
+  addressType?: string;
+  bookingCity?: string;
+  arrivedAt?: string;
+  completedAt?: string;
+  unsafeFlaggedAt?: string;
   paymentReference?: string;
   createdAt: string;
 }
@@ -52,6 +69,7 @@ export interface AdminLiveSnapshot {
   stats: AdminLiveStats;
   bookings: AdminBookingRecord[];
   activity: AdminActivityItem[];
+  profileSafetyById: Record<string, AdminProfileSafetySummary>;
 }
 
 export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
@@ -65,7 +83,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, user_type, verification_status, created_at')
+      .select('id, full_name, user_type, verification_status, phone, date_of_birth, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, created_at')
       .order('created_at', { ascending: false })
       .limit(200),
     supabase
@@ -76,10 +94,17 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
         time,
         status,
         total_amount,
+        service_price_ngn,
+        platform_fee_ngn,
         amount_paid_kobo,
         payment_status,
         payment_reference,
         payout_status,
+        address_type,
+        booking_city,
+        arrived_at,
+        completed_at,
+        unsafe_flagged_at,
         created_at,
         service:service_id ( name ),
         customer:customer_id ( full_name ),
@@ -122,8 +147,17 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   let totalSpecialists = 0;
   let verifiedSpecialists = 0;
   let pendingVerifications = 0;
+  const profileSafetyById: Record<string, AdminProfileSafetySummary> = {};
 
-  for (const p of profiles) {
+  for (const p of profiles as any[]) {
+    profileSafetyById[String(p.id)] = {
+      id: String(p.id),
+      dateOfBirth: p.date_of_birth || undefined,
+      phone: p.phone || undefined,
+      emergencyContactName: p.emergency_contact_name || undefined,
+      emergencyContactPhone: p.emergency_contact_phone || undefined,
+      emergencyContactRelationship: p.emergency_contact_relationship || undefined,
+    };
     const role = String(p.user_type || '').toLowerCase();
     if (role === 'agent') {
       totalSpecialists += 1;
@@ -141,6 +175,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   let cancelledBookings = 0;
   let todayBookings = 0;
   let grossPaidNgn = 0;
+  let totalCommissionNgn = 0;
   let protectedEscrowNgn = 0;
   let releasedPayoutsNgn = 0;
   let pendingRefundsNgn = 0;
@@ -155,6 +190,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
         ? Math.round(b.amount_paid_kobo / 100)
         : 0;
     const displayNgn = paidNgn > 0 ? paidNgn : Math.round(Number(b.total_amount || 0));
+    const commissionNgn = typeof b.platform_fee_ngn === 'number' ? Math.round(b.platform_fee_ngn) : 0;
 
     if (status === 'pending') pendingBookings += 1;
     else if (status === 'confirmed') confirmedBookings += 1;
@@ -165,6 +201,9 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
 
     if (payStatus === 'paid' && paidNgn > 0) {
       grossPaidNgn += paidNgn;
+      if (status !== 'cancelled' && commissionNgn > 0) {
+        totalCommissionNgn += commissionNgn;
+      }
       if (payoutStatus === 'paid' || payoutStatus === 'released') {
         releasedPayoutsNgn += paidNgn;
       } else if (status === 'cancelled') {
@@ -194,6 +233,13 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       paymentStatus: payStatus,
       payoutStatus,
       amountNgn: displayNgn,
+      servicePriceNgn: typeof b.service_price_ngn === 'number' ? Math.round(b.service_price_ngn) : undefined,
+      platformFeeNgn: commissionNgn > 0 ? commissionNgn : undefined,
+      addressType: b.address_type || undefined,
+      bookingCity: b.booking_city || undefined,
+      arrivedAt: b.arrived_at || undefined,
+      completedAt: b.completed_at || undefined,
+      unsafeFlaggedAt: b.unsafe_flagged_at || undefined,
       paymentReference: b.payment_reference || undefined,
       createdAt: String(b.created_at || new Date().toISOString()),
     };
@@ -299,6 +345,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       cancelledBookings,
       todayBookings,
       grossPaidNgn,
+      totalCommissionNgn,
       protectedEscrowNgn,
       releasedPayoutsNgn,
       pendingRefundsNgn,
@@ -307,6 +354,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     },
     bookings,
     activity: activity.slice(0, 60),
+    profileSafetyById,
   };
 }
 
