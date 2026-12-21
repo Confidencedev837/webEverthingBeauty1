@@ -222,25 +222,31 @@ const GuestHome: React.FC = () => {
               <Typewriter phrases={HERO_PHRASES} loop />
             </h1>
 
-            all the ot <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
-              Discover Nigeria's finest beauty professionals. On-demand, in-shop, or hybrid—instantly.
+            <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
+              Discover Lagos and Ibadan&apos;s finest beauty specialists. On-demand, in-shop, or hybrid—instantly.
             </p>
 
-            <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
+            <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 sm:items-center">
               <Link
-                to="/auth"
-                className="group relative px-6 py-3.5 sm:px-10 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] text-base sm:text-lg font-black hover:bg-brand-interactive/90 transition-all transform hover:scale-105 shadow-[0_20px_40px_rgba(108,53,166,0.3)] sm:shadow-[0_30px_60px_rgba(108,53,166,0.4)] text-center overflow-hidden"
+                to="/services?all=true"
+                className="group relative px-7 py-3.5 sm:px-10 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] text-base sm:text-lg font-black hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-[0_20px_40px_rgba(108,53,166,0.3)] sm:shadow-[0_30px_60px_rgba(108,53,166,0.4)] text-center overflow-hidden whitespace-nowrap"
               >
-                <span className="relative z-10">Get Started</span>
+                <span className="relative z-10">Book a Professional</span>
                 <motion.div className="absolute inset-0 bg-white/20 -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
               </Link>
 
-              <Link
-                to="/services?all=true"
-                className="px-6 py-3.5 sm:px-10 sm:py-5 bg-white/50 dark:bg-white/5 backdrop-blur-xl text-[#1A1A1A] dark:text-white border-2 border-transparent hover:border-brand-interactive rounded-2xl sm:rounded-[2rem] text-base sm:text-lg font-bold transition-all transform hover:scale-105 text-center shadow-lg sm:shadow-xl"
+              <button
+                type="button"
+                onClick={() => {
+                  const target = document.getElementById('how-it-works');
+                  if (target) {
+                    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }
+                }}
+                className="px-6 py-3.5 sm:px-8 sm:py-5 bg-white/50 dark:bg-white/5 backdrop-blur-xl text-[#1A1A1A] dark:text-white border border-black/10 dark:border-white/10 hover:border-brand-interactive rounded-2xl sm:rounded-[2rem] text-base sm:text-lg font-bold active:scale-95 transition-all text-center whitespace-nowrap cursor-pointer"
               >
-                Explore Services
-              </Link>
+                How It Works
+              </button>
             </div>
           </motion.div>
         </div>
@@ -469,14 +475,29 @@ const GuestHome: React.FC = () => {
       </section>
 
       {/* How It Works Section */}
-      <section className="py-32 bg-brand-surface dark:bg-[#111] relative overflow-hidden">
+      <section id="how-it-works" className="py-32 bg-brand-surface dark:bg-[#111] relative overflow-hidden">
         <div className="absolute -top-24 -left-24 w-96 h-96 bg-brand-interactive/10 rounded-[4rem] blur-[100px]" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="text-center mb-24">
+          <div className="text-center mb-14 sm:mb-20">
             <motion.p {...fadeInUp} className="font-editorial text-[#9E7614] dark:text-brand-gold-soft text-base sm:text-lg mb-3">the booking flow</motion.p>
             <motion.h2 {...fadeInUp} className="text-5xl md:text-7xl font-serif font-bold">Simply effortless</motion.h2>
           </div>
+
+          <motion.div
+            {...fadeInUp}
+            className="mb-5 flex items-center justify-start"
+          >
+            <Link
+              to="/how-it-works"
+              className="group inline-flex items-center gap-2 text-sm sm:text-base font-semibold text-[#1A1A1A] dark:text-white hover:text-brand-interactive dark:hover:text-brand-accent transition-colors"
+            >
+              <span className="underline underline-offset-[5px] decoration-brand-interactive/70 dark:decoration-brand-gold-soft/80 decoration-[1.5px] group-hover:decoration-brand-interactive">
+                See in detail how every booking stays protected
+              </span>
+              <ArrowRight className="w-4 h-4 text-brand-interactive dark:text-brand-gold-soft group-hover:translate-x-1 transition-transform shrink-0" />
+            </Link>
+          </motion.div>
 
           <motion.div
             variants={staggerContainer}

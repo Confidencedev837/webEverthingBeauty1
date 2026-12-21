@@ -38,6 +38,7 @@ import {
 import LoadingState from '../components/LoadingState';
 import DobInput from '../components/DobInput';
 import { validateAdultDob } from '../services/safetyService';
+import GoogleOnboardingFlow, { GoogleOnboardingValues } from '../components/auth/GoogleOnboardingFlow';
 
 type AuthView = 'login' | 'signup' | 'forgot' | 'onboarding';
 
@@ -76,8 +77,9 @@ const Auth: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryRedirect = sanitizeInternalRedirect(searchParams.get('redirect'));
+  const isOnboardingPreview = searchParams.get('preview') === 'onboarding';
 
-  const [view, setView] = useState<AuthView>('login');
+  const [view, setView] = useState<AuthView>(isOnboardingPreview ? 'onboarding' : 'login');
   const [userType, setUserType] = useState<'customer' | 'agent'>('customer');
   const [agentStep, setAgentStep] = useState<1 | 2>(1);
 
@@ -147,6 +149,10 @@ const Auth: React.FC = () => {
   };
 
   useEffect(() => {
+    if (isOnboardingPreview) {
+      setView('onboarding');
+      return;
+    }
     if (authSubmittingRef.current || hasNavigatedRef.current) return;
     if (!authLoading && user) {
       if (profile?.user_type) {
@@ -164,7 +170,7 @@ const Auth: React.FC = () => {
         setView('onboarding');
       }
     }
-  }, [user, profile, authLoading, navigate, queryRedirect]);
+  }, [user, profile, authLoading, navigate, queryRedirect, isOnboardingPreview]);
 
   useEffect(() => {
     userTypeRef.current = userType;
@@ -403,15 +409,31 @@ const Auth: React.FC = () => {
   };
 
   // Step-wise Onboarding Submission for Google Users
-  const handleCompleteOnboarding = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleOnboardingChange = (patch: Partial<GoogleOnboardingValues>) => {
+    if (patch.userType !== undefined) setUserType(patch.userType);
+    if (patch.fullName !== undefined) setFullName(patch.fullName);
+    if (patch.brandName !== undefined) setBrandName(patch.brandName);
+    if (patch.phone !== undefined) setPhone(patch.phone);
+    if (patch.location !== undefined) setLocation(patch.location);
+    if (patch.specificArea !== undefined) setSpecificArea(patch.specificArea);
+    if (patch.specialization !== undefined) setSpecialization(patch.specialization);
+    if (patch.yearsExp !== undefined) setYearsExp(patch.yearsExp);
+    if (patch.serviceDelivery !== undefined) setServiceDelivery(patch.serviceDelivery);
+    if (patch.bio !== undefined) setBio(patch.bio);
+    if (patch.dateOfBirth !== undefined) setDateOfBirth(patch.dateOfBirth);
+    if (patch.acceptedTerms !== undefined) setAcceptedTerms(patch.acceptedTerms);
+  };
+
+  const handleCompleteOnboarding = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!requireTermsAcceptance()) return;
     if (!fullName.trim()) {
       setErrorMsg('Please enter your full name.');
       return;
     }
-    if (!phone.trim()) {
-      setErrorMsg('Please provide your WhatsApp phone number for booking updates.');
+    const cleanedPhone = phone.replace(/\s+/g, '');
+    if (!/^0\d{10}$/.test(cleanedPhone)) {
+      setErrorMsg('Please enter an 11-digit Nigerian phone number starting with 0.');
       return;
     }
     const dobCheck = validateAdultDob(dateOfBirth);
@@ -677,338 +699,34 @@ const Auth: React.FC = () => {
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -16 }}
-                transition={{ duration: 0.3 }}
-                className="space-y-6"
+                transition={{ duration: 0.28 }}
               >
-                <div className="text-center mb-6">
-                  <div className="inline-flex items-center space-x-2 px-3.5 py-1 rounded-xl bg-brand-interactive/10 dark:bg-brand-interactive/20 text-brand-interactive text-xs font-black uppercase tracking-wider mb-2.5">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Quick Profile Setup</span>
-                  </div>
-                  <h2 className="text-3xl sm:text-4xl font-serif font-black text-[#1A1A1A] dark:text-white mb-2">
-                    Welcome, {fullName ? fullName.split(' ')[0] : 'there'}!
-                  </h2>
-                  <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] font-medium max-w-sm mx-auto">
-                    Just a few quick details to personalize your Nigerian beauty experience.
-                  </p>
-                </div>
-
-                {errorMsg && (
-                  <div className="p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-2xl flex items-center space-x-3 text-red-600 dark:text-red-400 text-sm">
-                    <AlertCircle className="w-5 h-5 shrink-0" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
-
-                <form onSubmit={handleCompleteOnboarding} className="space-y-5">
-                  {/* Account Type Selector Cards */}
-                  <div>
-                    <label className="text-xs font-black text-[#6C757D] uppercase tracking-wider block mb-2">
-                      Choose Your Account Type
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div
-                        onClick={() => setUserType('customer')}
-                        className={`tactile-3d p-4 rounded-2xl border-2 transition-all cursor-pointer ${userType === 'customer'
-                          ? 'bg-brand-interactive/10 dark:bg-brand-interactive/20 border-brand-interactive shadow-md'
-                          : 'bg-brand-surface/40 dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
-                          }`}
-                      >
-                        <div className="flex items-center space-x-3 mb-1.5">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${userType === 'customer'
-                              ? 'bg-brand-interactive text-white'
-                              : 'bg-black/5 dark:bg-white/5 text-[#6C757D]'
-                              }`}
-                          >
-                            <UserIcon className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold text-sm text-[#1A1A1A] dark:text-white">Customer</h4>
-                            <span className="text-[10px] font-bold text-brand-interactive uppercase tracking-wider">Book Services</span>
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-[#6C757D] dark:text-[#A0A0A0] leading-snug">
-                          Discover and book verified doorstep stylists and appointments across Nigeria.
-                        </p>
-                      </div>
-
-                      <div
-                        onClick={() => setUserType('agent')}
-                        className={`tactile-3d p-4 rounded-2xl border-2 transition-all cursor-pointer ${userType === 'agent'
-                          ? 'bg-brand-interactive/10 dark:bg-brand-interactive/20 border-brand-interactive shadow-md'
-                          : 'bg-brand-surface/40 dark:bg-[#1A1A1A] border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
-                          }`}
-                      >
-                        <div className="flex items-center space-x-3 mb-1.5">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${userType === 'agent'
-                              ? 'bg-brand-interactive text-white'
-                              : 'bg-black/5 dark:bg-white/5 text-[#6C757D]'
-                              }`}
-                          >
-                            <Briefcase className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold text-sm text-[#1A1A1A] dark:text-white">Beauty Specialist</h4>
-                            <span className="text-[10px] font-bold text-brand-interactive uppercase tracking-wider">Offer Services</span>
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-[#6C757D] dark:text-[#A0A0A0] leading-snug">
-                          List your craft, receive bookings from paying clients, and grow your brand.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Shared Details */}
-                  <Input
-                    icon={<UserIcon />}
-                    label="Personal Full Name"
-                    placeholder="e.g. Amaka Okafor"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    required
-                  />
-
-                  {userType === 'agent' && (
-                    <Input
-                      icon={<Briefcase />}
-                      label="Brand / Business Name (Optional)"
-                      placeholder="e.g. Glitz Glam Studio"
-                      value={brandName}
-                      onChange={(e) => setBrandName(e.target.value)}
-                    />
-                  )}
-
-                  <Input
-                    icon={<Phone />}
-                    label="WhatsApp Phone Number"
-                    type="tel"
-                    placeholder="+234 800 000 0000"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    required
-                  />
-
-                  <DobInput value={dateOfBirth} onChange={setDateOfBirth} />
-
-                  {/* Location Area & State */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div className="space-y-2">
-                      <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                        <span className="text-brand-interactive"><MapPin className="w-4 h-4" /></span>
-                        <span>State</span>
-                      </label>
-                      <select
-                        value={location}
-                        onChange={(e) => setLocation(e.target.value)}
-                        className="w-full p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm appearance-none text-[#1A1A1A] dark:text-white"
-                      >
-                        {NIGERIAN_STATES.map((state) => (
-                          <option key={state} value={state}>{state}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                        <span className="text-brand-interactive"><MapPin className="w-4 h-4" /></span>
-                        <span>Area / District</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={specificArea}
-                        onChange={(e) => setSpecificArea(e.target.value)}
-                        placeholder="e.g. Lekki Phase 1, Bodija"
-                        className="w-full p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Specialist-Specific Details */}
-                  {userType === 'agent' && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      className="space-y-5 pt-1"
-                    >
-                      <div className="space-y-2">
-                        <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                          <span className="text-brand-interactive"><Scissors className="w-4 h-4" /></span>
-                          <span>Primary Craft / Specialization</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={specialization}
-                          onChange={(e) => setSpecialization(e.target.value)}
-                          placeholder="e.g. Bridal Makeup, Knotless Braids, Fade Cuts"
-                          className="w-full p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                        />
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {POPULAR_SPECIALTIES.map((spec) => (
-                            <button
-                              key={spec}
-                              type="button"
-                              onClick={() => setSpecialization(spec)}
-                              className="px-2.5 py-1 rounded-xl bg-brand-surface dark:bg-[#222] border border-[#E9ECEF] dark:border-[#333] hover:border-brand-interactive text-[11px] font-bold text-[#1A1A1A] dark:text-white cursor-pointer"
-                            >
-                              {spec}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div className="space-y-2">
-                          <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                            <span className="text-brand-interactive"><Calendar className="w-4 h-4" /></span>
-                            <span>Years of Experience</span>
-                          </label>
-                          <select
-                            value={yearsExp}
-                            onChange={(e) => setYearsExp(e.target.value)}
-                            className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                          >
-                            <option value="1">1 year</option>
-                            <option value="2">2 years</option>
-                            <option value="3">3 years</option>
-                            <option value="5">5+ years</option>
-                            <option value="8">8+ years</option>
-                            <option value="10">10+ years</option>
-                          </select>
-                        </div>
-
-                        <div className="space-y-2">
-                          <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                            <span className="text-brand-interactive"><Store className="w-4 h-4" /></span>
-                            <span>Service Delivery</span>
-                          </label>
-                          <select
-                            value={serviceDelivery}
-                            onChange={(e) => setServiceDelivery(e.target.value as 'doorstep' | 'in_shop')}
-                            className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                          >
-                            <option value="doorstep">Doorstep Service (Travel to Client)</option>
-                            <option value="in_shop">Studio / Salon Visit</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                          <span className="text-brand-interactive"><FileText className="w-4 h-4" /></span>
-                          <span>Professional Bio / Craft Pitch (Optional)</span>
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={bio}
-                          onChange={(e) => setBio(e.target.value)}
-                          placeholder="Tell clients about your technique, hygiene standards, and style..."
-                          className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-xs sm:text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
-                        />
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {/* Completion Terms Consent (covers Google users finishing onboarding) */}
-                  <label
-                    className={`flex items-start gap-2.5 px-3 py-2.5 rounded-2xl cursor-pointer select-none transition-colors border ${termsErrorFlash && !acceptedTerms
-                      ? 'border-amber-500 bg-amber-500/10'
-                      : 'border-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
-                      }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={acceptedTerms}
-                      onChange={(e) => {
-                        setAcceptedTerms(e.target.checked);
-                        if (e.target.checked && errorMsg?.includes('Terms of Service')) {
-                          setErrorMsg(null);
-                        }
-                      }}
-                      className="mt-0.5 w-4 h-4 rounded border-[#CFC2E2] dark:border-white/25 text-brand-interactive focus:ring-brand-interactive cursor-pointer shrink-0"
-                    />
-                    <span className="text-xs text-[#5E566B] dark:text-[#A9A2B8] leading-snug">
-                      I agree to the{' '}
-                      <a
-                        href="/terms"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="font-semibold text-brand-interactive hover:underline"
-                      >
-                        Terms of Service
-                      </a>{' '}
-                      and{' '}
-                      <a
-                        href="/privacy"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="font-semibold text-brand-interactive hover:underline"
-                      >
-                        Privacy Policy
-                      </a>
-                      {userType === 'agent' && (
-                        <>
-                          {' '}and{' '}
-                          <a
-                            href="/partner-agreement"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="font-semibold text-brand-interactive hover:underline"
-                          >
-                            Partner Agreement
-                          </a>
-                        </>
-                      )}
-                      .
-                    </span>
-                  </label>
-
-                  {/* Completion Submit Button */}
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className={`tactile-3d relative overflow-hidden w-full py-4 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${submitSuccess
-                      ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
-                      : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
-                      }`}
-                  >
-                    {loading && !submitSuccess && (
-                      <div
-                        className="absolute bottom-0 left-0 h-1.5 bg-white/70 transition-all duration-150 ease-out"
-                        style={{ width: `${submitProgress}%` }}
-                      />
-                    )}
-
-                    {submitSuccess ? (
-                      <motion.div
-                        initial={{ scale: 0.6, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ type: 'spring', stiffness: 500, damping: 20 }}
-                        className="flex items-center space-x-2 text-white font-black"
-                      >
-                        <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center">
-                          <Check className="w-4 h-4 stroke-[3.5] text-white" />
-                        </div>
-                        <span>Profile Complete!</span>
-                      </motion.div>
-                    ) : loading ? (
-                      <div className="flex items-center space-x-2 text-white">
-                        <CheckCircle2 className="w-5 h-5 stroke-[2.2] animate-spin" />
-                        <span>Finalizing Setup... {submitProgress}%</span>
-                      </div>
-                    ) : (
-                      <>
-                        <span>Finish & Enter Marketplace</span>
-                        <ArrowRight className="w-5 h-5" />
-                      </>
-                    )}
-                  </button>
-                </form>
+                <GoogleOnboardingFlow
+                  values={{
+                    userType,
+                    fullName,
+                    brandName,
+                    phone,
+                    location,
+                    specificArea,
+                    specialization,
+                    yearsExp,
+                    serviceDelivery,
+                    bio,
+                    dateOfBirth,
+                    acceptedTerms,
+                  }}
+                  onChange={handleOnboardingChange}
+                  onSubmit={() => handleCompleteOnboarding()}
+                  loading={loading}
+                  submitProgress={submitProgress}
+                  submitSuccess={submitSuccess}
+                  errorMsg={errorMsg}
+                  onClearError={() => setErrorMsg(null)}
+                  termsErrorFlash={termsErrorFlash}
+                  previewMode={isOnboardingPreview && (!user || Boolean(profile?.user_type))}
+                  onPreviewExit={() => navigate('/auth', { replace: true })}
+                />
               </motion.div>
             )}
 

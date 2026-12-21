@@ -11,6 +11,7 @@ import Agents from './pages/Agents';
 import ServiceDetail from './pages/ServiceDetail';
 import AgentProfile from './pages/AgentProfile';
 import About from './pages/About';
+import HowItWorks from './pages/HowItWorks';
 import Contact from './pages/Contact';
 import Legal from './pages/Legal';
 import FAQ from './pages/FAQ';
@@ -46,6 +47,7 @@ const PUBLIC_MARKETING_ROUTES = new Set([
   '/services',
   '/agents',
   '/about',
+  '/how-it-works',
   '/faq',
   '/contact',
   '/terms',
@@ -133,6 +135,8 @@ const RouteTitleManager: React.FC = () => {
       title = 'Sign In — Everything Beauty';
     } else if (cleanPath === '/about') {
       title = 'About Us — Everything Beauty';
+    } else if (cleanPath === '/how-it-works') {
+      title = 'How It Works — Everything Beauty';
     } else if (cleanPath === '/faq') {
       title = 'Help & FAQ — Everything Beauty';
     } else if (cleanPath === '/contact') {
@@ -255,6 +259,7 @@ const App: React.FC = () => {
                   <Routes>
                     <Route path="/" element={<Home />} />
                     <Route path="/auth" element={<Auth />} />
+                    <Route path="/onboarding" element={<Navigate to="/auth?preview=onboarding" replace />} />
                     <Route path="/services" element={<Services />} />
                     <Route path="/agents" element={<Agents />} />
                     <Route path="/services/:id" element={<ServiceDetail />} />
@@ -263,6 +268,7 @@ const App: React.FC = () => {
                     <Route path="/agent/:id" element={<AgentProfile />} />
                     <Route path="/agents/:id" element={<AgentProfile />} />
                     <Route path="/about" element={<About />} />
+                    <Route path="/how-it-works" element={<HowItWorks />} />
                     <Route path="/faq" element={<FAQ />} />
                     <Route path="/contact" element={<Contact />} />
                     <Route path="/terms" element={<Legal />} />
