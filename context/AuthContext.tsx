@@ -11,6 +11,8 @@ interface AuthContextType {
   role: UserRole;
   profile: any | null;
   loading: boolean;
+  bannedNotice: { reason: string } | null;
+  clearBannedNotice: () => void;
   signIn: (email: string, password: string) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   signInWithGoogle: (roleIntent?: 'customer' | 'agent') => Promise<{ success: boolean; error?: string }>;
   signInWithGoogleIdToken: (credential: string, roleIntent?: 'customer' | 'agent') => Promise<{ success: boolean; error?: string; role?: UserRole }>;
@@ -47,6 +49,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<any | null>(null);
   const [role, setRole] = useState<UserRole>(UserRole.CUSTOMER);
   const [loading, setLoading] = useState(true);
+  const [bannedNotice, setBannedNotice] = useState<{ reason: string } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('eb_banned_notice');
+      return raw ? (JSON.parse(raw) as { reason: string }) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const recordBannedNotice = (reason?: string | null) => {
+    const notice = {
+      reason:
+        (reason || '').trim() ||
+        'Your account has been suspended by our safety and compliance team. Please contact Customer Service to appeal or get more information.',
+    };
+    setBannedNotice(notice);
+    try {
+      sessionStorage.setItem('eb_banned_notice', JSON.stringify(notice));
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  const clearBannedNotice = () => {
+    setBannedNotice(null);
+    try {
+      sessionStorage.removeItem('eb_banned_notice');
+    } catch {
+      // Ignore storage failures
+    }
+  };
 
   const currentUser: User | null = user ? {
     id: user.id,
@@ -74,6 +107,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .maybeSingle();
 
       if (data) {
+        if (data.is_banned === true) {
+          recordBannedNotice(data.banned_reason);
+          await supabase.auth.signOut().catch(() => {});
+          setUser(null);
+          setProfile(null);
+          setRole(UserRole.CUSTOMER);
+          return { profile: null, role: UserRole.CUSTOMER, banned: true as const };
+        }
+
         const pendingConsent = localStorage.getItem('eb_pending_terms_consent');
         if (pendingConsent && !data.terms_accepted_at) {
           const acceptedIso = new Date().toISOString();
@@ -106,8 +148,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (session?.user) {
-        await fetchProfile(session.user.id);
-        setUser(session.user);
+        const res = await fetchProfile(session.user.id);
+        setUser(res.banned ? null : session.user);
       } else {
         setUser(null);
         setProfile(null);
@@ -118,8 +160,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
       if (session?.user) {
-        await fetchProfile(session.user.id);
-        setUser(session.user);
+        const res = await fetchProfile(session.user.id);
+        setUser(res.banned ? null : session.user);
       } else {
         setUser(null);
         setProfile(null);
@@ -141,11 +183,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (error) {
+        if (/banned|suspended/i.test(error.message || '')) {
+          recordBannedNotice(
+            'Your account has been banned by our safety and compliance team. Reach out to Customer Service if you believe this is an error.'
+          );
+          return {
+            success: false,
+            error: 'Your account has been banned. Please contact Everything Beauty Customer Service.',
+          };
+        }
         return { success: false, error: humanizeError(error) };
       }
 
       if (data.user) {
         const profileRes = await fetchProfile(data.user.id);
+        if (profileRes.banned) {
+          return {
+            success: false,
+            error: 'Your account has been banned. Please contact Everything Beauty Customer Service.',
+          };
+        }
+        clearBannedNotice();
         setUser(data.user);
         return { success: true, role: profileRes.role };
       }
@@ -185,10 +243,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token: credential,
       });
       if (error) {
+        if (/banned|suspended/i.test(error.message || '')) {
+          recordBannedNotice(
+            'Your account has been banned by our safety and compliance team. Reach out to Customer Service if you believe this is an error.'
+          );
+          return {
+            success: false,
+            error: 'Your account has been banned. Please contact Everything Beauty Customer Service.',
+          };
+        }
         return { success: false, error: humanizeError(error) };
       }
       if (data.user) {
         const profileRes = await fetchProfile(data.user.id);
+        if (profileRes.banned) {
+          return {
+            success: false,
+            error: 'Your account has been banned. Please contact Everything Beauty Customer Service.',
+          };
+        }
+        clearBannedNotice();
         setUser(data.user);
         return { success: true, role: profileRes.role };
       }
@@ -371,6 +445,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role,
         profile,
         loading,
+        bannedNotice,
+        clearBannedNotice,
         signIn,
         signInWithGoogle,
         signInWithGoogleIdToken,

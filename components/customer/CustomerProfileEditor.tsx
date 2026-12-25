@@ -153,6 +153,12 @@ function normalizeVisitPref(raw?: string): VisitPreference {
   return 'home';
 }
 
+function mapVisitPrefToDb(pref: VisitPreference): 'mobile' | 'studio' | 'hybrid' {
+  if (pref === 'studio') return 'studio';
+  if (pref === 'both') return 'hybrid';
+  return 'mobile';
+}
+
 export interface CustomerProfileEditorProps {
   /** Automatically opens the Google Maps location finder panel on mount when true. */
   defaultOpenLocationFinder?: boolean;
@@ -410,7 +416,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
 
     if (!navigator.geolocation) {
       setLocationNotice(
-        'Automatic location is not available on this device. Just type your street or estate below to pin it on Google Maps.'
+        'Automatic location is not available on this device. Just type your street or estate below to pin it on the map.'
       );
       return;
     }
@@ -471,12 +477,12 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
 
       setEditableAddress(resolvedText);
       showSnackbar(
-        'Location pinned on Google Maps! Add your house number or gate detail below and save.',
+        'Location pinned! Add your house number or gate detail below and save.',
         'success'
       );
     } catch {
       setLocationNotice(
-        'Location access was turned off or timed out. No worries — type your street or estate below to pin it with Google Maps.'
+        'Location access was turned off or timed out. No worries — type your street or estate below to pin it on the map.'
       );
     } finally {
       setLocatingGps(false);
@@ -514,7 +520,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
     const trimmedBio = bio.trim().slice(0, BIO_MAX_LENGTH);
 
     if (trimmedName.length < 2) {
-      showSnackbar('Please enter your name so your specialist knows who to ask for.', 'error');
+      showSnackbar('Please enter your name so your beauty agent knows who to ask for.', 'error');
       return;
     }
 
@@ -541,7 +547,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
       phone: cleanedPhone,
       location: trimmedLocation,
       bio: trimmedBio,
-      serviceType: visitPref,
+      serviceType: mapVisitPrefToDb(visitPref),
     });
 
     if (res.success && (trustedName.trim() || cleanedTrustedPhone || currentUser?.emergencyContactPhone)) {
@@ -678,7 +684,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
           </div>
 
           <p className="text-sm text-[#5E586B] dark:text-[#A8A3B5] leading-relaxed">
-            Adding a clear photo and a friendly note about yourself helps verified specialists recognize you and prepare well for your visit. Your phone number and exact home address stay private until a booking is confirmed.
+            Adding a clear photo and a friendly note about yourself helps verified beauty agents recognize you and prepare well for your visit. Your phone number and exact home address stay private until a booking is confirmed.
           </p>
         </div>
 
@@ -704,7 +710,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                 autoComplete="name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="What should your specialist call you?"
+                placeholder="What should your beauty agent call you?"
                 className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-[#15131D] border border-[#DDD1EE] dark:border-[#2C2638] text-sm font-medium text-[#191521] dark:text-white placeholder:text-[#968FA6] focus:outline-none focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/20"
               />
             </div>
@@ -720,7 +726,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                 Short bio & preferences
               </label>
               <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1 leading-relaxed">
-                Helps specialists tailor your session smoothly.
+                Helps beauty agents tailor your session smoothly.
               </p>
             </div>
             <div className="sm:col-span-2 space-y-1.5">
@@ -730,11 +736,11 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                 maxLength={BIO_MAX_LENGTH}
                 value={bio}
                 onChange={(e) => setBio(e.target.value.slice(0, BIO_MAX_LENGTH))}
-                placeholder="Tell specialists a little about yourself, your go-to styles, or home-visit setup (e.g. 'Love knotless braids & soft glam, gated estate with visitor parking, prefer morning sessions')."
+                placeholder="Tell beauty agents a little about yourself, your go-to styles, or home-visit setup (e.g. 'Love knotless braids & soft glam, gated estate with visitor parking, prefer morning sessions')."
                 className="w-full px-4 py-3 rounded-xl bg-white dark:bg-[#15131D] border border-[#DDD1EE] dark:border-[#2C2638] text-sm font-medium text-[#191521] dark:text-white placeholder:text-[#968FA6] leading-relaxed resize-y focus:outline-none focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/20"
               />
               <div className="flex items-center justify-between gap-2 text-xs text-[#5E586B] dark:text-[#A09BAE]">
-                <span>Visible to specialists when you book so they know how best to serve you.</span>
+                <span>Visible to beauty agents when you book so they know how best to serve you.</span>
                 <span className="tabular-nums shrink-0">
                   {bio.length}/{BIO_MAX_LENGTH}
                 </span>
@@ -808,7 +814,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                 )}
               </div>
               <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] leading-relaxed">
-                Enter the 11-digit Nigerian number you're easiest to reach on (e.g. 08012345678) so your specialist can call when arriving.
+                Enter the 11-digit Nigerian number you're easiest to reach on (e.g. 08012345678) so your beauty agent can call when arriving.
               </p>
             </div>
           </div>
@@ -823,7 +829,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                 Doorstep location
               </label>
               <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1 leading-relaxed">
-                Pin your spot with Google first, then add your house or gate details below.
+                Pin your live spot first, then add your house or gate details below.
               </p>
             </div>
 
@@ -841,8 +847,8 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                   />
                   <span>
                     {locatingGps
-                      ? 'Finding your spot on Google...'
-                      : 'Find My Exact Location with Google'}
+                      ? 'Finding your exact spot...'
+                      : 'Pin My Live Location'}
                   </span>
                 </motion.button>
 
@@ -854,7 +860,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                 >
                   <Search className="w-3.5 h-3.5 text-brand-interactive" />
                   <span>
-                    {isLocationFinderOpen ? 'Hide Google Search' : 'Search Street on Google'}
+                    {isLocationFinderOpen ? 'Hide Street Search' : 'Search Street & Area'}
                   </span>
                 </button>
               </div>
@@ -973,7 +979,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                         <p className="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-500/10 px-3 py-2.5 rounded-xl leading-relaxed">
                           Your indoor/Wi-Fi GPS signal is a little wide (~
                           {Math.round(detectedAccuracyMeters / 100) * 100}m). Double-check the map
-                          below and type your exact street and house number so your specialist arrives
+                          below and type your exact street and house number so your beauty agent arrives
                           at the right gate.
                         </p>
                       )}
@@ -1029,7 +1035,7 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
                   className="w-full px-4 py-3 rounded-xl bg-white dark:bg-[#15131D] border border-[#DDD1EE] dark:border-[#2C2638] text-sm font-medium text-[#191521] dark:text-white placeholder:text-[#968FA6] leading-relaxed resize-y focus:outline-none focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/20"
                 />
                 <p className="text-xs text-[#5E586B] dark:text-[#A8A3B5] leading-relaxed">
-                  Feel free to edit what Google found or add your house number, estate name, gate color, or a nearby landmark. Clear details help your beauty specialist find your doorstep easily and get to you right on time.
+                  Feel free to edit what Google found or add your house number, estate name, gate color, or a nearby landmark. Clear details help your Beauty Agent find your doorstep easily and get to you right on time.
                 </p>
               </div>
             </div>

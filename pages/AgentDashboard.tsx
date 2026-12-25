@@ -103,6 +103,7 @@ import {
   requestAgentWithdrawal,
   unlockBookingRefundOnDecline
 } from '../services/paymentService';
+import { getAgentEarningsNgn } from '../services/platformSettingsService';
 import ConfirmActionModal from '../components/ConfirmActionModal';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import CreateServiceModal from '../components/agent/CreateServiceModal';
@@ -341,7 +342,7 @@ const AgentDashboard: React.FC = () => {
       )
     },
     {
-      text: 'Update your services to attract clients',
+      text: 'Update your services to attract customers',
       trailingNode: (
         <motion.span
           animate={{ rotate: [0, -10, 10, 0], scale: [1, 1.12, 1] }}
@@ -380,6 +381,7 @@ const AgentDashboard: React.FC = () => {
   const [isCreateServiceOpen, setIsCreateServiceOpen] = useState(false);
   const [createdServiceForShare, setCreatedServiceForShare] = useState<Partial<Service> | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [redirectOnShareClose, setRedirectOnShareClose] = useState(false);
   const [editingService, setEditingService] = useState<Service | null>(null);
 
   // Chat Drawer state
@@ -394,15 +396,16 @@ const AgentDashboard: React.FC = () => {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [bookingFilter, setBookingFilter] = useState<'ALL' | BookingStatus>('ALL');
 
-  // Availability state
+  // Availability state (daylight-only safety window: 8:00 AM – 6:00 PM)
   const [availability, setAvailability] = useState<AgentAvailability>({
     days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
     startTime: '08:00 AM',
-    endTime: '07:00 PM',
+    endTime: '06:00 PM',
     bufferMinutes: 30,
     isEmergencyOff: false
   });
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
 
   // Bank security & details state
   const [bankStatus, setBankStatus] = useState<AgentBankSecurityStatus>({
@@ -530,6 +533,11 @@ const AgentDashboard: React.FC = () => {
   // Status transitions
   const handleStatusChange = async (bookingId: string, newStatus: BookingStatus) => {
     const targetBooking = bookings.find(b => b.id === bookingId);
+    // Strict Pay-First enforcement: specialists may only confirm a booking once escrow payment is verified
+    if (newStatus === BookingStatus.CONFIRMED && targetBooking?.paymentStatus !== 'paid') {
+      showSnackbar('Wait for the customer to complete payment before confirming this booking.', 'warning');
+      return;
+    }
     const nowIso = new Date().toISOString();
     const ok = await updateBookingStatus(bookingId, newStatus);
     if (ok) {
@@ -562,7 +570,7 @@ const AgentDashboard: React.FC = () => {
         );
       } else if (wasPaidDecline) {
         showSnackbar(
-          'Booking declined. The client can now get their money back right away.',
+          'Booking declined. The customer can now get their money back right away.',
           'info'
         );
       } else if (newStatus === BookingStatus.CONFIRMED) {
@@ -580,7 +588,7 @@ const AgentDashboard: React.FC = () => {
           status: newStatus,
           customerName: targetBooking.customerName,
           customerPhone: targetBooking.customerPhone,
-          agentName: targetBooking.agentName || currentUser?.name || 'Specialist',
+          agentName: targetBooking.agentName || currentUser?.name || 'Beauty Agent',
           agentPhone: currentUser?.phone,
           serviceName: targetBooking.serviceName,
           date: targetBooking.date,
@@ -593,7 +601,7 @@ const AgentDashboard: React.FC = () => {
           status: newStatus,
           customerId: targetBooking.customerId,
           customerName: targetBooking.customerName,
-          agentName: targetBooking.agentName || currentUser?.name || 'Specialist',
+          agentName: targetBooking.agentName || currentUser?.name || 'Beauty Agent',
           serviceName: targetBooking.serviceName,
           date: targetBooking.date,
           time: targetBooking.time
@@ -676,8 +684,8 @@ const AgentDashboard: React.FC = () => {
       mode,
       notes:
         mode === 'unsafe_arrival'
-          ? 'Specialist flagged an unsafe arrival environment and stepped away.'
-          : 'Specialist declined booking due to safety concerns (zero penalty).',
+          ? 'Beauty Agent flagged an unsafe arrival environment and stepped away.'
+          : 'Beauty Agent declined booking due to safety concerns (zero penalty).',
     });
 
     if (!res.success) {
@@ -725,7 +733,7 @@ const AgentDashboard: React.FC = () => {
         status: BookingStatus.COMPLETED,
         customerId: targetBooking.customerId,
         customerName: targetBooking.customerName,
-        agentName: targetBooking.agentName || currentUser?.name || 'Specialist',
+        agentName: targetBooking.agentName || currentUser?.name || 'Beauty Agent',
         serviceName: targetBooking.serviceName,
         date: targetBooking.date,
         time: targetBooking.time,
@@ -753,6 +761,31 @@ const AgentDashboard: React.FC = () => {
       showSnackbar('Working hours & calendar updated', 'success');
     } else {
       showSnackbar('Failed to save schedule changes', 'error');
+    }
+  };
+
+  // Immediately persist "Pause Today" / "Resume Bookings" toggle to database
+  const handleTogglePauseToday = async () => {
+    if (!agentId || togglingPause) return;
+    const previous = availability;
+    const nextAvail: AgentAvailability = {
+      ...availability,
+      isEmergencyOff: !availability.isEmergencyOff,
+    };
+    setAvailability(nextAvail);
+    setTogglingPause(true);
+    const ok = await updateAgentAvailability(agentId, nextAvail);
+    setTogglingPause(false);
+    if (ok) {
+      showSnackbar(
+        nextAvail.isEmergencyOff
+          ? 'Bookings paused for today. You can resume anytime.'
+          : 'You are back open for bookings today.',
+        nextAvail.isEmergencyOff ? 'info' : 'success'
+      );
+    } else {
+      setAvailability(previous);
+      showSnackbar('Could not update your availability right now. Please try again.', 'error');
     }
   };
 
@@ -819,10 +852,8 @@ const AgentDashboard: React.FC = () => {
 
     for (const b of completedBookings) {
       if (b.paymentStatus !== 'paid') continue;
-      const amtNgn =
-        typeof b.amountPaidKobo === 'number' && b.amountPaidKobo > 0
-          ? Math.round(b.amountPaidKobo / 100)
-          : b.price || 0;
+      // Beauty Agents earn strictly their service fee (never Everything Beauty's platform fee)
+      const amtNgn = getAgentEarningsNgn(b);
 
       if (b.payoutStatus === 'paid' || b.payoutStatus === 'processing') {
         paidOutNgn += amtNgn;
@@ -867,9 +898,45 @@ const AgentDashboard: React.FC = () => {
     }
   };
 
-  const averageRating = services.length > 0
-    ? (services.reduce((sum, s) => sum + (s.rating || 0), 0) / services.length).toFixed(1)
-    : '0.0';
+  const averageRating = useMemo(() => {
+    if (reviews.length > 0) {
+      const sum = reviews.reduce((acc, r) => acc + (Number(r.rating) || 0), 0);
+      return (sum / reviews.length).toFixed(1);
+    }
+    const rated = services.filter((s) => (s.rating || 0) > 0);
+    if (rated.length === 0) return '0.0';
+    return (rated.reduce((sum, s) => sum + (s.rating || 0), 0) / rated.length).toFixed(1);
+  }, [reviews, services]);
+
+  // Real post performance totals across the beauty agent's services (counts only real paid/confirmed/completed bookings)
+  const postStatsSummary = useMemo(() => {
+    const totalViews = services.reduce((sum, s) => sum + Number(analyticsByService[s.id]?.views || 0), 0);
+    const totalLikes = services.reduce((sum, s) => sum + Number(analyticsByService[s.id]?.likes || 0), 0);
+    const totalSaves = services.reduce((sum, s) => sum + Number(analyticsByService[s.id]?.saves || 0), 0);
+    const paidBookings = bookings.filter(
+      (b) =>
+        b.status !== BookingStatus.CANCELLED &&
+        (b.paymentStatus === 'paid' || b.status === BookingStatus.CONFIRMED || b.status === BookingStatus.COMPLETED)
+    ).length;
+
+    const totalHits = totalViews + totalLikes + totalSaves + paidBookings;
+    const milestones = [10, 25, 50, 100, 250, 500, 1000];
+    const nextGoal = milestones.find((m) => totalHits < m) || Math.ceil((totalHits + 250) / 250) * 250;
+    // Endowed baseline progress (24% minimum when they have at least 1 service) so it rewards showing up
+    const rawPct = Math.round((totalHits / nextGoal) * 100);
+    const ringPct = Math.min(96, Math.max(services.length > 0 ? 24 : 12, rawPct));
+
+    const encourager =
+      paidBookings > 0
+        ? `${paidBookings} paid ${paidBookings === 1 ? 'booking' : 'bookings'} from your posts — keep sharing your link.`
+        : totalSaves > 0
+          ? `${totalSaves} ${totalSaves === 1 ? 'customer saved' : 'customers saved'} your work — bookings follow saves fast.`
+          : totalViews + totalLikes > 0
+            ? 'People nearby are noticing your work. One fresh photo keeps the streak alive.'
+            : 'Post a clear photo with 3 hashtags to start bringing nearby customers in.';
+
+    return { totalViews, totalLikes, totalSaves, paidBookings, totalHits, nextGoal, ringPct, encourager };
+  }, [services, analyticsByService, bookings]);
 
   const filteredBookings = bookingFilter === 'ALL'
     ? bookings
@@ -917,7 +984,7 @@ const AgentDashboard: React.FC = () => {
               {currentUser?.avatar ? (
                 <SafeCircleAvatar
                   src={currentUser.avatar}
-                  name={currentUser.name || 'Specialist'}
+                  name={currentUser.name || 'Beauty Agent'}
                   className="w-14 h-14 text-base ring-2 ring-brand-interactive/20 shrink-0"
                 />
               ) : (
@@ -927,11 +994,25 @@ const AgentDashboard: React.FC = () => {
               )}
               <div className="overflow-hidden">
                 <div className="font-bold text-sm sm:text-base leading-tight truncate text-[#1A1A1A] dark:text-white">
-                  {currentUser?.name || 'Specialist'}
+                  {currentUser?.name || 'Beauty Agent'}
                 </div>
-                <div className="flex items-center text-[10px] text-green-500 font-black mt-1">
-                  <ShieldCheck className="w-3 h-3 mr-1 shrink-0" />
-                  <span>{currentUser?.verificationStatus === VerificationStatus.VERIFIED ? 'Verified Pro' : 'Pending Verification'}</span>
+                <div
+                  className={`flex items-center text-[11px] font-bold mt-1 ${
+                    currentUser?.verificationStatus === VerificationStatus.VERIFIED
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : currentUser?.verificationStatus === VerificationStatus.REJECTED
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 mr-1 shrink-0" />
+                  <span>
+                    {currentUser?.verificationStatus === VerificationStatus.VERIFIED
+                      ? 'Verified Beauty Agent'
+                      : currentUser?.verificationStatus === VerificationStatus.REJECTED
+                        ? 'Verification Declined'
+                        : 'Pending Verification'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -1051,7 +1132,7 @@ const AgentDashboard: React.FC = () => {
                 {view === 'services' && 'Your Services'}
                 {view === 'transactions' && 'Transactions'}
                 {view === 'payouts' && 'Payouts & Bank'}
-                {view === 'reviews' && 'Client Reviews'}
+                {view === 'reviews' && 'Customer Reviews'}
                 {view === 'profile' && 'Edit Profile'}
               </h1>
               {view !== 'overview' && (
@@ -1103,7 +1184,7 @@ const AgentDashboard: React.FC = () => {
               transition={{ type: 'spring', stiffness: 520, damping: 24 }}
               onClick={() => setIsSupportOpen(true)}
               className="min-h-[42px] px-4 py-2 rounded-full bg-brand-interactive/10 hover:bg-brand-interactive text-brand-interactive hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Open Specialist Support"
+              title="Open Beauty Agent Support"
             >
               <Headphones className="w-4 h-4" />
               <span>Support</span>
@@ -1207,12 +1288,12 @@ const AgentDashboard: React.FC = () => {
                                 ? 'Safety verification needs an update'
                                 : currentUser?.verificationStatus === VerificationStatus.VERIFIED
                                   ? 'Add your private safety ID & emergency contact'
-                                  : 'Complete your safety verification to go live'}
+                                  : 'Verify your ID & safety details to accept bookings'}
                             </p>
                             <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5 leading-relaxed">
                               {specialistVerification?.status === 'rejected' && specialistVerification.adminNotes
                                 ? specialistVerification.adminNotes
-                                : 'Private Government ID, live selfie, emergency contact, and guarantor keep both you and clients safe.'}
+                                : 'Private Government ID, live selfie, emergency contact, and guarantor keep both you and customers safe.'}
                             </p>
                           </div>
                         </div>
@@ -1289,7 +1370,7 @@ const AgentDashboard: React.FC = () => {
                           )}
                         </p>
                         <p className="text-[11px] text-[#7A7288] dark:text-[#8E89A0] mt-0.5">
-                          {reviews.length === 1 ? '1 client review' : `${reviews.length} client reviews`}
+                          {reviews.length === 1 ? '1 customer review' : `${reviews.length} customer reviews`}
                         </p>
                       </div>
                       <div>
@@ -1312,20 +1393,22 @@ const AgentDashboard: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Quick Action Banner with Warm Golden-Yellow Brand Accent */}
-                    <div className="p-6 sm:p-8 bg-gradient-to-br from-[#32104D] via-[#5B2692] to-[#3A145A] rounded-[2.2rem] text-white shadow-xl relative overflow-hidden">
-                      <div className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-amber-400/20 blur-2xl" />
-                      <div className="relative z-10 max-w-xl">
-                        <p className="text-xs font-bold text-amber-300 mb-1.5">
-                          Keep your momentum going
-                        </p>
-                        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-2">
-                          Grow Your Bookings
-                        </h2>
-                        <p className="text-xs sm:text-sm text-white/85 leading-relaxed mb-6">
-                          Add 3 to 5 hashtags on your services so nearby clients find you faster, keep your hours updated, and check how your posts are performing.
-                        </p>
-                        <div className="flex flex-wrap gap-3">
+                    {/* Quick Action + Rewarding Post Stats Summary Ring (clean 2-column split, zero card-in-card nesting) */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                      <div className="lg:col-span-7 p-6 sm:p-8 bg-gradient-to-br from-[#32104D] via-[#5B2692] to-[#3A145A] rounded-[2.2rem] text-white shadow-xl relative overflow-hidden flex flex-col justify-between">
+                        <div className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-amber-400/20 blur-2xl" />
+                        <div className="relative z-10">
+                          <p className="text-xs font-bold text-amber-300 mb-1.5">
+                            Keep your momentum going
+                          </p>
+                          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-2">
+                            Grow Your Bookings
+                          </h2>
+                          <p className="text-xs sm:text-sm text-white/85 leading-relaxed mb-6 max-w-lg">
+                            Add 3 to 5 hashtags on your services so nearby customers find you faster, keep your hours updated, and check how your posts are performing.
+                          </p>
+                        </div>
+                        <div className="relative z-10 flex flex-wrap gap-3">
                           <motion.button
                             whileTap={{ scale: 0.94 }}
                             transition={{ type: 'spring', stiffness: 520, damping: 24 }}
@@ -1346,6 +1429,114 @@ const AgentDashboard: React.FC = () => {
                           </motion.button>
                         </div>
                       </div>
+
+                      {/* Rewarding Post Performance Summary Card with Animated Progress Ring */}
+                      <motion.button
+                        type="button"
+                        onClick={() => switchView('insights')}
+                        whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+                        transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                        className="lg:col-span-5 text-left p-6 sm:p-7 rounded-[2.2rem] bg-gradient-to-br from-[#F0FDF4] via-white to-[#FEFCE8] dark:from-[#0E1E17] dark:via-[#14171A] dark:to-[#1C1A12] border border-emerald-500/20 dark:border-emerald-400/20 shadow-sm hover:border-emerald-500/40 transition-colors flex flex-col justify-between gap-5 cursor-pointer group"
+                      >
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0 space-y-1">
+                            <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                              Post momentum
+                            </p>
+                            <h3 className="text-lg sm:text-xl font-bold tracking-tight text-[#191521] dark:text-white leading-snug">
+                              Your posts are moving
+                            </h3>
+                            <p className="text-xs text-[#5E586B] dark:text-[#A8A3B5] leading-relaxed">
+                              {postStatsSummary.encourager}
+                            </p>
+                          </div>
+
+                          {/* Animated SVG Progress Ring */}
+                          <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
+                            <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80" aria-hidden="true">
+                              <defs>
+                                <linearGradient id="eb-post-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                  <stop offset="0%" stopColor="#10B981" />
+                                  <stop offset="55%" stopColor="#34D399" />
+                                  <stop offset="100%" stopColor="#F59E0B" />
+                                </linearGradient>
+                              </defs>
+                              <circle
+                                cx="40"
+                                cy="40"
+                                r="32"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="6.5"
+                                className="text-emerald-950/10 dark:text-white/10"
+                              />
+                              <motion.circle
+                                cx="40"
+                                cy="40"
+                                r="32"
+                                fill="none"
+                                stroke="url(#eb-post-ring-grad)"
+                                strokeWidth="6.5"
+                                strokeLinecap="round"
+                                strokeDasharray={2 * Math.PI * 32}
+                                initial={{ strokeDashoffset: 2 * Math.PI * 32 }}
+                                animate={{
+                                  strokeDashoffset:
+                                    2 * Math.PI * 32 * (1 - postStatsSummary.ringPct / 100),
+                                }}
+                                transition={
+                                  prefersReducedMotion
+                                    ? { duration: 0.1 }
+                                    : { type: 'spring', stiffness: 75, damping: 16, delay: 0.1 }
+                                }
+                              />
+                            </svg>
+                            <motion.div
+                              initial={prefersReducedMotion ? false : { scale: 0.72, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={{ type: 'spring', stiffness: 420, damping: 18, delay: 0.18 }}
+                              className="absolute inset-0 flex flex-col items-center justify-center text-center"
+                            >
+                              <span className="text-xl font-black tracking-tight tabular-nums text-[#191521] dark:text-white leading-none">
+                                {postStatsSummary.totalHits}
+                              </span>
+                              <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                                hits
+                              </span>
+                            </motion.div>
+                          </div>
+                        </div>
+
+                        {/* Bare typographic metrics row (no boxed cards inside card) */}
+                        <div className="pt-4 border-t border-emerald-950/10 dark:border-white/10 flex items-end justify-between gap-2">
+                          <div className="grid grid-cols-4 gap-3 flex-1">
+                            {[
+                              { label: 'Views', val: postStatsSummary.totalViews },
+                              { label: 'Likes', val: postStatsSummary.totalLikes },
+                              { label: 'Saves', val: postStatsSummary.totalSaves },
+                              { label: 'Booked', val: postStatsSummary.paidBookings },
+                            ].map((m, i) => (
+                              <div key={m.label}>
+                                <motion.p
+                                  initial={prefersReducedMotion ? false : { y: 6, opacity: 0 }}
+                                  animate={{ y: 0, opacity: 1 }}
+                                  transition={{ type: 'spring', stiffness: 420, damping: 20, delay: 0.12 + i * 0.04 }}
+                                  className="text-base sm:text-lg font-extrabold tabular-nums text-[#191521] dark:text-white leading-none"
+                                >
+                                  {m.val}
+                                </motion.p>
+                                <p className="text-[11px] font-medium text-[#6E657A] dark:text-[#9892A8] mt-1">
+                                  {m.label}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                          <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5 shrink-0">
+                            <span>Insights</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </span>
+                        </div>
+                      </motion.button>
                     </div>
 
                     {/* Upcoming / Recent Bookings — clean hairline rows, zero nested card boxes */}
@@ -1356,7 +1547,7 @@ const AgentDashboard: React.FC = () => {
                             New Requests
                           </h3>
                           <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#A09BAE] mt-0.5">
-                            Clients waiting to hear back from you
+                            Customers waiting to hear back from you
                           </p>
                         </div>
                         {bookings.length > 0 && (
@@ -1374,7 +1565,7 @@ const AgentDashboard: React.FC = () => {
                       </div>
 
                       <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
-                        {bookings.slice(0, 4).map(b => (
+                        {[...pendingBookings, ...confirmedBookings].slice(0, 4).map(b => (
                           <BookingCard
                             key={b.id}
                             booking={b}
@@ -1392,12 +1583,12 @@ const AgentDashboard: React.FC = () => {
                             onOpenSafetySetup={() => setIsKycModalOpen(true)}
                           />
                         ))}
-                        {bookings.length === 0 && (
+                        {pendingBookings.length === 0 && confirmedBookings.length === 0 && (
                           <div className="py-14 text-center text-[#6C757D]">
                             <Calendar className="w-10 h-10 opacity-30 mx-auto mb-3" />
-                            <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">No Requests Yet</h4>
+                            <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">No Active Requests Yet</h4>
                             <p className="text-xs sm:text-sm max-w-sm mx-auto">
-                              As soon as someone books one of your services, it will show up right here.
+                              As soon as someone books and pays for one of your services, it will show up right here.
                             </p>
                           </div>
                         )}
@@ -1587,7 +1778,7 @@ const AgentDashboard: React.FC = () => {
                           No messages yet
                         </h4>
                         <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6E657A] dark:text-[#9892A8] mt-1">
-                          When a client sends you a question or books you, your chat will show up right here.
+                          When a customer sends you a question or books you, your chat will show up right here.
                         </p>
                       </div>
                     )}
@@ -1610,15 +1801,20 @@ const AgentDashboard: React.FC = () => {
 
                       <motion.button
                         type="button"
+                        disabled={togglingPause}
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
                         transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                        onClick={() => setAvailability(prev => ({ ...prev, isEmergencyOff: !prev.isEmergencyOff }))}
-                        className={`min-h-[44px] px-6 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer shrink-0 ${availability.isEmergencyOff
+                        onClick={() => void handleTogglePauseToday()}
+                        className={`min-h-[44px] px-6 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 shrink-0 ${availability.isEmergencyOff
                           ? 'bg-rose-600 hover:bg-rose-700 text-white'
                           : 'bg-brand-surface dark:bg-white/[0.08] text-[#191521] dark:text-white hover:bg-brand-interactive/15'
                           }`}
                       >
-                        {availability.isEmergencyOff ? 'Resume Bookings' : 'Pause Today'}
+                        {togglingPause
+                          ? 'Updating...'
+                          : availability.isEmergencyOff
+                            ? 'Resume Bookings'
+                            : 'Pause Today'}
                       </motion.button>
                     </div>
 
@@ -1657,37 +1853,50 @@ const AgentDashboard: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Operating Hours */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-6 border-t border-[#EFEAF6] dark:border-white/[0.08]">
-                        <div>
-                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-2">
-                            Start Time
-                          </label>
-                          <select
-                            value={availability.startTime}
-                            onChange={(e) => setAvailability(prev => ({ ...prev, startTime: e.target.value }))}
-                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors"
-                          >
-                            {['07:00 AM', '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM'].map(t => (
-                              <option key={t} value={t}>{t}</option>
-                            ))}
-                          </select>
-                        </div>
+                      {/* Operating Hours (Strictly Daylight Safety Window: 8:00 AM – 6:00 PM) */}
+                      <div className="space-y-2.5 pt-6 border-t border-[#EFEAF6] dark:border-white/[0.08]">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                          <div>
+                            <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-2">
+                              Start Time
+                            </label>
+                            <select
+                              value={
+                                ['08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM'].includes(availability.startTime)
+                                  ? availability.startTime
+                                  : '08:00 AM'
+                              }
+                              onChange={(e) => setAvailability(prev => ({ ...prev, startTime: e.target.value }))}
+                              className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors"
+                            >
+                              {['08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM'].map(t => (
+                                <option key={t} value={t}>{t}</option>
+                              ))}
+                            </select>
+                          </div>
 
-                        <div>
-                          <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-2">
-                            Closing Time
-                          </label>
-                          <select
-                            value={availability.endTime}
-                            onChange={(e) => setAvailability(prev => ({ ...prev, endTime: e.target.value }))}
-                            className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors"
-                          >
-                            {['05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM', '09:00 PM', '10:00 PM'].map(t => (
-                              <option key={t} value={t}>{t}</option>
-                            ))}
-                          </select>
+                          <div>
+                            <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-2">
+                              Closing Time
+                            </label>
+                            <select
+                              value={
+                                ['02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM', '06:00 PM'].includes(availability.endTime)
+                                  ? availability.endTime
+                                  : '06:00 PM'
+                              }
+                              onChange={(e) => setAvailability(prev => ({ ...prev, endTime: e.target.value }))}
+                              className="w-full min-h-[46px] px-4 py-3 bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors"
+                            >
+                              {['02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM', '06:00 PM'].map(t => (
+                                <option key={t} value={t}>{t}</option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
+                        <p className="text-xs text-[#6E657A] dark:text-[#9892A8]">
+                          Doorstep appointments run during daylight hours (8:00 AM – 6:00 PM) for safety.
+                        </p>
                       </div>
 
                       {/* Buffer Duration with morphing spring pill */}
@@ -1696,7 +1905,7 @@ const AgentDashboard: React.FC = () => {
                           Break Between Bookings
                         </label>
                         <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mb-3.5">
-                          Give yourself time to travel, clean up, and set up before your next client.
+                          Give yourself time to travel, clean up, and set up before your next customer.
                         </p>
                         <div className="inline-grid grid-cols-4 gap-1 p-1 rounded-full bg-brand-surface dark:bg-white/[0.06] w-full sm:w-auto">
                           {[15, 30, 45, 60].map(mins => {
@@ -1872,6 +2081,7 @@ const AgentDashboard: React.FC = () => {
                                     transition={{ type: 'spring', stiffness: 520, damping: 24 }}
                                     onClick={(e) => {
                                       e.stopPropagation();
+                                      setRedirectOnShareClose(false);
                                       setCreatedServiceForShare(s);
                                       setIsShareModalOpen(true);
                                     }}
@@ -1891,6 +2101,7 @@ const AgentDashboard: React.FC = () => {
                                     metrics={rowMetrics}
                                     onEdit={() => setEditingService(s)}
                                     onShare={() => {
+                                      setRedirectOnShareClose(false);
                                       setCreatedServiceForShare(s);
                                       setIsShareModalOpen(true);
                                     }}
@@ -1906,7 +2117,7 @@ const AgentDashboard: React.FC = () => {
                         <AnimatedServicesEmptyState />
                         <h4 className="font-bold text-lg mb-1 text-[#191521] dark:text-white">No services added yet</h4>
                         <p className="text-xs sm:text-sm mb-6 max-w-sm mx-auto text-[#6E657A] dark:text-[#9892A8]">
-                          Add the services you offer with prices and timing so clients can start booking you.
+                          Add the services you offer with prices and timing so customers can start booking you.
                         </p>
                         <motion.button
                           type="button"
@@ -2101,7 +2312,7 @@ const AgentDashboard: React.FC = () => {
                               How payment protection works
                             </h4>
                             <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed">
-                              Everything Beauty holds every client payment safely in escrow until the service is completed. If a client cancels or you decline a booking, those funds stay held and are refunded fairly according to policy. Once you complete a session, your payout unlocks here 2 hours later so you can withdraw straight to your saved bank account.
+                              Everything Beauty holds every customer payment safely in escrow until the service is completed. If a customer cancels or you decline a booking, those funds stay held and are refunded fairly according to policy. Once you complete a session, your payout unlocks here 2 hours later so you can withdraw straight to your saved bank account.
                             </p>
                           </div>
                         </div>
@@ -2242,10 +2453,10 @@ const AgentDashboard: React.FC = () => {
                   <div className="max-w-3xl space-y-5">
                     <div className="pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
                       <h3 className="text-xl sm:text-2xl font-bold text-[#191521] dark:text-white">
-                        Client Reviews ({reviews.length})
+                        Customer Reviews ({reviews.length})
                       </h3>
                       <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] mt-0.5">
-                        What clients said after their visit
+                        What customers said after their visit
                       </p>
                     </div>
 
@@ -2297,7 +2508,7 @@ const AgentDashboard: React.FC = () => {
                         <AnimatedStarsEmptyState />
                         <h4 className="font-bold text-base sm:text-lg mb-1 text-[#191521] dark:text-white">No reviews yet</h4>
                         <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6E657A] dark:text-[#9892A8]">
-                          Reviews will show up here once clients finish their bookings.
+                          Reviews will show up here once customers finish their bookings.
                         </p>
                       </div>
                     )}
@@ -2312,6 +2523,7 @@ const AgentDashboard: React.FC = () => {
                     analyticsByService={analyticsByService}
                     onEditService={(svc) => setEditingService(svc)}
                     onShareService={(svc) => {
+                      setRedirectOnShareClose(false);
                       setCreatedServiceForShare(svc);
                       setIsShareModalOpen(true);
                     }}
@@ -2339,6 +2551,7 @@ const AgentDashboard: React.FC = () => {
           onClose={() => setIsCreateServiceOpen(false)}
           onSuccess={(newService) => {
             setIsCreateServiceOpen(false);
+            setRedirectOnShareClose(true);
             setCreatedServiceForShare(newService);
             setIsShareModalOpen(true);
             loadData();
@@ -2359,9 +2572,11 @@ const AgentDashboard: React.FC = () => {
           isOpen={isShareModalOpen}
           onClose={() => {
             const newId = createdServiceForShare?.id;
+            const shouldRedirect = redirectOnShareClose;
             setIsShareModalOpen(false);
             setCreatedServiceForShare(null);
-            if (newId) {
+            setRedirectOnShareClose(false);
+            if (shouldRedirect && newId) {
               navigate(`/services?all=true&highlight=${encodeURIComponent(newId)}`);
             }
           }}
@@ -2391,7 +2606,7 @@ const AgentDashboard: React.FC = () => {
             setActiveChatTarget(null);
           }}
           currentUserId={agentId || ''}
-          currentUserName={currentUser?.name || 'Specialist'}
+          currentUserName={currentUser?.name || 'Beauty Agent'}
           currentUserRole="AGENT"
         />
 
@@ -2448,7 +2663,7 @@ const AgentDashboard: React.FC = () => {
           isOpen={isSupportOpen}
           onClose={() => setIsSupportOpen(false)}
           userId={agentId || undefined}
-          userName={currentUser?.name || 'Specialist'}
+          userName={currentUser?.name || 'Beauty Agent'}
           userEmail={currentUser?.email || user?.email || undefined}
           userRole="AGENT"
           bookings={bookings}
@@ -2852,7 +3067,7 @@ const SafeCircleAvatar: React.FC<{
   src?: string | null;
   name?: string;
   className?: string;
-}> = ({ src, name = 'Client', className = 'w-12 h-12 text-sm' }) => {
+}> = ({ src, name = 'Customer', className = 'w-12 h-12 text-sm' }) => {
   const [failed, setFailed] = useState(false);
   const initials = name
     .trim()
@@ -3054,7 +3269,7 @@ const BookingCard: React.FC<{
             </div>
             <div className="text-right shrink-0">
               <div className="text-[15px] sm:text-base font-bold text-[#1A1A1A] dark:text-white tabular-nums">
-                ₦{Number(booking.price || 0).toLocaleString()}
+                ₦{getAgentEarningsNgn(booking).toLocaleString()}
               </div>
               {booking.paymentStatus === 'paid' ? (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
@@ -3240,12 +3455,7 @@ const BookingCard: React.FC<{
             <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 pb-1 inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span>
-                ₦{Number(
-                  typeof booking.amountPaidKobo === 'number' && booking.amountPaidKobo > 0
-                    ? Math.round(booking.amountPaidKobo / 100)
-                    : booking.price || 0
-                ).toLocaleString()}{' '}
-                paid &amp; held for you in escrow
+                ₦{getAgentEarningsNgn(booking).toLocaleString()} paid &amp; held for you in escrow
               </span>
             </p>
           )}
@@ -3265,12 +3475,12 @@ const BookingCard: React.FC<{
                 </motion.button>
               ) : (
                 <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
-                  Waiting for Client Payment
+                  Waiting for Customer Payment
                 </span>
               )
             ) : booking.status === BookingStatus.CONFIRMED ? (
               <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
-                Awaiting Client Payment
+                Awaiting Customer Payment
               </span>
             ) : (
               <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] capitalize pr-2">
@@ -3321,7 +3531,7 @@ const BookingCard: React.FC<{
         question="Are you sure you want to decline this booking?"
         description={
           booking.paymentStatus === 'paid'
-            ? 'The client will be able to get their payment back right away.'
+            ? 'The customer will be able to get their payment back right away.'
             : `${booking.customerName} will be notified that you declined this request.`
         }
         cancelLabel="Go Back"
@@ -3335,7 +3545,7 @@ const BookingCard: React.FC<{
       <ConfirmActionModal
         isOpen={confirmUnsafeDeclineOpen}
         question="Are you sure you want to decline this booking for safety?"
-        description="You will not be penalized. The client receives a full refund and our safety team privately logs your flag."
+        description="You will not be penalized. The customer receives a full refund and our safety team privately logs your flag."
         cancelLabel="Go Back"
         confirmLabel="Yes, Decline Safely"
         tone="danger"

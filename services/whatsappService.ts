@@ -59,16 +59,16 @@ export function buildWhatsAppMessage(
         'EVERYTHING BEAUTY APPOINTMENT ACKNOWLEDGEMENT',
         reference,
         '',
-        `Dear ${data.customerName || 'Client'},`,
-        `Your on-demand appointment request for ${data.serviceName} with specialist ${data.agentName} has been received.`,
+        `Dear ${data.customerName || 'Customer'},`,
+        `Your on-demand appointment request for ${data.serviceName} with beauty agent ${data.agentName} has been received.`,
         '',
         `Date: ${data.date}`,
         `Time: ${data.time}`,
         `Location: ${data.address}`,
         currencyFormatted ? `Total Amount: ${currencyFormatted}` : '',
         '',
-        'Status: PENDING SPECIALIST CONFIRMATION',
-        'You will receive an automatic status alert the moment your specialist confirms the slot.',
+        'Status: PENDING BEAUTY AGENT CONFIRMATION',
+        'You will receive an automatic status alert the moment your beauty agent confirms the slot.',
         '',
         `Secure In-App Chat: ${APP_LIVE_URL}/dashboard`,
         '',
@@ -77,11 +77,11 @@ export function buildWhatsAppMessage(
 
     case 'BOOKING_CREATED_AGENT':
       return [
-        'EVERYTHING BEAUTY SPECIALIST DISPATCH ALERT',
+        'EVERYTHING BEAUTY AGENT DISPATCH ALERT',
         reference,
         '',
-        `Hello ${data.agentName || 'Specialist'},`,
-        `You have a new on-demand service appointment request from ${data.customerName || 'a client'}.`,
+        `Hello ${data.agentName || 'Beauty Agent'},`,
+        `You have a new on-demand service appointment request from ${data.customerName || 'a customer'}.`,
         '',
         `Service: ${data.serviceName}`,
         `Scheduled Date: ${data.date}`,
@@ -89,7 +89,7 @@ export function buildWhatsAppMessage(
         `Service Location: ${data.address}`,
         currencyFormatted ? `Booking Value: ${currencyFormatted}` : '',
         '',
-        'Action Required: Please open your specialist dashboard to review and confirm or reschedule.',
+        'Action Required: Please open your beauty agent dashboard to review and confirm or reschedule.',
         `Dashboard: ${APP_LIVE_URL}/agent/dashboard`,
         '',
         'Everything Beauty Marketplace | Where Beauty Comes to You'
@@ -100,28 +100,28 @@ export function buildWhatsAppMessage(
         'EVERYTHING BEAUTY APPOINTMENT CONFIRMED',
         reference,
         '',
-        `Dear ${data.customerName || 'Client'},`,
-        `Your appointment for ${data.serviceName} has been confirmed by specialist ${data.agentName}.`,
+        `Dear ${data.customerName || 'Customer'},`,
+        `Your appointment for ${data.serviceName} has been confirmed by beauty agent ${data.agentName}.`,
         '',
         `Date: ${data.date}`,
         `Time: ${data.time}`,
         `Address: ${data.address}`,
         '',
-        'Your specialist is scheduled to arrive at your designated address at the appointed time.',
-        `To message your specialist securely, open in-app chat: ${APP_LIVE_URL}/dashboard`,
+        'Your beauty agent is scheduled to arrive at your designated address at the appointed time.',
+        `To message your beauty agent securely, open in-app chat: ${APP_LIVE_URL}/dashboard`,
         '',
         'Direct Support: Reply to this message to reach Everything Beauty Concierge.',
         '',
-        'Everything Beauty Marketplace | Verified Beauty Professionals'
+        'Everything Beauty Marketplace | Verified Beauty Agents'
       ].join('\n');
 
     case 'STATUS_IN_PROGRESS':
       return [
-        'EVERYTHING BEAUTY SPECIALIST STATUS UPDATE',
+        'EVERYTHING BEAUTY AGENT STATUS UPDATE',
         reference,
         '',
-        `Dear ${data.customerName || 'Client'},`,
-        `Specialist ${data.agentName} has updated the appointment status for ${data.serviceName} to: IN PROGRESS / EN ROUTE.`,
+        `Dear ${data.customerName || 'Customer'},`,
+        `Beauty Agent ${data.agentName} has updated the appointment status for ${data.serviceName} to: IN PROGRESS / EN ROUTE.`,
         '',
         `Date: ${data.date}`,
         `Location: ${data.address}`,
@@ -135,11 +135,11 @@ export function buildWhatsAppMessage(
         'EVERYTHING BEAUTY APPOINTMENT COMPLETED',
         reference,
         '',
-        `Dear ${data.customerName || 'Client'},`,
+        `Dear ${data.customerName || 'Customer'},`,
         `Your service session for ${data.serviceName} with ${data.agentName} has been marked as COMPLETED.`,
         '',
         'Thank you for booking through Everything Beauty.',
-        'Please take 30 seconds to rate your specialist and share your verified review:',
+        'Please take 30 seconds to rate your beauty agent and share your verified review:',
         `${APP_LIVE_URL}/dashboard`,
         '',
         `Everything Beauty Marketplace | ${APP_LIVE_URL}`
@@ -153,7 +153,7 @@ export function buildWhatsAppMessage(
         `Notice regarding booking for ${data.serviceName} on ${data.date} at ${data.time}:`,
         'This appointment has been CANCELLED.',
         '',
-        'If this was in error or you wish to reschedule with an alternative verified specialist, please visit:',
+        'If this was in error or you wish to reschedule with an alternative verified beauty agent, please visit:',
         `${APP_LIVE_URL}/services`,
         '',
         'Everything Beauty Support | Official WhatsApp Line'
@@ -164,7 +164,7 @@ export function buildWhatsAppMessage(
         'EVERYTHING BEAUTY 24-HOUR APPOINTMENT REMINDER',
         reference,
         '',
-        `Reminder for ${data.customerName || 'Client'}:`,
+        `Reminder for ${data.customerName || 'Customer'}:`,
         `You have an upcoming appointment for ${data.serviceName} scheduled with ${data.agentName} tomorrow.`,
         '',
         `Date: ${data.date}`,
@@ -186,20 +186,20 @@ export function buildWhatsAppMessage(
         `Time: ${data.time}`,
         `Location: ${data.address}`,
         '',
-        'Please prepare the designated work space for your specialist.',
+        'Please prepare the designated work space for your beauty agent.',
         'Everything Beauty Marketplace'
       ].join('\n');
 
     case 'DIRECT_CHAT':
     default:
       return [
-        'EVERYTHING BEAUTY CLIENT INQUIRY',
+        'EVERYTHING BEAUTY CUSTOMER INQUIRY',
         reference,
         '',
-        `Hello ${data.agentName || 'Specialist'},`,
+        `Hello ${data.agentName || 'Beauty Agent'},`,
         `I am reaching out regarding the ${data.serviceName || 'beauty service'} appointment on ${data.date || 'the scheduled date'}.`,
         '',
-        `From: ${data.senderName || 'Client'}`
+        `From: ${data.senderName || 'Customer'}`
       ].join('\n');
   }
 }

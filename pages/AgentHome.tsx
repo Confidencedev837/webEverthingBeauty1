@@ -23,11 +23,15 @@ import { buildPublicShareUrl } from '../constants';
 import { formatHumanDate, formatHumanTime } from '../services/dateFormatter';
 import {
   getBookingsForUser,
-  getServices,
+  getServicesByAgentId,
   updateBookingStatus,
   getAgentServicesAnalytics,
   ServiceAnalyticsRecord,
 } from '../services/supabaseService';
+import { getAgentEarningsNgn } from '../services/platformSettingsService';
+import { unlockBookingRefundOnDecline } from '../services/paymentService';
+import { dispatchBookingStatusUpdate } from '../services/whatsappService';
+import { sendBookingStatusEmail } from '../services/emailService';
 
 const SPRING_PRESS = { type: 'spring', stiffness: 520, damping: 24 } as const;
 
@@ -39,7 +43,7 @@ interface SafeCircleAvatarProps {
 
 const SafeCircleAvatar: React.FC<SafeCircleAvatarProps> = ({
   src,
-  name = 'Specialist',
+  name = 'Beauty Agent',
   className = 'w-12 h-12 text-sm',
 }) => {
   const [failed, setFailed] = useState(false);
@@ -140,8 +144,11 @@ const AgentHome: React.FC = () => {
   };
 
   const agentId = user?.id;
+  const isVerified = currentUser?.verificationStatus === VerificationStatus.VERIFIED;
   const isPendingVerification =
     currentUser?.verificationStatus === VerificationStatus.PENDING;
+  const isRejectedVerification =
+    currentUser?.verificationStatus === VerificationStatus.REJECTED;
 
   useEffect(() => {
     let active = true;
@@ -154,13 +161,13 @@ const AgentHome: React.FC = () => {
       try {
         const [bookingsRes, servicesRes] = await Promise.all([
           getBookingsForUser(agentId, 'agent'),
-          getServices(),
+          getServicesByAgentId(agentId),
         ]);
 
         if (!active) return;
         if (bookingsRes.data) setBookings(bookingsRes.data);
         if (servicesRes.data) {
-          const ownServices = servicesRes.data.filter((s) => s.agentId === agentId);
+          const ownServices = servicesRes.data;
           setServices(ownServices);
           if (ownServices.length > 0) {
             void getAgentServicesAnalytics(ownServices.map((s) => s.id)).then((stats) => {
@@ -184,20 +191,66 @@ const AgentHome: React.FC = () => {
   }, [agentId, showSnackbar]);
 
   const handleUpdateStatus = async (bookingId: string, newStatus: BookingStatus) => {
+    const targetBooking = bookings.find((b) => b.id === bookingId);
+    if (newStatus === BookingStatus.CONFIRMED && targetBooking?.paymentStatus !== 'paid') {
+      showSnackbar('Wait for customer payment before accepting this booking.', 'info');
+      return;
+    }
+
     setUpdatingId(bookingId);
+    const wasPaidDecline =
+      newStatus === BookingStatus.CANCELLED && targetBooking?.paymentStatus === 'paid';
+
     const ok = await updateBookingStatus(bookingId, newStatus);
     if (ok) {
+      if (wasPaidDecline) {
+        void unlockBookingRefundOnDecline(bookingId);
+      }
       setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: newStatus,
+                paymentStatus: wasPaidDecline ? 'refund_pending' : b.paymentStatus,
+              }
+            : b
+        )
       );
       showSnackbar(
         newStatus === BookingStatus.CONFIRMED
           ? 'Booking confirmed.'
-          : newStatus === BookingStatus.COMPLETED
-            ? 'Marked as done.'
+          : wasPaidDecline
+            ? 'Booking declined. The customer can now claim their full refund right away.'
             : 'Request declined.',
         newStatus === BookingStatus.CANCELLED ? 'info' : 'success'
       );
+
+      if (targetBooking) {
+        dispatchBookingStatusUpdate({
+          bookingId: targetBooking.id,
+          status: newStatus,
+          customerName: targetBooking.customerName,
+          customerPhone: targetBooking.customerPhone,
+          agentName: targetBooking.agentName || currentUser?.name || 'Beauty Agent',
+          agentPhone: currentUser?.phone,
+          serviceName: targetBooking.serviceName,
+          date: targetBooking.date,
+          time: targetBooking.time,
+          address: targetBooking.address,
+        }).catch(() => {});
+
+        void sendBookingStatusEmail({
+          bookingId: targetBooking.id,
+          status: newStatus,
+          customerId: targetBooking.customerId,
+          customerName: targetBooking.customerName,
+          agentName: targetBooking.agentName || currentUser?.name || 'Beauty Agent',
+          serviceName: targetBooking.serviceName,
+          date: targetBooking.date,
+          time: targetBooking.time,
+        });
+      }
     } else {
       showSnackbar('Could not update that booking right now. Please try again.', 'error');
     }
@@ -206,9 +259,11 @@ const AgentHome: React.FC = () => {
   };
 
   const metrics = useMemo(() => {
-    const completed = bookings.filter((b) => b.status === BookingStatus.COMPLETED);
+    const completedPaid = bookings.filter(
+      (b) => b.status === BookingStatus.COMPLETED && b.paymentStatus === 'paid'
+    );
     const pending = bookings.filter((b) => b.status === BookingStatus.PENDING);
-    const totalEarnings = completed.reduce((acc, curr) => acc + (curr.price || 0), 0);
+    const totalEarnings = completedPaid.reduce((acc, curr) => acc + getAgentEarningsNgn(curr), 0);
 
     const ratedServices = services.filter((s) => Number(s.rating || 0) > 0);
     const avgRating =
@@ -249,8 +304,8 @@ const AgentHome: React.FC = () => {
   };
 
   const displayName =
-    currentUser?.name || profile?.full_name || user?.user_metadata?.name || 'Specialist';
-  const specialtyText = profile?.specialization || 'Beauty Specialist';
+    currentUser?.name || profile?.full_name || user?.user_metadata?.name || 'Beauty Agent';
+  const specialtyText = profile?.specialization || 'Beauty Agent';
   const locationText = profile?.location || 'Nigeria';
 
   return (
@@ -265,9 +320,9 @@ const AgentHome: React.FC = () => {
                 name={displayName}
                 className="w-16 h-16 sm:w-20 sm:h-20 text-lg sm:text-xl ring-2 ring-brand-interactive/20"
               />
-              {!isPendingVerification && (
+              {isVerified && (
                 <span
-                  aria-label="Verified specialist"
+                  aria-label="Verified beauty agent"
                   className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-brand-interactive text-white flex items-center justify-center ring-2 ring-brand-background dark:ring-[#0D0D0D]"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
@@ -339,6 +394,28 @@ const AgentHome: React.FC = () => {
               <p className="leading-relaxed">
                 Your profile is waiting for review. You can keep adding services and updating your photos while we check your details.
               </p>
+            </motion.div>
+          )}
+
+          {isRejectedVerification && (
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              className="flex items-start justify-between gap-3 border-l-2 border-rose-500 pl-4 py-1 text-xs sm:text-sm text-[#4B4457] dark:text-[#CFC9DB]"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  Your safety verification needs an update before your profile goes live. Open your dashboard to resubmit clear ID and selfie photos.
+                </p>
+              </div>
+              <Link
+                to="/agent/dashboard"
+                className="shrink-0 font-bold text-rose-600 dark:text-rose-400 hover:underline"
+              >
+                Review
+              </Link>
             </motion.div>
           )}
         </section>
@@ -512,16 +589,22 @@ const AgentHome: React.FC = () => {
                                   </div>
                                   <div className="text-right shrink-0">
                                     <div className="text-[15px] sm:text-base font-bold tabular-nums text-[#191521] dark:text-white">
-                                      ₦{Number(booking.price || 0).toLocaleString()}
+                                      ₦{getAgentEarningsNgn(booking).toLocaleString()}
                                     </div>
                                     <span
                                       className={`text-[11px] font-semibold ${
                                         isConfirmed
                                           ? 'text-emerald-600 dark:text-emerald-400'
-                                          : 'text-amber-600 dark:text-amber-400'
+                                          : booking.paymentStatus === 'paid'
+                                            ? 'text-emerald-600 dark:text-emerald-400'
+                                            : 'text-amber-600 dark:text-amber-400'
                                       }`}
                                     >
-                                      {isConfirmed ? 'Confirmed' : 'Waiting'}
+                                      {isConfirmed
+                                        ? 'Confirmed'
+                                        : booking.paymentStatus === 'paid'
+                                          ? 'Paid · Waiting'
+                                          : 'Awaiting payment'}
                                     </span>
                                   </div>
                                 </div>
@@ -565,31 +648,31 @@ const AgentHome: React.FC = () => {
                             <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
                               <div className="flex items-center gap-2.5">
                                 {isPending ? (
-                                  <motion.button
-                                    type="button"
-                                    disabled={isUpdating}
-                                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
-                                    transition={SPRING_PRESS}
-                                    onClick={() =>
-                                      void handleUpdateStatus(booking.id, BookingStatus.CONFIRMED)
-                                    }
-                                    className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
-                                  >
-                                    {isUpdating ? 'Accepting...' : 'Accept'}
-                                  </motion.button>
+                                  booking.paymentStatus === 'paid' ? (
+                                    <motion.button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                                      transition={SPRING_PRESS}
+                                      onClick={() =>
+                                        void handleUpdateStatus(booking.id, BookingStatus.CONFIRMED)
+                                      }
+                                      className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                                    >
+                                      {isUpdating ? 'Accepting...' : 'Accept'}
+                                    </motion.button>
+                                  ) : (
+                                    <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 font-bold text-xs inline-flex items-center justify-center">
+                                      Awaiting Customer Payment
+                                    </span>
+                                  )
                                 ) : (
-                                  <motion.button
-                                    type="button"
-                                    disabled={isUpdating}
-                                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
-                                    transition={SPRING_PRESS}
-                                    onClick={() =>
-                                      void handleUpdateStatus(booking.id, BookingStatus.COMPLETED)
-                                    }
-                                    className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                                  <Link
+                                    to="/agent/dashboard?tab=bookings"
+                                    className="flex-1 sm:flex-none min-h-[44px] px-6 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center transition-colors"
                                   >
-                                    {isUpdating ? 'Saving...' : 'Mark as Done'}
-                                  </motion.button>
+                                    Enter Completion Code
+                                  </Link>
                                 )}
 
                                 <Link
@@ -756,7 +839,7 @@ const AgentHome: React.FC = () => {
                         No services added yet
                       </h3>
                       <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] max-w-sm mx-auto mt-1 mb-5">
-                        Add your first service with clear photos and pricing so clients can book you.
+                        Add your first service with clear photos and pricing so customers can book you.
                       </p>
                       <Link
                         to="/agent/create-service"
@@ -780,7 +863,7 @@ const AgentHome: React.FC = () => {
         question="Are you sure you want to decline this booking?"
         description={
           bookingPendingDecline?.paymentStatus === 'paid'
-            ? 'The client will be able to get their payment back right away.'
+            ? 'The customer will be able to get their payment back right away.'
             : bookingPendingDecline
               ? `${bookingPendingDecline.customerName} will be notified that you declined this request.`
               : undefined

@@ -261,7 +261,7 @@ const RateVisitSheet: React.FC<RateVisitSheetProps> = ({
                 htmlFor="rate-visit-comment"
                 className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
               >
-                Share a note for other clients (optional)
+                Share a note for other customers (optional)
               </label>
               <textarea
                 id="rate-visit-comment"

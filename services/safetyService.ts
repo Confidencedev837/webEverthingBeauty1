@@ -98,17 +98,268 @@ export async function saveProfileSafetyInfo(
   return { success: true };
 }
 
+const MAX_KYC_BYTES = 8 * 1024 * 1024; // 8 MB
+const MIN_KYC_IMAGE_DIMENSION = 240;
+
+export interface KycFileValidationResult {
+  valid: boolean;
+  error?: string;
+  fingerprint?: string;
+  width?: number;
+  height?: number;
+  sizeBytes?: number;
+}
+
+/**
+ * Inspects file magic bytes, size, and real decoded dimensions so broken files,
+ * non-images, or tiny screenshots are caught before uploading to private storage.
+ */
+export async function validateKycImageFile(file: File): Promise<KycFileValidationResult> {
+  if (!file) {
+    return { valid: false, error: 'Please choose a photo first.' };
+  }
+  if (file.size === 0) {
+    return { valid: false, error: 'That file appears to be empty. Please choose a clear photo.' };
+  }
+  if (file.size > MAX_KYC_BYTES) {
+    return {
+      valid: false,
+      error: 'Photo is larger than 8 MB. Please pick a smaller JPG or PNG image.',
+    };
+  }
+
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch {
+    return { valid: false, error: 'Could not read that file. Please select a different photo.' };
+  }
+
+  // Verify actual image header magic bytes (JPEG, PNG, WebP) instead of trusting filename extension
+  const bytes = new Uint8Array(buffer.slice(0, 16));
+  const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isPng =
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a;
+  const isWebp =
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50;
+
+  if (!isJpeg && !isPng && !isWebp) {
+    return {
+      valid: false,
+      error: 'Please upload a real JPG, PNG, or WebP photo (screenshots or camera photos work best).',
+    };
+  }
+
+  // Verify the image decodes cleanly and has enough resolution for manual ID/face inspection
+  const dimensions = await new Promise<{ width: number; height: number } | null>((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const result = { width: img.naturalWidth, height: img.naturalHeight };
+      URL.revokeObjectURL(objectUrl);
+      resolve(result);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+
+  if (!dimensions) {
+    return {
+      valid: false,
+      error: 'We could not preview that image. Please take a fresh photo and try again.',
+    };
+  }
+
+  if (
+    Math.min(dimensions.width, dimensions.height) < MIN_KYC_IMAGE_DIMENSION ||
+    Math.max(dimensions.width, dimensions.height) < 320
+  ) {
+    return {
+      valid: false,
+      error: 'That photo is too small or blurry to verify. Please take a clearer close-up photo.',
+    };
+  }
+
+  // Content fingerprint so we can block uploading the exact same photo for both ID and Live Selfie
+  let fingerprint = `${file.size}:${dimensions.width}x${dimensions.height}:${file.lastModified}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      fingerprint = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Fall back to metadata fingerprint on non-secure origins
+    }
+  }
+
+  return {
+    valid: true,
+    fingerprint,
+    width: dimensions.width,
+    height: dimensions.height,
+    sizeBytes: file.size,
+  };
+}
+
+export interface KycAiCheckResult {
+  approved: boolean;
+  status: string;
+  detectedSubject?: string;
+  matchedIdType?: SpecialistIdType | null;
+  faceMatch?: 'match' | 'mismatch' | 'not_applicable' | 'unclear';
+  badgeLabel?: string;
+  reason: string;
+}
+
+/**
+ * Downscales an image in memory (max 1024px, JPEG 0.82) for fast pre-upload
+ * vision verification. Keeps mobile uploads tiny (~120 KB) without touching storage.
+ */
+export async function compressImageForKycCheck(
+  file: File
+): Promise<{ base64: string; mimeType: string } | null> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 1024;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const width = Math.max(1, Math.round(img.naturalWidth * scale));
+        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const base64 = dataUrl.split(',')[1] || '';
+        URL.revokeObjectURL(objectUrl);
+        resolve(base64 ? { base64, mimeType: 'image/jpeg' } : null);
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Runs server-side AI vision inspection BEFORE any byte is uploaded to Supabase Storage.
+ * Rejects non-IDs (hotel rooms, pets, random selfies, blurry pics) and fake selfies so
+ * junk photos never fill up `kyc_documents`.
+ */
+export async function verifyKycPhotoBeforeUpload(params: {
+  kind: 'id_document' | 'live_selfie';
+  idType?: SpecialistIdType;
+  imageBase64: string;
+  mimeType: string;
+  referenceIdBase64?: string;
+  referenceIdMimeType?: string;
+}): Promise<KycAiCheckResult> {
+  try {
+    const { data, error } = await supabase.functions.invoke<KycAiCheckResult>('verify-kyc-photo', {
+      body: params,
+    });
+
+    if (error) {
+      return {
+        approved: false,
+        status: 'network_error',
+        reason: humanizeError(
+          error,
+          'Could not verify that photo right now. Please check your connection and try again.'
+        ),
+      };
+    }
+
+    if (!data) {
+      return {
+        approved: false,
+        status: 'empty_response',
+        reason: 'Could not verify that photo right now. Please try again.',
+      };
+    }
+
+    return {
+      approved: data.approved === true,
+      status: data.status || (data.approved ? 'approved' : 'rejected'),
+      detectedSubject: data.detectedSubject,
+      matchedIdType: data.matchedIdType ?? null,
+      faceMatch: data.faceMatch,
+      badgeLabel: data.badgeLabel,
+      reason:
+        data.reason ||
+        (data.approved
+          ? 'Photo verified and ready.'
+          : 'This photo could not be verified. Please upload a clearer matching photo.'),
+    };
+  } catch (err) {
+    return {
+      approved: false,
+      status: 'network_error',
+      reason: humanizeError(
+        err,
+        'Could not verify that photo right now. Please check your connection and try again.'
+      ),
+    };
+  }
+}
+
+/** Deletes a previously replaced private KYC file so storage never piles up during retries or testing. */
+export async function deletePrivateKycDocument(path?: string | null): Promise<void> {
+  if (!path) return;
+  try {
+    await supabase.storage.from('kyc_documents').remove([path]);
+  } catch {
+    // Best-effort cleanup; ignore if file was already removed
+  }
+}
+
 /**
  * Uploads a private specialist ID or live selfie directly into the private `kyc_documents` bucket.
  * Never returns a public URL—stores only the storage path so only owner & admins get temporary signed URLs.
+ * Automatically cleans up `previousPath` on replacement so storage never accumulates orphan files.
  */
 export async function uploadPrivateKycDocument(
   userId: string,
   file: File,
-  kind: 'id_document' | 'live_selfie'
+  kind: 'id_document' | 'live_selfie',
+  previousPath?: string | null
 ): Promise<{ path?: string; error?: string }> {
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const safeExt = ['jpg', 'jpeg', 'png', 'webp', 'pdf'].includes(ext) ? ext : 'jpg';
+  const safeExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
   const filePath = `${userId}/${kind}_${Date.now()}.${safeExt}`;
 
   const { error } = await supabase.storage.from('kyc_documents').upload(filePath, file, {
@@ -121,6 +372,10 @@ export async function uploadPrivateKycDocument(
     return {
       error: humanizeError(error, 'Could not upload your verification photo right now. Please try again.'),
     };
+  }
+
+  if (previousPath && previousPath !== filePath) {
+    void deletePrivateKycDocument(previousPath);
   }
 
   return { path: filePath };

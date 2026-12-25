@@ -129,7 +129,7 @@ const NotFound: React.FC = () => {
         </h1>
 
         <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] max-w-md mx-auto mb-10 leading-relaxed font-medium">
-          The doorstep service or specialist page you are looking for has been styled, relocated, or does not exist.
+          The doorstep service or beauty agent page you are looking for has been styled, relocated, or does not exist.
         </p>
 
         {/* Action Buttons */}
@@ -162,9 +162,9 @@ const NotFound: React.FC = () => {
         {/* Quick footer breadcrumb */}
         <div className="mt-12 pt-8 border-t border-[#E9ECEF]/70 dark:border-[#222]">
           <p className="text-xs text-[#6C757D] dark:text-[#888]">
-            Looking for verified specialists?{' '}
+            Looking for verified beauty agents?{' '}
             <Link to={agentsPath} className="text-[#1A1A1A] dark:text-white font-bold underline hover:opacity-80 transition-opacity">
-              Browse Specialists Directory
+              Browse Beauty Agents Directory
             </Link>
           </p>
         </div>

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { ThemeMode } from './types';
+import { initGlobalMorphOriginTracker } from './components/motion/iosMorph';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import Auth from './pages/Auth';
@@ -89,7 +90,7 @@ const RouteTitleManager: React.FC = () => {
     } else if (cleanPath.startsWith('/book/') || cleanPath.startsWith('/booking/')) {
       title = 'Book an Appointment — Everything Beauty';
     } else if (cleanPath === '/agents') {
-      title = 'Verified Specialists — Everything Beauty';
+      title = 'Verified Beauty Agents — Everything Beauty';
     } else if (cleanPath === '/dashboard' || cleanPath === '/customer/dashboard') {
       const dashMap: Record<string, string> = {
         messages: 'Messages',
@@ -115,10 +116,10 @@ const RouteTitleManager: React.FC = () => {
         services: 'Your Services',
         transactions: 'Transactions',
         payouts: 'Payouts & Bank',
-        reviews: 'Client Reviews',
+        reviews: 'Customer Reviews',
         profile: 'Edit Studio Profile',
       };
-      title = `${agentMap[tab] || 'Specialist Studio'} — Everything Beauty`;
+      title = `${agentMap[tab] || 'Beauty Agent Studio'} — Everything Beauty`;
     } else if (cleanPath === '/agent/create-service' || cleanPath === '/create-service') {
       title = 'Add a Service — Everything Beauty';
     } else if (cleanPath === '/admin/dashboard') {
@@ -126,7 +127,7 @@ const RouteTitleManager: React.FC = () => {
         alerts: 'Alerts · Admin Operations',
         support: 'Support Desk · Admin Operations',
         verification: 'Verification · Admin Operations',
-        users: 'Specialists · Admin Operations',
+        users: 'Beauty Agents · Admin Operations',
         audit: 'Chat Audit · Admin Operations',
         broadcast: 'Email Broadcast · Admin Operations',
       };
@@ -146,11 +147,11 @@ const RouteTitleManager: React.FC = () => {
     } else if (cleanPath === '/privacy') {
       title = 'Privacy Policy — Everything Beauty';
     } else if (cleanPath === '/partner-agreement') {
-      title = 'Specialist Agreement — Everything Beauty';
+      title = 'Beauty Agent Agreement — Everything Beauty';
     } else if (cleanPath === '/reset-password') {
       title = 'Reset Password — Everything Beauty';
     } else if (cleanPath.startsWith('/agent/') || cleanPath.startsWith('/agents/') || /^\/[^/]+$/.test(cleanPath)) {
-      title = 'Specialist Profile — Everything Beauty';
+      title = 'Beauty Agent Profile — Everything Beauty';
     }
 
     document.title = title;
@@ -159,7 +160,47 @@ const RouteTitleManager: React.FC = () => {
   return null;
 };
 
+const AppRoutes: React.FC = () => (
+  <Routes>
+    <Route path="/" element={<Home />} />
+    <Route path="/auth" element={<Auth />} />
+    <Route path="/onboarding" element={<Navigate to="/auth?preview=onboarding" replace />} />
+    <Route path="/services" element={<Services />} />
+    <Route path="/agents" element={<Agents />} />
+    <Route path="/services/:id" element={<ServiceDetail />} />
+    <Route path="/book/:id" element={<Booking />} />
+    <Route path="/booking/:id" element={<Booking />} />
+    <Route path="/agent/:id" element={<AgentProfile />} />
+    <Route path="/agents/:id" element={<AgentProfile />} />
+    <Route path="/about" element={<About />} />
+    <Route path="/how-it-works" element={<HowItWorks />} />
+    <Route path="/faq" element={<FAQ />} />
+    <Route path="/contact" element={<Contact />} />
+    <Route path="/terms" element={<Legal />} />
+    <Route path="/privacy" element={<Legal />} />
+    <Route path="/partner-agreement" element={<Legal />} />
+
+    {/* New Dashboard & Service Creation Routes */}
+    <Route path="/dashboard" element={<CustomerDashboard />} />
+    <Route path="/customer/dashboard" element={<Navigate to="/dashboard" replace />} />
+    <Route path="/customer/profile" element={<CustomerProfile />} />
+    <Route path="/agent/dashboard" element={<AgentDashboard />} />
+    <Route path="/agent/create-service" element={<CreateService />} />
+    <Route path="/create-service" element={<CreateService />} />
+    <Route path="/admin/dashboard" element={<AdminDashboard />} />
+    <Route path="/admin/login" element={<Auth />} />
+    <Route path="/reset-password" element={<ResetPassword />} />
+    {/* Direct root specialist handle (e.g. /lashmagicbykim) — NO /artists/ prefix */}
+    <Route path="/:id" element={<AgentProfile />} />
+    <Route path="*" element={<NotFound />} />
+  </Routes>
+);
+
 const App: React.FC = () => {
+  useEffect(() => {
+    return initGlobalMorphOriginTracker();
+  }, []);
+
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('theme-mode');
     return (saved as ThemeMode) || ThemeMode.SYSTEM;
@@ -256,135 +297,103 @@ const App: React.FC = () => {
               <Navbar themeMode={themeMode} toggleTheme={toggleTheme} />
               <main>
                 <ErrorBoundary>
-                  <Routes>
-                    <Route path="/" element={<Home />} />
-                    <Route path="/auth" element={<Auth />} />
-                    <Route path="/onboarding" element={<Navigate to="/auth?preview=onboarding" replace />} />
-                    <Route path="/services" element={<Services />} />
-                    <Route path="/agents" element={<Agents />} />
-                    <Route path="/services/:id" element={<ServiceDetail />} />
-                    <Route path="/book/:id" element={<Booking />} />
-                    <Route path="/booking/:id" element={<Booking />} />
-                    <Route path="/agent/:id" element={<AgentProfile />} />
-                    <Route path="/agents/:id" element={<AgentProfile />} />
-                    <Route path="/about" element={<About />} />
-                    <Route path="/how-it-works" element={<HowItWorks />} />
-                    <Route path="/faq" element={<FAQ />} />
-                    <Route path="/contact" element={<Contact />} />
-                    <Route path="/terms" element={<Legal />} />
-                    <Route path="/privacy" element={<Legal />} />
-                    <Route path="/partner-agreement" element={<Legal />} />
-
-                    {/* New Dashboard & Service Creation Routes */}
-                    <Route path="/dashboard" element={<CustomerDashboard />} />
-                    <Route path="/customer/dashboard" element={<Navigate to="/dashboard" replace />} />
-                    <Route path="/customer/profile" element={<CustomerProfile />} />
-                    <Route path="/agent/dashboard" element={<AgentDashboard />} />
-                    <Route path="/agent/create-service" element={<CreateService />} />
-                    <Route path="/create-service" element={<CreateService />} />
-                    <Route path="/admin/dashboard" element={<AdminDashboard />} />
-                    <Route path="/admin/login" element={<Auth />} />
-                    <Route path="/reset-password" element={<ResetPassword />} />
-                    {/* Direct root specialist handle (e.g. /lashmagicbykim) — NO /artists/ prefix */}
-                    <Route path="/:id" element={<AgentProfile />} />
-                    <Route path="*" element={<NotFound />} />
-                  </Routes>
+                  <AppRoutes />
                 </ErrorBoundary>
               </main>
 
               <FooterGate>
-              <footer className="py-12 sm:py-16 md:py-20 lg:py-24 bg-brand-surface dark:bg-[#111] border-t border-[#E9ECEF] dark:border-[#2D2D2D] relative z-30">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                  {/* Main Footer Flex Container */}
-                  <div className="flex flex-wrap gap-8 sm:gap-10 md:gap-12 lg:gap-16 mb-12 sm:mb-16 md:mb-20">
+                <footer className="py-12 sm:py-16 md:py-20 lg:py-24 bg-brand-surface dark:bg-[#111] border-t border-[#E9ECEF] dark:border-[#2D2D2D] relative z-30">
+                  <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* Main Footer Flex Container */}
+                    <div className="flex flex-wrap gap-8 sm:gap-10 md:gap-12 lg:gap-16 mb-12 sm:mb-16 md:mb-20">
 
-                    {/* Brand Section - Takes full width on mobile, half on tablet, auto on desktop */}
-                    <div className="w-full sm:w-[calc(50%-1.25rem)] lg:w-auto lg:flex-[2]">
-                      <div className="flex items-center space-x-2 sm:space-x-3 mb-6 sm:mb-8 md:mb-10">
-                        <div className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-lg sm:rounded-xl md:rounded-[1.25rem] flex items-center justify-center shadow-xl sm:shadow-2xl overflow-hidden">
-                          <img src="/logo.jpg" alt="Everything Beauty Logo" className="w-full h-full object-cover" />
+                      {/* Brand Section - Takes full width on mobile, half on tablet, auto on desktop */}
+                      <div className="w-full sm:w-[calc(50%-1.25rem)] lg:w-auto lg:flex-[2]">
+                        <div className="flex items-center space-x-2 sm:space-x-3 mb-6 sm:mb-8 md:mb-10">
+                          <div className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-lg sm:rounded-xl md:rounded-[1.25rem] flex items-center justify-center shadow-xl sm:shadow-2xl overflow-hidden">
+                            <img src="/logo.jpg" alt="Everything Beauty Logo" className="w-full h-full object-cover" />
+                          </div>
+                          <span className="text-2xl sm:text-3xl md:text-4xl font-serif font-black tracking-tighter">Everything Beauty</span>
                         </div>
-                        <span className="text-2xl sm:text-3xl md:text-4xl font-serif font-black tracking-tighter">Everything Beauty</span>
-                      </div>
-                      <p className="text-[#6C757D] dark:text-[#B0B0B0] max-w-sm mb-8 sm:mb-10 md:mb-12 leading-relaxed text-sm sm:text-base md:text-lg lg:text-xl font-medium">
-                        Defining the future of on-demand beauty services. Verified professionals, premium results, total convenience.
-                      </p>
-                      <div className="flex space-x-4 sm:space-x-5 md:space-x-6">
-                        <a
-                          href="https://www.instagram.com/everythingbeauty628/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label="Everything Beauty on Instagram"
-                        >
-                          <InstagramIcon />
-                        </a>
-                        <a
-                          href="https://www.tiktok.com/@everythingbeauty.app"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label="Everything Beauty on TikTok"
-                        >
-                          <TikTokIcon />
-                        </a>
-                        <TwitterIcon />
-                        <LinkedInIcon />
-                        <FacebookIcon />
-                      </div>
-                      {!detectIsStandalone() && (
-                        <div className="mt-6">
-                          <button
-                            type="button"
-                            onClick={openInstallAppSheet}
-                            className="min-h-[42px] px-4 py-2 rounded-full bg-brand-interactive/10 dark:bg-white/[0.07] hover:bg-brand-interactive text-brand-primary dark:text-white hover:text-white border border-brand-interactive/20 dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+                        <p className="text-[#6C757D] dark:text-[#B0B0B0] max-w-sm mb-8 sm:mb-10 md:mb-12 leading-relaxed text-sm sm:text-base md:text-lg lg:text-xl font-medium">
+                          Defining the future of on-demand beauty services. Verified Beauty Agents, premium results, total convenience.
+                        </p>
+                        <div className="flex space-x-4 sm:space-x-5 md:space-x-6">
+                          <a
+                            href="https://www.instagram.com/everythingbeauty628/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="Everything Beauty on Instagram"
                           >
-                            <Download className="w-4 h-4 shrink-0" />
-                            <span>Install App</span>
-                          </button>
+                            <InstagramIcon />
+                          </a>
+                          <a
+                            href="https://www.tiktok.com/@everythingbeauty.app"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="Everything Beauty on TikTok"
+                          >
+                            <TikTokIcon />
+                          </a>
+                          <TwitterIcon />
+                          <LinkedInIcon />
+                          <FacebookIcon />
                         </div>
-                      )}
+                        {!detectIsStandalone() && (
+                          <div className="mt-6">
+                            <button
+                              type="button"
+                              onClick={openInstallAppSheet}
+                              className="min-h-[42px] px-4 py-2 rounded-full bg-brand-interactive/10 dark:bg-white/[0.07] hover:bg-brand-interactive text-brand-primary dark:text-white hover:text-white border border-brand-interactive/20 dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+                            >
+                              <Download className="w-4 h-4 shrink-0" />
+                              <span>Install App</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Platform Links */}
+                      <div className="w-[calc(50%-1rem)] sm:w-[calc(33.333%-1rem)] lg:w-auto lg:flex-1">
+                        <h4 className="font-black mb-4 sm:mb-6 md:mb-8 lg:mb-10 tracking-[0.1em] sm:tracking-[0.15em] text-sm sm:text-base text-brand-interactive">Platform</h4>
+                        <ul className="space-y-3 sm:space-y-4 md:space-y-5 lg:space-y-6 text-[#6C757D] dark:text-[#B0B0B0] font-bold text-xs sm:text-sm">
+                          <li><Link to="/" className="hover:text-brand-interactive transition-all flex items-center">Home</Link></li>
+                          <li><Link to="/services" className="hover:text-brand-interactive transition-all flex items-center">Services</Link></li>
+                          <li><Link to="/agents" className="hover:text-brand-interactive transition-all flex items-center">Agents</Link></li>
+                          <li><Link to="/about" className="hover:text-brand-interactive transition-all flex items-center">Founders</Link></li>
+                          <li><Link to="/contact" className="hover:text-brand-interactive transition-all flex items-center">Contact</Link></li>
+                        </ul>
+                      </div>
+
+                      {/* Support Links */}
+                      <div className="w-[calc(50%-1rem)] sm:w-[calc(33.333%-1rem)] lg:w-auto lg:flex-1">
+                        <h4 className="font-black mb-4 sm:mb-6 md:mb-8 lg:mb-10 tracking-[0.1em] sm:tracking-[0.15em] text-sm sm:text-base text-brand-interactive">Support</h4>
+                        <ul className="space-y-3 sm:space-y-4 md:space-y-5 lg:space-y-6 text-[#6C757D] dark:text-[#B0B0B0] font-bold text-xs sm:text-sm">
+                          <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Help Center</Link></li>
+                          <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Safety Center</Link></li>
+                          <li><Link to="/auth" className="hover:text-brand-interactive transition-all">Agent FAQ</Link></li>
+                          <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Accessibility</Link></li>
+                        </ul>
+                      </div>
+
+                      {/* Legal Links */}
+                      <div className="w-[calc(50%-1rem)] sm:w-[calc(33.333%-1rem)] lg:w-auto lg:flex-1">
+                        <h4 className="font-black mb-4 sm:mb-6 md:mb-8 lg:mb-10 tracking-[0.1em] sm:tracking-[0.15em] text-sm sm:text-base text-brand-interactive">Legal Hub</h4>
+                        <ul className="space-y-3 sm:space-y-4 md:space-y-5 lg:space-y-6 text-[#6C757D] dark:text-[#B0B0B0] font-bold text-xs sm:text-sm">
+                          <li><Link to="/terms" className="hover:text-brand-interactive transition-all">Terms of Service</Link></li>
+                          <li><Link to="/privacy" className="hover:text-brand-interactive transition-all">Privacy Policy</Link></li>
+                          <li><Link to="/partner-agreement" className="hover:text-brand-interactive transition-all">Partner Agreement</Link></li>
+                          <li><Link to="/terms" className="hover:text-brand-interactive transition-all">Cookie Policy</Link></li>
+                        </ul>
+                      </div>
                     </div>
 
-                    {/* Platform Links */}
-                    <div className="w-[calc(50%-1rem)] sm:w-[calc(33.333%-1rem)] lg:w-auto lg:flex-1">
-                      <h4 className="font-black mb-4 sm:mb-6 md:mb-8 lg:mb-10 tracking-[0.1em] sm:tracking-[0.15em] text-sm sm:text-base text-brand-interactive">Platform</h4>
-                      <ul className="space-y-3 sm:space-y-4 md:space-y-5 lg:space-y-6 text-[#6C757D] dark:text-[#B0B0B0] font-bold text-xs sm:text-sm">
-                        <li><Link to="/" className="hover:text-brand-interactive transition-all flex items-center">Home</Link></li>
-                        <li><Link to="/services" className="hover:text-brand-interactive transition-all flex items-center">Services</Link></li>
-                        <li><Link to="/agents" className="hover:text-brand-interactive transition-all flex items-center">Agents</Link></li>
-                        <li><Link to="/about" className="hover:text-brand-interactive transition-all flex items-center">Founders</Link></li>
-                        <li><Link to="/contact" className="hover:text-brand-interactive transition-all flex items-center">Contact</Link></li>
-                      </ul>
-                    </div>
-
-                    {/* Support Links */}
-                    <div className="w-[calc(50%-1rem)] sm:w-[calc(33.333%-1rem)] lg:w-auto lg:flex-1">
-                      <h4 className="font-black mb-4 sm:mb-6 md:mb-8 lg:mb-10 tracking-[0.1em] sm:tracking-[0.15em] text-sm sm:text-base text-brand-interactive">Support</h4>
-                      <ul className="space-y-3 sm:space-y-4 md:space-y-5 lg:space-y-6 text-[#6C757D] dark:text-[#B0B0B0] font-bold text-xs sm:text-sm">
-                        <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Help Center</Link></li>
-                        <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Safety Center</Link></li>
-                        <li><Link to="/auth" className="hover:text-brand-interactive transition-all">Agent FAQ</Link></li>
-                        <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Accessibility</Link></li>
-                      </ul>
-                    </div>
-
-                    {/* Legal Links */}
-                    <div className="w-[calc(50%-1rem)] sm:w-[calc(33.333%-1rem)] lg:w-auto lg:flex-1">
-                      <h4 className="font-black mb-4 sm:mb-6 md:mb-8 lg:mb-10 tracking-[0.1em] sm:tracking-[0.15em] text-sm sm:text-base text-brand-interactive">Legal Hub</h4>
-                      <ul className="space-y-3 sm:space-y-4 md:space-y-5 lg:space-y-6 text-[#6C757D] dark:text-[#B0B0B0] font-bold text-xs sm:text-sm">
-                        <li><Link to="/terms" className="hover:text-brand-interactive transition-all">Terms of Service</Link></li>
-                        <li><Link to="/privacy" className="hover:text-brand-interactive transition-all">Privacy Policy</Link></li>
-                        <li><Link to="/partner-agreement" className="hover:text-brand-interactive transition-all">Partner Agreement</Link></li>
-                        <li><Link to="/terms" className="hover:text-brand-interactive transition-all">Cookie Policy</Link></li>
-                      </ul>
+                    {/* Bottom Bar */}
+                    <div className="pt-6 sm:pt-8 md:pt-10 lg:pt-12 border-t border-[#E9ECEF] dark:border-[#2D2D2D] flex flex-col md:flex-row justify-between items-center gap-4 sm:gap-6 text-[#6C757D] text-[9px] sm:text-[10px] md:text-[11px] font-black tracking-[0.15em] sm:tracking-[0.2em]">
+                      <p className="text-center md:text-left">© {new Date().getFullYear()} Everything Beauty Marketplace. Where Beauty Comes to You.</p>
                     </div>
                   </div>
-
-                  {/* Bottom Bar */}
-                  <div className="pt-6 sm:pt-8 md:pt-10 lg:pt-12 border-t border-[#E9ECEF] dark:border-[#2D2D2D] flex flex-col md:flex-row justify-between items-center gap-4 sm:gap-6 text-[#6C757D] text-[9px] sm:text-[10px] md:text-[11px] font-black tracking-[0.15em] sm:tracking-[0.2em]">
-                    <p className="text-center md:text-left">© {new Date().getFullYear()} Everything Beauty Marketplace. Where Beauty Comes to You.</p>
-                  </div>
-                </div>
-              </footer>
+                </footer>
               </FooterGate>
               <ScrollToTopButton />
               <InstallAppPrompt />

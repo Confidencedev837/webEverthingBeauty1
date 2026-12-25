@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Booking, BookingStatus, PayoutWithdrawalRecord } from '../../types';
 import { formatHumanDate, formatHumanDateTime } from '../../services/dateFormatter';
+import { getAgentEarningsNgn } from '../../services/platformSettingsService';
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const IOS_SPRING = { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.85 };
@@ -80,10 +81,8 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
     const rows: LedgerRow[] = [];
 
     for (const b of bookings) {
-      const paidNgn =
-        typeof b.amountPaidKobo === 'number' && b.amountPaidKobo > 0
-          ? Math.round(b.amountPaidKobo / 100)
-          : b.price || 0;
+      // Beauty Agents earn strictly their service fee (never Everything Beauty's platform fee)
+      const paidNgn = getAgentEarningsNgn(b);
 
       const payStatus = b.paymentStatus || 'unpaid';
       // Only real paid/escrow/refunded transactions belong on the official financial ledger
@@ -102,7 +101,7 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
           subtitle: `${b.customerName} · ${formatHumanDate(b.date)}`,
           amountNgn: paidNgn,
           signedPrefix: '',
-          statusLabel: payStatus === 'refunded' ? 'Refunded to client' : 'Refund unlocked',
+          statusLabel: payStatus === 'refunded' ? 'Refunded to customer' : 'Refund unlocked',
           statusTone: 'rose',
           timestamp: b.paidAt || b.createdAt || new Date().toISOString(),
           reference: b.refundReference || b.paymentReference || shortRef,
@@ -250,7 +249,7 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
                   ? `₦${coolingNgn.toLocaleString()} clearing in escrow${nextUnlockCountdown ? ` · next unlocks in ${nextUnlockCountdown}` : ''}`
                   : availableNgn > 0
                     ? 'Cleared from escrow and ready to withdraw to your bank'
-                    : 'Completed paid bookings show up here immediately once confirmed with the client code'}
+                    : 'Completed paid bookings show up here immediately once confirmed with the customer code'}
             </p>
           </div>
 
@@ -311,10 +310,10 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
                   How your balance and 2-hour escrow clearing work
                 </p>
                 <p>
-                  When a client books and pays, their payment is held safely in Everything Beauty Escrow so you never worry about no-shows or unpaid work.
+                  When a customer books and pays, their payment is held safely in Everything Beauty Escrow so you never worry about no-shows or unpaid work.
                 </p>
                 <p>
-                  The moment you finish the appointment and enter your client&apos;s 4-digit completion code, the money enters <strong>Your Balance</strong> right away and starts a live 2-hour clearing timer.
+                  The moment you finish the appointment and enter your customer&apos;s 4-digit completion code, the money enters <strong>Your Balance</strong> right away and starts a live 2-hour clearing timer.
                 </p>
                 <p>
                   Once 2 hours pass, the amount moves automatically to <strong>Ready to Withdraw</strong> so you can transfer it straight into your saved Nigerian bank account from Payouts.
@@ -479,7 +478,7 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
                             <>
                               <div>
                                 <span className="block text-[11px] text-[#7A7288] dark:text-[#8E89A0]">
-                                  Client
+                                  Customer
                                 </span>
                                 <span className="font-semibold text-[#191521] dark:text-white">
                                   {row.booking.customerName}
@@ -496,7 +495,7 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
                               {row.booking.completedAt && (
                                 <div className="col-span-2">
                                   <span className="block text-[11px] text-[#7A7288] dark:text-[#8E89A0]">
-                                    Completed via 4-digit client code
+                                    Completed via 4-digit customer code
                                   </span>
                                   <span className="font-semibold text-[#191521] dark:text-white">
                                     {formatHumanDateTime(row.booking.completedAt)}
@@ -543,7 +542,7 @@ export const AgentTransactionsTab: React.FC<AgentTransactionsTabProps> = ({
             No transactions in this view yet
           </h3>
           <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] max-w-sm mx-auto">
-            Once clients pay into escrow and you finish appointments with their 4-digit completion code, every receipt appears here automatically.
+            Once customers pay into escrow and you finish appointments with their 4-digit completion code, every receipt appears here automatically.
           </p>
         </div>
       )}

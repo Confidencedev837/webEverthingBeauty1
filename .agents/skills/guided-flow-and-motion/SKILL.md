@@ -25,11 +25,12 @@ Follow these steps whenever creating or redesigning an interactive user flow, mo
 - Scroll the step body back to the top when moving between steps, and persist text drafts to `sessionStorage` or `localStorage` where helpful.
 
 ## 3. Tactile iOS-Spring Motion & Spatial Continuity
-- **Mobile bottom sheets**: `rounded-t-[2rem]`, subtle top grabber bar, `initial={{ opacity: 0, y: 48, scale: 0.97 }}`, `animate={{ opacity: 1, y: 0, scale: 1 }}`, spring `{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }`.
-- **Shared-element morphs**: Use Framer Motion `layoutId` for active tabs, duration chips, and selected category rings so users visually track state changes.
+- **Mobile bottom sheets & modals**: Use `<OriginMorphModal>` (`components/motion/OriginMorphModal.tsx`) so modals/sheets stretch cleanly from the tapped control using GPU-composited `transform + opacity` only (`stiffness: 360, damping: 32, mass: 0.82`). Mobile sheets use `rounded-t-[2rem]` + subtle top grabber bar.
+- **Full-page hero morphs (never desktop popups)**: Never convert a full destination page (such as `ServiceDetail`) into a floating desktop popup modal, and NEVER wrap the whole app in a global `<LayoutGroup>` or apply `layoutId` to heavy multi-hundred-node card containers (causes severe lag). Scope `layoutId` only to small isolated controls (tabs, pills, selection checks) and use single-element GPU Web Animations FLIP (`components/motion/iosMorph.ts`) for card-to-page hero morphs.
 - **Step transitions**: Use `AnimatePresence mode="wait"` with directional horizontal slides (`enter` / `exit` driven by `direction: 1 | -1`).
-- **Press feedback**: `whileTap={{ scale: 0.95–0.97 }}`, optional feature-detected `navigator.vibrate(10)` haptics, and respect `prefers-reduced-motion`.
+- **Press feedback**: `whileTap={{ scale: 0.95–0.97 }}`, optional feature-detected `navigator.vibrate(10)` haptics (`triggerHaptic`), and respect `prefers-reduced-motion`.
 - **Always place conditionals inside `<AnimatePresence>`** (never `if (!isOpen) return null` before it) so exit animations actually run.
+- **Feedback layer discipline**: Global snackbars (`components/Snackbar.tsx`) must always sit at `z-[9999]` above every modal, sheet, and drawer. Even more importantly, **never rely solely on a snackbar inside a modal or form** — always show calm, clear inline error and upload-status text directly on the card or row near the control that needs attention.
 
 ## 4. Visual Hierarchy & Anti-Clutter Rules
 - **No card-in-card nesting**: Separate sections with crisp hairlines (`border-b` / `divide-y`) and whitespace rather than stacking bordered boxes.

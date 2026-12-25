@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ShieldCheck, Building, CreditCard, User, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Booking } from '../../types';
@@ -29,6 +29,23 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
   const [accountName, setAccountName] = useState<string>(defaultAccountName);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+
+  useEffect(() => {
+    setMode('instant_bank_transfer');
+    setBankName(SUPPORTED_NIGERIAN_BANKS[0]);
+    setAccountNumber('');
+    setAccountName(defaultAccountName);
+    setError('');
+  }, [booking?.id, defaultAccountName]);
+
+  useEffect(() => {
+    if (!booking) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [booking, submitting, onClose]);
 
   if (!booking) return null;
 
@@ -75,7 +92,7 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
   return (
     <AnimatePresence>
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm"
+        className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm"
         role="dialog"
         aria-modal="true"
         aria-labelledby="claim-refund-title"

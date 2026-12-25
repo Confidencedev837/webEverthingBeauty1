@@ -15,6 +15,7 @@ import {
   usePwaInstall,
 } from '../hooks/usePwaInstall';
 import { useSnackbar } from './Snackbar';
+import OriginMorphModal from './motion/OriginMorphModal';
 
 const IOS_SPRING = { type: 'spring' as const, stiffness: 360, damping: 30, mass: 0.85 };
 const AUTO_PROMPT_DELAY_SECONDS = 50; // Appears smoothly after ~50s (within 45s-60s browsing window)
@@ -228,234 +229,218 @@ const InstallAppPrompt: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* 2. STEP-BY-STEP INSTALL GUIDE SHEET (Safari iOS + Chrome Android/Desktop) */}
-      <AnimatePresence>
-        {guideOpen && (
-          <div
-            className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="install-guide-heading"
-          >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={handleCloseGuide}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+      {/* 2. STEP-BY-STEP INSTALL GUIDE SHEET (Morphs directly from Footer button or Invite banner) */}
+      <OriginMorphModal
+        isOpen={guideOpen}
+        onClose={handleCloseGuide}
+        placement="bottom-sheet"
+        estimatedWidth={448}
+        estimatedHeight={520}
+        targetRadius={32}
+        zIndexClass="z-[140]"
+        enableSwipeDown
+        ariaLabelledBy="install-guide-heading"
+        surfaceClassName="w-full sm:max-w-md bg-white dark:bg-[#141418] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[88vh] flex flex-col"
+      >
+        {/* Mobile grab handle */}
+        <div className="sm:hidden flex justify-center pt-3 pb-1">
+          <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/15" />
+        </div>
+
+        {/* Header */}
+        <div className="px-6 pt-4 pb-4 flex items-start justify-between gap-3 border-b border-black/[0.06] dark:border-white/[0.08]">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/apple-touch-icon.png"
+              alt="Everything Beauty"
+              className="w-11 h-11 rounded-2xl object-cover shrink-0 shadow-sm border border-black/5 dark:border-white/10"
             />
+            <div className="min-w-0">
+              <h3
+                id="install-guide-heading"
+                className="text-base sm:text-lg font-bold text-[#191521] dark:text-white leading-tight"
+              >
+                Install Everything Beauty
+              </h3>
+              <p className="text-xs text-[#6E6C68] dark:text-[#9694A2] mt-0.5">
+                Takes 5 seconds — no App Store download needed.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCloseGuide}
+            aria-label="Close install guide"
+            className="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6C68] dark:text-[#A09EAE] hover:text-[#191521] dark:hover:text-white flex items-center justify-center shrink-0 active:scale-95 transition-all cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
-            <motion.div
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 40, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 32, scale: 0.98 }}
-              transition={IOS_SPRING}
-              className="relative w-full sm:max-w-md bg-white dark:bg-[#141418] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[88vh] flex flex-col"
-            >
-              {/* Mobile grab handle */}
-              <div className="sm:hidden flex justify-center pt-3 pb-1">
-                <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/15" />
-              </div>
+        {/* Platform Switcher (Morphing Pill) */}
+        <div className="px-6 pt-4">
+          <div className="relative grid grid-cols-2 p-1 rounded-xl bg-[#F4EFFB] dark:bg-white/[0.06]">
+            {(
+              [
+                { id: 'ios' as const, label: 'iPhone (Safari)' },
+                { id: 'android' as const, label: 'Android / Chrome' },
+              ] as const
+            ).map((tab) => {
+              const active = guideTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setGuideTab(tab.id)}
+                  className={`relative min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${active
+                    ? 'text-brand-primary dark:text-white'
+                    : 'text-[#5E586B] dark:text-[#9690A6] hover:text-[#191521] dark:hover:text-white'
+                    }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="pwa-guide-platform-tab"
+                      transition={IOS_SPRING}
+                      className="absolute inset-0 rounded-lg bg-white dark:bg-[#231F30] shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-              {/* Header */}
-              <div className="px-6 pt-4 pb-4 flex items-start justify-between gap-3 border-b border-black/[0.06] dark:border-white/[0.08]">
-                <div className="flex items-center gap-3 min-w-0">
-                  <img
-                    src="/apple-touch-icon.png"
-                    alt="Everything Beauty"
-                    className="w-11 h-11 rounded-2xl object-cover shrink-0 shadow-sm border border-black/5 dark:border-white/10"
-                  />
+        {/* Unboxed Hairline Steps */}
+        <div className="px-6 py-4 overflow-y-auto">
+          <AnimatePresence mode="wait">
+            {guideTab === 'ios' ? (
+              <motion.ol
+                key="guide-ios"
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, x: -10 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 10 }}
+                transition={{ duration: 0.18 }}
+                className="divide-y divide-black/[0.06] dark:divide-white/[0.08]"
+              >
+                {platform === 'ios-other' && (
+                  <li className="pb-3.5 text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-3 mb-2">
+                    For the smoothest iPhone install, open{' '}
+                    <span className="font-bold">everythingbeauty.app</span> in Safari, or use your browser&apos;s Share button below.
+                  </li>
+                )}
+                <li className="py-3.5 flex items-start gap-3.5">
+                  <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
+                    <Share className="w-4 h-4" />
+                  </span>
                   <div className="min-w-0">
-                    <h3
-                      id="install-guide-heading"
-                      className="text-base sm:text-lg font-bold text-[#191521] dark:text-white leading-tight"
-                    >
-                      Install Everything Beauty
-                    </h3>
-                    <p className="text-xs text-[#6E6C68] dark:text-[#9694A2] mt-0.5">
-                      Takes 5 seconds — no App Store download needed.
+                    <p className="text-sm font-bold text-[#191521] dark:text-white">
+                      1. Tap the Share button
+                    </p>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
+                      Look for the square icon with an upward arrow at the bottom bar of Safari.
                     </p>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCloseGuide}
-                  aria-label="Close install guide"
-                  className="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6C68] dark:text-[#A09EAE] hover:text-[#191521] dark:hover:text-white flex items-center justify-center shrink-0 active:scale-95 transition-all cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+                </li>
+                <li className="py-3.5 flex items-start gap-3.5">
+                  <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
+                    <PlusSquare className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#191521] dark:text-white">
+                      2. Choose &ldquo;Add to Home Screen&rdquo;
+                    </p>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
+                      Scroll slightly down the Share sheet and tap Add to Home Screen.
+                    </p>
+                  </div>
+                </li>
+                <li className="py-3.5 flex items-start gap-3.5">
+                  <span className="w-9 h-9 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#191521] dark:text-white">
+                      3. Tap &ldquo;Add&rdquo; at the top right
+                    </p>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
+                      Everything Beauty will appear on your home screen just like a regular app.
+                    </p>
+                  </div>
+                </li>
+              </motion.ol>
+            ) : (
+              <motion.ol
+                key="guide-android"
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, x: 10 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -10 }}
+                transition={{ duration: 0.18 }}
+                className="divide-y divide-black/[0.06] dark:divide-white/[0.08]"
+              >
+                <li className="py-3.5 flex items-start gap-3.5">
+                  <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
+                    <MoreVertical className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#191521] dark:text-white">
+                      1. Open Chrome&apos;s browser menu
+                    </p>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
+                      Tap the three-dot menu icon in the top-right corner of Chrome (or the install icon in the desktop address bar).
+                    </p>
+                  </div>
+                </li>
+                <li className="py-3.5 flex items-start gap-3.5">
+                  <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
+                    <Smartphone className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#191521] dark:text-white">
+                      2. Tap &ldquo;Install app&rdquo; or &ldquo;Add to Home screen&rdquo;
+                    </p>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
+                      Confirm by tapping Install — the icon appears on your phone right away.
+                    </p>
+                  </div>
+                </li>
+              </motion.ol>
+            )}
+          </AnimatePresence>
+        </div>
 
-              {/* Platform Switcher (Morphing Pill) */}
-              <div className="px-6 pt-4">
-                <div className="relative grid grid-cols-2 p-1 rounded-xl bg-[#F4EFFB] dark:bg-white/[0.06]">
-                  {(
-                    [
-                      { id: 'ios' as const, label: 'iPhone (Safari)' },
-                      { id: 'android' as const, label: 'Android / Chrome' },
-                    ] as const
-                  ).map((tab) => {
-                    const active = guideTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setGuideTab(tab.id)}
-                        className={`relative min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                          active
-                            ? 'text-brand-primary dark:text-white'
-                            : 'text-[#5E586B] dark:text-[#9690A6] hover:text-[#191521] dark:hover:text-white'
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="pwa-guide-platform-tab"
-                            transition={IOS_SPRING}
-                            className="absolute inset-0 rounded-lg bg-white dark:bg-[#231F30] shadow-sm"
-                          />
-                        )}
-                        <span className="relative z-10">{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Unboxed Hairline Steps */}
-              <div className="px-6 py-4 overflow-y-auto">
-                <AnimatePresence mode="wait">
-                  {guideTab === 'ios' ? (
-                    <motion.ol
-                      key="guide-ios"
-                      initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 10 }}
-                      transition={{ duration: 0.18 }}
-                      className="divide-y divide-black/[0.06] dark:divide-white/[0.08]"
-                    >
-                      {platform === 'ios-other' && (
-                        <li className="pb-3.5 text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-3 mb-2">
-                          For the smoothest iPhone install, open{' '}
-                          <span className="font-bold">everythingbeauty.app</span> in Safari, or use your browser&apos;s Share button below.
-                        </li>
-                      )}
-                      <li className="py-3.5 flex items-start gap-3.5">
-                        <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
-                          <Share className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#191521] dark:text-white">
-                            1. Tap the Share button
-                          </p>
-                          <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
-                            Look for the square icon with an upward arrow at the bottom bar of Safari.
-                          </p>
-                        </div>
-                      </li>
-                      <li className="py-3.5 flex items-start gap-3.5">
-                        <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
-                          <PlusSquare className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#191521] dark:text-white">
-                            2. Choose &ldquo;Add to Home Screen&rdquo;
-                          </p>
-                          <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
-                            Scroll slightly down the Share sheet and tap Add to Home Screen.
-                          </p>
-                        </div>
-                      </li>
-                      <li className="py-3.5 flex items-start gap-3.5">
-                        <span className="w-9 h-9 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                          <CheckCircle2 className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#191521] dark:text-white">
-                            3. Tap &ldquo;Add&rdquo; at the top right
-                          </p>
-                          <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
-                            Everything Beauty will appear on your home screen just like a regular app.
-                          </p>
-                        </div>
-                      </li>
-                    </motion.ol>
-                  ) : (
-                    <motion.ol
-                      key="guide-android"
-                      initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, x: 10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -10 }}
-                      transition={{ duration: 0.18 }}
-                      className="divide-y divide-black/[0.06] dark:divide-white/[0.08]"
-                    >
-                      <li className="py-3.5 flex items-start gap-3.5">
-                        <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
-                          <MoreVertical className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#191521] dark:text-white">
-                            1. Open Chrome&apos;s browser menu
-                          </p>
-                          <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
-                            Tap the three-dot menu icon in the top-right corner of Chrome (or the install icon in the desktop address bar).
-                          </p>
-                        </div>
-                      </li>
-                      <li className="py-3.5 flex items-start gap-3.5">
-                        <span className="w-9 h-9 rounded-full bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0">
-                          <Smartphone className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#191521] dark:text-white">
-                            2. Tap &ldquo;Install app&rdquo; or &ldquo;Add to Home screen&rdquo;
-                          </p>
-                          <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed">
-                            Confirm by tapping Install — the icon appears on your phone right away.
-                          </p>
-                        </div>
-                      </li>
-                    </motion.ol>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* Footer Action */}
-              <div className="px-6 pb-6 pt-2 flex items-center gap-2.5">
-                {canPromptNatively && guideTab === 'android' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleCloseGuide}
-                      className="flex-1 min-h-[44px] rounded-xl bg-[#F4EFFB] dark:bg-white/[0.07] text-xs font-bold text-[#463F54] dark:text-[#D5D1E0] active:scale-95 transition-all cursor-pointer"
-                    >
-                      Close
-                    </button>
-                    <button
-                      type="button"
-                      disabled={installing}
-                      onClick={() => void handlePrimaryAction()}
-                      className="flex-1 min-h-[44px] rounded-xl bg-brand-interactive hover:bg-[#5B2A90] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{installing ? 'Installing...' : 'Install Now'}</span>
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleCloseGuide}
-                    className="w-full min-h-[46px] rounded-xl bg-brand-interactive hover:bg-[#5B2A90] text-white text-sm font-bold active:scale-[0.98] transition-all cursor-pointer"
-                  >
-                    Got It
-                  </button>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+        {/* Footer Action */}
+        <div className="px-6 pb-6 pt-2 flex items-center gap-2.5">
+          {canPromptNatively && guideTab === 'android' ? (
+            <>
+              <button
+                type="button"
+                onClick={handleCloseGuide}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#F4EFFB] dark:bg-white/[0.07] text-xs font-bold text-[#463F54] dark:text-[#D5D1E0] active:scale-95 transition-all cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={installing}
+                onClick={() => void handlePrimaryAction()}
+                className="flex-1 min-h-[44px] rounded-xl bg-brand-interactive hover:bg-[#5B2A90] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{installing ? 'Installing...' : 'Install Now'}</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCloseGuide}
+              className="w-full min-h-[46px] rounded-xl bg-brand-interactive hover:bg-[#5B2A90] text-white text-sm font-bold active:scale-[0.98] transition-all cursor-pointer"
+            >
+              Got It
+            </button>
+          )}
+        </div>
+      </OriginMorphModal>
     </>
   );
 };

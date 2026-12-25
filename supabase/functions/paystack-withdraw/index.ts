@@ -101,7 +101,7 @@ serve(async (req: Request) => {
 
     if (profErr || !profile || String(profile.user_type || "").toLowerCase() !== "agent") {
       return new Response(
-        JSON.stringify({ success: false, error: "Only verified specialist accounts can withdraw earnings." }),
+        JSON.stringify({ success: false, error: "Only verified beauty agent accounts can withdraw earnings." }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -148,7 +148,7 @@ serve(async (req: Request) => {
     const cutoffIso = new Date(Date.now() - TWO_HOURS_MS).toISOString();
     const { data: eligibleBookings, error: eligErr } = await admin
       .from("bookings")
-      .select("id, total_amount, amount_paid_kobo, completed_at, payout_status")
+      .select("id, total_amount, service_price_ngn, platform_fee_ngn, amount_paid_kobo, completed_at, payout_status")
       .eq("agent_id", caller.id)
       .eq("status", "completed")
       .eq("payment_status", "paid")
@@ -174,12 +174,18 @@ serve(async (req: Request) => {
     }
 
     const bookingIds = eligibleBookings.map((b: any) => b.id);
+    // CRITICAL: Pay Beauty Agents strictly their earned service price — NEVER Everything Beauty's platform/travel/sanitation fee
     const totalKobo = eligibleBookings.reduce((sum: number, b: any) => {
-      const kobo =
+      const explicitServiceNgn = Number(b.service_price_ngn || 0);
+      if (Number.isFinite(explicitServiceNgn) && explicitServiceNgn > 0) {
+        return sum + Math.round(explicitServiceNgn) * 100;
+      }
+      const grossKobo =
         typeof b.amount_paid_kobo === "number" && b.amount_paid_kobo > 0
           ? b.amount_paid_kobo
           : Math.round(Number(b.total_amount || 0)) * 100;
-      return sum + kobo;
+      const feeKobo = Math.max(0, Math.round(Number(b.platform_fee_ngn || 0)) * 100);
+      return sum + Math.max(0, grossKobo - feeKobo);
     }, 0);
 
     if (!Number.isInteger(totalKobo) || totalKobo < 10000) {
@@ -267,7 +273,7 @@ serve(async (req: Request) => {
         currency: "NGN",
         recipient: recipientCode,
         reference,
-        reason: `Everything Beauty specialist payout (${bookingIds.length} completed ${bookingIds.length === 1 ? "session" : "sessions"
+        reason: `Everything Beauty agent payout (${bookingIds.length} completed ${bookingIds.length === 1 ? "session" : "sessions"
           })`,
       }),
     });

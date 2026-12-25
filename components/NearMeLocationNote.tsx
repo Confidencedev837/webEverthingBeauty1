@@ -33,8 +33,9 @@ const NearMeLocationNote: React.FC<NearMeLocationNoteProps> = ({
     return () => controller.abort();
   }, [coords.lat, coords.lng]);
 
-  const singular = noun === 'services' ? 'service' : 'specialist';
-  const countText = `${resultCount} ${resultCount === 1 ? singular : noun} within ${radiusKm} km`;
+  const singular = noun === 'services' ? 'service' : 'beauty agent';
+  const plural = noun === 'services' ? 'services' : 'beauty agents';
+  const countText = `${resultCount} ${resultCount === 1 ? singular : plural} within ${radiusKm} km`;
 
   return (
     <div

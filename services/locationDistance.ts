@@ -244,7 +244,7 @@ export function requestOptInUserCoordinates(): Promise<Coordinates> {
         if (err.code === err.PERMISSION_DENIED) {
           reject(
             new Error(
-              'Location access was turned off. Allow location in your browser settings to see specialists near you.'
+              'Location access was turned off. Allow location in your browser settings to see beauty agents near you.'
             )
           );
           return;

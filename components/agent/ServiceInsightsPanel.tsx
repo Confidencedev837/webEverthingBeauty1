@@ -35,7 +35,7 @@ export function getMomentumEncouragement(
           ? 'This service already brought in a booking'
           : `Strong momentum — ${metrics.bookings} bookings from this post`,
       subline:
-        'Clients trust what they see here. Sharing this link on WhatsApp or TikTok keeps the streak going.',
+        'Customers trust what they see here. Sharing this link on WhatsApp or TikTok keeps the streak going.',
     };
   }
   if (metrics.saves > 0) {
@@ -45,7 +45,7 @@ export function getMomentumEncouragement(
           ? 'Someone saved this to book later'
           : `${metrics.saves} people saved this to come back and book`,
       subline:
-        'Saves are one of the strongest signs clients are getting ready to book you. Keep your hours updated.',
+        'Saves are one of the strongest signs customers are getting ready to book you. Keep your hours updated.',
     };
   }
   if (metrics.likes > 0 || metrics.views >= 3) {
@@ -53,14 +53,14 @@ export function getMomentumEncouragement(
       headline: 'People are already noticing your work',
       subline: hasHashtags
         ? 'Your listing is building traction. Adding one fresh photo or short clip usually lifts saves right away.'
-        : 'You are getting real attention. Adding 3 hashtags in your description helps even more nearby clients find it.',
+        : 'You are getting real attention. Adding 3 hashtags in your description helps even more nearby customers find it.',
     };
   }
   return {
     headline: 'You are live and ahead of the crowd',
     subline: hasHashtags
       ? 'Your service is searchable right now. Share it once on WhatsApp Status to spark your first wave of views.'
-      : 'Add 3 hashtags to your description and share your link once today — most specialists see their first likes right after.',
+      : 'Add 3 hashtags to your description and share your link once today — most beauty agents see their first likes right after.',
   };
 }
 
@@ -395,7 +395,7 @@ export const AgentInsightsTab: React.FC<AgentInsightsTabProps> = ({
       { label: 'First service posted', done: services.length > 0 },
       { label: 'Hashtags added for discovery', done: servicesWithHashtags > 0 },
       { label: 'Getting views & likes', done: totals.views > 0 || totals.likes > 0 },
-      { label: 'Clients saving & booking', done: totals.saves > 0 || totals.bookings > 0 },
+      { label: 'Customers saving & booking', done: totals.saves > 0 || totals.bookings > 0 },
     ],
     [services.length, servicesWithHashtags, totals]
   );

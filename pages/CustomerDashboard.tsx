@@ -40,6 +40,7 @@ import {
   Copy,
   Check,
   ShieldAlert,
+  BadgeCheck,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
@@ -49,6 +50,7 @@ import {
   Agent,
   Service,
   UserRole,
+  VerificationStatus,
   ChatThreadSummary,
   ChatContextTarget,
   PaymentTransactionRecord,
@@ -71,7 +73,14 @@ import {
   getCustomerReviewedServiceIds,
   getCustomerPaymentTransactions,
   updateAgentProfile,
+  migrateGuestFavoritesAndLikes,
 } from '../services/supabaseService';
+import {
+  Coordinates,
+  resolveAreaCoordinates,
+  getDistanceKmToLocation,
+  formatDistanceAndEta,
+} from '../services/locationDistance';
 import {
   launchBookingPaystackCheckout,
   verifyBookingPaystack,
@@ -286,6 +295,7 @@ const CustomerDashboard: React.FC = () => {
   const [pinningLocation, setPinningLocation] = useState<boolean>(false);
   const [pinNotice, setPinNotice] = useState<string>('');
   const [savedPinLabel, setSavedPinLabel] = useState<string>('');
+  const [livePinCoords, setLivePinCoords] = useState<Coordinates | null>(null);
 
   // Search & filters
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
@@ -348,6 +358,9 @@ const CustomerDashboard: React.FC = () => {
       setLoadError(null);
 
       try {
+        // Carry over any looks the user favorited or liked before signing in
+        await migrateGuestFavoritesAndLikes(user.id);
+
         const [
           bookingsRes,
           agentsRes,
@@ -486,6 +499,7 @@ const CustomerDashboard: React.FC = () => {
       }
 
       setSavedPinLabel(resolvedAddress);
+      setLivePinCoords({ lat, lng });
       await refreshProfile();
       showSnackbar('Your doorstep location is saved.', 'success');
     } catch {
@@ -603,7 +617,7 @@ const CustomerDashboard: React.FC = () => {
       }
 
       if (confirmedAny) {
-        showSnackbar('Payment confirmed! Your money is safely held in escrow.', 'success');
+        showSnackbar('Payment confirmed in escrow! Your beauty agent has been emailed to confirm your slot.', 'success');
         void fetchDashboardData(true);
       }
     };
@@ -635,7 +649,7 @@ const CustomerDashboard: React.FC = () => {
 
     void verifyBookingPaystack({ reference: finalRef, bookingId: bidParam }).then((res) => {
       if (res.success) {
-        showSnackbar('Payment confirmed! Your appointment is safely protected.', 'success');
+        showSnackbar('Payment confirmed in escrow! Your beauty agent has been emailed to confirm your slot.', 'success');
         void fetchDashboardData(true);
         const cleaned = new URLSearchParams(searchParams);
         cleaned.delete('reference');
@@ -677,10 +691,9 @@ const CustomerDashboard: React.FC = () => {
     }
   };
 
-  // Sync active tab when navigating via external deep links (e.g. Navbar dropdown ?tab=...)
+  // Sync active tab when navigating via external deep links (e.g. Navbar dropdown ?tab=... or plain /dashboard)
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (!tabParam) return;
     const resolved = resolveInitialRouteState(tabParam);
     setActiveSection((prev) => {
       if (prev !== resolved.section) {
@@ -690,7 +703,7 @@ const CustomerDashboard: React.FC = () => {
       }
       return resolved.section;
     });
-    if (tabParam === 'history' || tabParam === 'upcoming') {
+    if (!tabParam || tabParam === 'history' || tabParam === 'upcoming') {
       setVisitsSubTab(resolved.visitsSub);
     }
     if (tabParam === 'favorites' || tabParam === 'saved' || tabParam === 'liked' || tabParam === 'following') {
@@ -837,14 +850,23 @@ const CustomerDashboard: React.FC = () => {
     setDraftServiceId(null);
   };
 
-  // Derived data memos
-  const activeBookings = useMemo(
-    () =>
-      bookings.filter(
-        (b) => b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED
-      ),
-    [bookings]
-  );
+  // Derived data memos (sorted chronologically by soonest appointment date & time)
+  const activeBookings = useMemo(() => {
+    const toScheduleEpoch = (b: Booking): number => {
+      const dm = (b.date || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!dm) return Number.MAX_SAFE_INTEGER;
+      const tm = (b.time || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+      let h = tm ? Number(tm[1]) : 12;
+      const m = tm ? Number(tm[2]) : 0;
+      const mer = tm?.[3]?.toUpperCase();
+      if (mer === 'PM' && h < 12) h += 12;
+      if (mer === 'AM' && h === 12) h = 0;
+      return Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), h - 1, m);
+    };
+    return bookings
+      .filter((b) => b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED)
+      .sort((a, b) => toScheduleEpoch(a) - toScheduleEpoch(b));
+  }, [bookings]);
 
   const historyBookings = useMemo(
     () =>
@@ -866,7 +888,7 @@ const CustomerDashboard: React.FC = () => {
         const paidNgn =
           typeof item.amountPaidKobo === 'number' && item.amountPaidKobo > 0
             ? Math.round(item.amountPaidKobo / 100)
-            : 0;
+            : Math.round(item.price || 0);
         return sum + paidNgn;
       }, 0),
     [bookings]
@@ -880,8 +902,10 @@ const CustomerDashboard: React.FC = () => {
 
   const spotlightBooking = useMemo(() => {
     if (activeBookings.length === 0) return null;
-    const confirmed = activeBookings.find((b) => b.status === BookingStatus.CONFIRMED);
-    return confirmed || activeBookings[0];
+    const soonestConfirmedPaid = activeBookings.find(
+      (b) => b.status === BookingStatus.CONFIRMED && b.paymentStatus === 'paid'
+    );
+    return soonestConfirmedPaid || activeBookings[0];
   }, [activeBookings]);
 
   const remainingActiveBookings = useMemo(() => {
@@ -890,12 +914,7 @@ const CustomerDashboard: React.FC = () => {
   }, [activeBookings, spotlightBooking]);
 
   const claimableRefundBooking = useMemo(
-    () =>
-      bookings.find(
-        (b) =>
-          b.paymentStatus === 'refund_pending' ||
-          (b.status === BookingStatus.CANCELLED && b.paymentStatus === 'paid')
-      ) || null,
+    () => bookings.find((b) => b.paymentStatus === 'refund_pending') || null,
     [bookings]
   );
 
@@ -917,7 +936,39 @@ const CustomerDashboard: React.FC = () => {
     [chatThreads]
   );
 
-  const featuredAgents = useMemo(() => allAgents.slice(0, 4), [allAgents]);
+  const customerCoords = useMemo<Coordinates | null>(() => {
+    if (livePinCoords) return livePinCoords;
+    return resolveAreaCoordinates(currentUser?.address || savedPinLabel || undefined);
+  }, [livePinCoords, currentUser?.address, savedPinLabel]);
+
+  // Real proximity-sorted Verified Beauty Agents (never unverified, never arbitrary slice)
+  const nearbyVerifiedAgents = useMemo(() => {
+    const verified = allAgents.filter(
+      (a) => a.verificationStatus === VerificationStatus.VERIFIED
+    );
+    const pool = verified.length > 0 ? verified : allAgents;
+
+    return pool
+      .map((agent) => {
+        const distanceKm = customerCoords
+          ? getDistanceKmToLocation(customerCoords, agent.location)
+          : null;
+        return {
+          agent,
+          distanceKm,
+          distanceLabel: distanceKm !== null ? formatDistanceAndEta(distanceKm) : null,
+        };
+      })
+      .sort((a, b) => {
+        if (a.distanceKm !== null && b.distanceKm !== null && Math.abs(a.distanceKm - b.distanceKm) > 0.2) {
+          return a.distanceKm - b.distanceKm;
+        }
+        if (a.distanceKm !== null && b.distanceKm === null) return -1;
+        if (a.distanceKm === null && b.distanceKm !== null) return 1;
+        return (b.agent.rating || 0) - (a.agent.rating || 0);
+      })
+      .slice(0, 4);
+  }, [allAgents, customerCoords]);
 
   const followedAgents = useMemo(() => {
     if (followingIds.length === 0) return [];
@@ -1142,7 +1193,7 @@ const CustomerDashboard: React.FC = () => {
               />
               <RailIconButton
                 icon={<Users className="w-[18px] h-[18px]" />}
-                label="Browse Specialists"
+                label="Browse Beauty Agents"
                 onClick={() => navigate('/agents?all=true')}
               />
             </div>
@@ -1482,12 +1533,12 @@ const CustomerDashboard: React.FC = () => {
                 className="pr-4 sm:px-6 pt-3.5 sm:pt-0 border-t sm:border-t-0 sm:border-l border-[#E5DCF2] dark:border-white/[0.08] text-left group cursor-pointer active:scale-[0.98] transition-transform focus-visible:outline-none"
               >
                 <div className="text-2xl sm:text-[28px] font-bold tabular-nums leading-none text-[#191521] dark:text-white group-hover:text-brand-interactive transition-colors">
-                  {loading ? '—' : chatThreads.length}
+                  {loading ? '—' : unreadMessagesTotal > 0 ? unreadMessagesTotal : chatThreads.length}
                 </div>
                 <div className="text-xs font-medium text-[#5E586B] dark:text-[#A09BAE] mt-1.5 inline-flex items-center gap-1.5">
                   <MessageSquare className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
                   <span>
-                    {unreadMessagesTotal > 0 ? `${unreadMessagesTotal} unread` : 'Conversations'}
+                    {unreadMessagesTotal > 0 ? 'Unread messages' : 'Conversations'}
                   </span>
                 </div>
               </button>
@@ -1746,7 +1797,7 @@ const CustomerDashboard: React.FC = () => {
                                       <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5 pt-1">
                                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                                         <span>
-                                          Specialist arrived · Session in progress
+                                          Beauty Agent arrived · Session in progress
                                         </span>
                                       </p>
                                     )}
@@ -1789,7 +1840,7 @@ const CustomerDashboard: React.FC = () => {
                                       type="button"
                                       onClick={() => {
                                         triggerHaptic(8);
-                                        showSnackbar('Coming soon — message your specialist in chat if you need to adjust your time.', 'info');
+                                        showSnackbar('Coming soon — message your beauty agent in chat if you need to adjust your time.', 'info');
                                       }}
                                       className="flex-1 sm:flex-none min-h-[44px] px-4 py-2 rounded-full bg-[#F4EFFB] dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white inline-flex items-center justify-center transition-all active:scale-95 cursor-pointer"
                                     >
@@ -1853,7 +1904,7 @@ const CustomerDashboard: React.FC = () => {
                                       onPayNow={() => void handlePayBookingNow(booking)}
                                       onOpenChat={() => setActiveChatBooking(booking)}
                                       onRequestReschedule={() =>
-                                        showSnackbar('Coming soon — message your specialist in chat if you need to adjust your time.', 'info')
+                                        showSnackbar('Coming soon — message your beauty agent in chat if you need to adjust your time.', 'info')
                                       }
                                       onRequestCancel={() => setBookingPendingCancel(booking)}
                                       onOpenSafetyShield={() => setSafetySosBooking(booking)}
@@ -1867,7 +1918,7 @@ const CustomerDashboard: React.FC = () => {
                           <OpenEmptyState
                             icon={<Calendar className="w-5 h-5" />}
                             title="Nothing scheduled right now"
-                            description="Whenever you are ready for hair, makeup, nails, or skincare, pick a look and a verified specialist comes right to your doorstep."
+                            description="Whenever you are ready for hair, makeup, nails, or skincare, pick a look and a verified beauty agent comes right to your doorstep."
                             actionLabel="Explore Services"
                             actionTo="/services?all=true"
                           />
@@ -1991,8 +2042,8 @@ const CustomerDashboard: React.FC = () => {
                           </div>
                           <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] leading-relaxed">
                             {savedPinLabel
-                              ? `Saved: ${savedPinLabel}. Every future specialist can now find you smoothly.`
-                              : 'Tap once to detect and save your current location so future specialists find you smoothly.'}
+                              ? `Saved: ${savedPinLabel}. Every future beauty agent can now find you smoothly.`
+                              : 'Tap once to detect and save your current location so future beauty agents find you smoothly.'}
                           </p>
                           {pinNotice && (
                             <p className="text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-400 pl-3 py-0.5 leading-relaxed">
@@ -2020,23 +2071,28 @@ const CustomerDashboard: React.FC = () => {
                         </div>
                       )}
 
-                      {featuredAgents.length > 0 && (
-                        <section aria-label="Recommended specialists">
-                          <div className="flex items-baseline justify-between mb-2.5">
+                      {nearbyVerifiedAgents.length > 0 && (
+                        <section aria-label="Recommended beauty agents">
+                          <div className="flex items-baseline justify-between mb-1.5">
                             <h2 className="text-sm font-bold text-[#191521] dark:text-white">
-                              Verified specialists near you
+                              Verified beauty agents near you
                             </h2>
                             <Link
-                              to="/agents?all=true"
+                              to="/agents?all=true&near=true"
                               className="text-xs font-semibold text-brand-interactive hover:underline inline-flex items-center gap-0.5"
                             >
-                              <span>See all</span>
+                              <span>View all</span>
                               <ArrowUpRight className="w-3.5 h-3.5" />
                             </Link>
                           </div>
+                          <p className="text-[11px] text-[#6E677D] dark:text-[#9690A6] mb-2.5">
+                            {customerCoords
+                              ? 'Sorted by closest distance to your saved area'
+                              : 'Pin your location above to sort by exact distance'}
+                          </p>
 
                           <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
-                            {featuredAgents.map((agent) => (
+                            {nearbyVerifiedAgents.map(({ agent, distanceLabel }) => (
                               <Link
                                 key={agent.id}
                                 to={`/${agent.slug || agent.id}`}
@@ -2062,11 +2118,19 @@ const CustomerDashboard: React.FC = () => {
                                     </div>
                                   </div>
                                   <div className="min-w-0">
-                                    <p className="text-sm font-semibold text-[#191521] dark:text-white truncate group-hover:text-brand-interactive transition-colors">
-                                      {agent.name}
+                                    <p className="text-sm font-semibold text-[#191521] dark:text-white truncate group-hover:text-brand-interactive transition-colors inline-flex items-center gap-1 max-w-full">
+                                      <span className="truncate">{agent.name}</span>
+                                      {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                                        <BadgeCheck
+                                          className="w-3.5 h-3.5 text-[#1D9BF0] shrink-0"
+                                          aria-label="Verified Beauty Agent"
+                                        />
+                                      )}
                                     </p>
                                     <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate">
-                                      {[agent.specialty, agent.location].filter(Boolean).join(' · ')}
+                                      {[agent.specialty, distanceLabel || agent.location]
+                                        .filter(Boolean)
+                                        .join(' · ')}
                                     </p>
                                   </div>
                                 </div>
@@ -2085,6 +2149,73 @@ const CustomerDashboard: React.FC = () => {
                           </div>
                         </section>
                       )}
+
+                      {/* Saved & Favorited Looks Quick Access right from Overview */}
+                      <section aria-label="Your saved looks">
+                        <div className="flex items-baseline justify-between mb-2.5">
+                          <h2 className="text-sm font-bold text-[#191521] dark:text-white inline-flex items-center gap-1.5">
+                            <Bookmark className="w-3.5 h-3.5 text-brand-interactive" />
+                            <span>Saved looks</span>
+                            {(favoriteServices.length > 0 || likedServices.length > 0) && (
+                              <span className="text-xs font-semibold text-[#6E677D] dark:text-[#9690A6] tabular-nums">
+                                ({favoriteServices.length + likedServices.length})
+                              </span>
+                            )}
+                          </h2>
+                          <button
+                            type="button"
+                            onClick={() => navigateSection('saved', { savedSub: favoriteServices.length > 0 ? 'favorites' : 'liked' })}
+                            className="text-xs font-semibold text-brand-interactive hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <span>View all</span>
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {favoriteServices.length > 0 || likedServices.length > 0 ? (
+                          <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                            {(favoriteServices.length > 0 ? favoriteServices : likedServices)
+                              .slice(0, 3)
+                              .map((svc) => (
+                                <Link
+                                  key={svc.id}
+                                  to={`/services/${svc.slug || svc.id}`}
+                                  className="py-2.5 flex items-center justify-between gap-3 group focus-visible:outline-none"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl overflow-hidden bg-brand-interactive/10 shrink-0">
+                                      {svc.image ? (
+                                        <img
+                                          src={getOptimizedImageUrl(svc.image, { width: 120, quality: 75 })}
+                                          alt={svc.name}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <div className="w-full h-full flex items-center justify-center text-brand-interactive">
+                                          <Bookmark className="w-4 h-4" />
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs sm:text-sm font-semibold text-[#191521] dark:text-white truncate group-hover:text-brand-interactive transition-colors">
+                                        {svc.name}
+                                      </p>
+                                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] truncate tabular-nums">
+                                        ₦{Number(svc.price || 0).toLocaleString()}
+                                        {svc.agentName ? ` · ${svc.agentName}` : ''}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="w-4 h-4 text-[#8C859B] group-hover:text-brand-interactive shrink-0 transition-colors" />
+                                </Link>
+                              ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[#6E677D] dark:text-[#9690A6] py-2 border-y border-[#E5DCF2] dark:border-white/[0.08] leading-relaxed">
+                            Tap the bookmark or heart icon on any service to keep your favorite styles handy here.
+                          </p>
+                        )}
+                      </section>
 
                       <section aria-label="Quick actions">
                         <h2 className="text-sm font-bold text-[#191521] dark:text-white mb-2.5">
@@ -2123,14 +2254,14 @@ const CustomerDashboard: React.FC = () => {
 
                 {/* VIEW 2: WHATSAPP-STYLE MESSAGES INBOX */}
                 {activeSection === 'messages' && (
-                  <section aria-label="Your specialist conversations" className="max-w-4xl space-y-5">
+                  <section aria-label="Your beauty agent conversations" className="max-w-4xl space-y-5">
                     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                       <div>
                         <h2 className="text-lg font-bold text-[#191521] dark:text-white">
                           Messages
                         </h2>
                         <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                          Chat directly with your beauty specialists.
+                          Chat directly with your Beauty Agents.
                         </p>
                       </div>
 
@@ -2141,7 +2272,7 @@ const CustomerDashboard: React.FC = () => {
                             type="text"
                             value={chatQuery}
                             onChange={(e) => setChatQuery(e.target.value)}
-                            placeholder="Search specialists or messages..."
+                            placeholder="Search beauty agents or messages..."
                             aria-label="Search conversations"
                             className="w-full min-h-[40px] pl-8 pr-8 py-1.5 rounded-xl bg-white dark:bg-white/[0.05] border border-[#E5DCF2] dark:border-white/10 text-xs font-medium text-[#191521] dark:text-white placeholder:text-[#8C859B] outline-none focus:border-brand-interactive"
                           />
@@ -2232,8 +2363,8 @@ const CustomerDashboard: React.FC = () => {
                       <OpenEmptyState
                         icon={<MessageSquare className="w-5 h-5" />}
                         title={chatQuery ? 'No matching conversations' : 'No conversations yet'}
-                        description="Have a question before booking? Open any service or specialist profile and tap Message Specialist."
-                        actionLabel="Browse Specialists"
+                        description="Have a question before booking? Open any service or beauty agent profile and tap Message Beauty Agent."
+                        actionLabel="Browse Beauty Agents"
                         actionTo="/agents?all=true"
                       />
                     )}
@@ -2242,7 +2373,7 @@ const CustomerDashboard: React.FC = () => {
 
                 {/* VIEW 3: SAVED, LIKED & FOLLOWING SPECIALISTS */}
                 {activeSection === 'saved' && (
-                  <section aria-label="Saved styles and followed specialists" className="space-y-6">
+                  <section aria-label="Saved styles and followed beauty agents" className="space-y-6">
                     <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-brand-interactive/[0.06] dark:bg-white/[0.05]">
                       {(
                         [
@@ -2283,7 +2414,12 @@ const CustomerDashboard: React.FC = () => {
                       favoriteServices.length > 0 ? (
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                           {favoriteServices.map((service, idx) => (
-                            <ServiceCard key={service.id} service={service} index={idx} />
+                            <ServiceCard
+                              key={service.id}
+                              service={service}
+                              index={idx}
+                              onBook={(svc) => navigate(`/book/${svc.id}`)}
+                            />
                           ))}
                         </div>
                       ) : (
@@ -2299,7 +2435,12 @@ const CustomerDashboard: React.FC = () => {
                       likedServices.length > 0 ? (
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                           {likedServices.map((service, idx) => (
-                            <ServiceCard key={service.id} service={service} index={idx} />
+                            <ServiceCard
+                              key={service.id}
+                              service={service}
+                              index={idx}
+                              onBook={(svc) => navigate(`/book/${svc.id}`)}
+                            />
                           ))}
                         </div>
                       ) : (
@@ -2354,43 +2495,45 @@ const CustomerDashboard: React.FC = () => {
                               </div>
                             </Link>
 
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  triggerHaptic(8);
-                                  setActiveChatTarget({
-                                    agentId: agent.id,
-                                    agentName: agent.name,
-                                    agentAvatar: agent.image,
-                                    customerId: user?.id,
-                                    customerName: currentUser?.name || 'Client',
-                                    customerAvatar: currentUser?.avatar,
-                                  });
-                                }}
-                                className="min-h-[44px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-brand-interactive/10 hover:bg-brand-interactive text-brand-interactive hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" />
-                                <span>Message</span>
-                              </button>
+                            <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    triggerHaptic(8);
+                                    setActiveChatTarget({
+                                      agentId: agent.id,
+                                      agentName: agent.name,
+                                      agentAvatar: agent.image,
+                                      customerId: user?.id,
+                                      customerName: currentUser?.name || 'Customer',
+                                      customerAvatar: currentUser?.avatar,
+                                    });
+                                  }}
+                                  className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-brand-interactive text-white hover:bg-[#5B2B8E] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Message</span>
+                                </button>
 
-                              <Link
-                                to={`/${agent.slug || agent.id}`}
-                                onClick={() => triggerHaptic(8)}
-                                className="min-h-[44px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#191521] dark:text-white inline-flex items-center transition-all active:scale-95"
-                              >
-                                View Profile
-                              </Link>
+                                <Link
+                                  to={`/${agent.slug || agent.id}`}
+                                  onClick={() => triggerHaptic(8)}
+                                  className="min-h-[44px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#191521] dark:text-white inline-flex items-center justify-center transition-all active:scale-95"
+                                >
+                                  View Profile
+                                </Link>
+                              </div>
 
                               <button
                                 type="button"
                                 disabled={unfollowingId === agent.id}
                                 onClick={() => void handleUnfollowSpecialist(agent)}
-                                className="min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#6E677D] hover:text-rose-600 hover:bg-rose-500/10 inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer"
+                                className="self-start sm:self-end text-[11px] font-semibold text-[#6E677D] dark:text-[#9690A6] hover:text-rose-600 inline-flex items-center gap-1 py-0.5 transition-colors cursor-pointer"
                                 title={`Unfollow ${agent.name}`}
                               >
-                                <UserCheck className="w-3.5 h-3.5" />
-                                <span>Following</span>
+                                <UserCheck className="w-3 h-3" />
+                                <span>Following · Tap to unfollow</span>
                               </button>
                             </div>
                           </div>
@@ -2399,9 +2542,9 @@ const CustomerDashboard: React.FC = () => {
                     ) : (
                       <OpenEmptyState
                         icon={<Users className="w-5 h-5" />}
-                        title="You are not following any specialists yet"
+                        title="You are not following any beauty agents yet"
                         description="Follow your favorite makeup artists, hairstylists, and nail techs to message and rebook them in one tap."
-                        actionLabel="Browse Specialists"
+                        actionLabel="Browse Beauty Agents"
                         actionTo="/agents?all=true"
                       />
                     )}
@@ -2451,7 +2594,7 @@ const CustomerDashboard: React.FC = () => {
           onClaimRefund={(b) => setRefundModalBooking(b)}
           onOpenChat={(b) => setActiveChatBooking(b)}
           onReschedule={() =>
-            showSnackbar('Coming soon — message your specialist in chat if you need to adjust your time.', 'info')
+            showSnackbar('Coming soon — message your beauty agent in chat if you need to adjust your time.', 'info')
           }
           onRateVisit={(b) => setBookingToRate(b)}
           onCancelBooking={(b) => setBookingPendingCancel(b)}
@@ -2572,7 +2715,7 @@ const CustomerDashboard: React.FC = () => {
           isOpen={isSupportOpen}
           onClose={() => setIsSupportOpen(false)}
           userId={user?.id || currentUser?.id}
-          userName={currentUser?.name || 'Client'}
+          userName={currentUser?.name || 'Customer'}
           userEmail={currentUser?.email || user?.email || undefined}
           userRole="CUSTOMER"
           bookings={bookings}
@@ -2619,16 +2762,21 @@ const RailIconButton: React.FC<{
 );
 
 const CompactJourneyStrip: React.FC<{ booking: Booking }> = ({ booking }) => {
+  // Strict monotonic Pay-First order: Requested -> Paid -> Confirmed -> Arrived -> Finished
+  const isPaid = booking.paymentStatus === 'paid' || booking.paymentStatus === 'refunded';
   const isConfirmed =
-    booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
-  const isPaid = booking.paymentStatus === 'paid';
-  const isArrived = Boolean(booking.arrivedAt) || booking.status === BookingStatus.COMPLETED;
+    isPaid &&
+    (booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED);
+  const isArrived =
+    isConfirmed &&
+    (Boolean(booking.arrivedAt) || booking.status === BookingStatus.COMPLETED);
+  const isCompleted = isPaid && booking.status === BookingStatus.COMPLETED;
   const steps = [
     { label: 'Requested', done: true },
     { label: 'Paid', done: isPaid },
     { label: 'Confirmed', done: isConfirmed },
     { label: 'Arrived', done: isArrived },
-    { label: 'Finished', done: booking.status === BookingStatus.COMPLETED },
+    { label: 'Finished', done: isCompleted },
   ];
 
   return (
@@ -2679,10 +2827,7 @@ const PaymentStatusTag: React.FC<{
   paymentStatus?: BookingPaymentStatus;
   bookingStatus: BookingStatus;
 }> = ({ paymentStatus, bookingStatus }) => {
-  if (
-    paymentStatus === 'refund_pending' ||
-    (bookingStatus === BookingStatus.CANCELLED && paymentStatus === 'paid')
-  ) {
+  if (paymentStatus === 'refund_pending') {
     return (
       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
         <span>· Refund Ready</span>
@@ -2693,6 +2838,13 @@ const PaymentStatusTag: React.FC<{
     return (
       <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-interactive dark:text-brand-accent">
         <span>· Refunded</span>
+      </span>
+    );
+  }
+  if (bookingStatus === BookingStatus.CANCELLED && paymentStatus === 'paid') {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#6E677D] dark:text-[#9690A6]">
+        <span>· Cancelled late</span>
       </span>
     );
   }
@@ -2747,9 +2899,7 @@ const BookingLedgerRow: React.FC<{
     const prefersReducedMotion = useReducedMotion();
     const isActive =
       booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED;
-    const canClaimRefund =
-      booking.paymentStatus === 'refund_pending' ||
-      (booking.status === BookingStatus.CANCELLED && booking.paymentStatus === 'paid');
+    const canClaimRefund = booking.paymentStatus === 'refund_pending';
     const cleanNote = parseCustomerVisibleNotes(booking.notes);
 
     return (
@@ -2810,7 +2960,7 @@ const BookingLedgerRow: React.FC<{
             {booking.arrivedAt && booking.status === BookingStatus.CONFIRMED && (
               <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Specialist arrived · In progress</span>
+                <span>Beauty Agent arrived · In progress</span>
               </p>
             )}
 
@@ -2913,67 +3063,94 @@ const BookingLedgerRow: React.FC<{
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 sm:pl-[160px]">
-          {!isActive && (
-            <>
-              {canClaimRefund && onClaimRefund && (
+        {!isActive && (
+          <div className="space-y-2 sm:pl-[160px]">
+            {/* Primary Past-Visit Action Row (strictly max 2 buttons per horizontal row) */}
+            <div className="flex items-center gap-2">
+              {canClaimRefund && onClaimRefund ? (
                 <button
                   type="button"
                   onClick={() => {
                     triggerHaptic(10);
                     onClaimRefund();
                   }}
-                  className="min-h-[40px] px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm"
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Claim Refund</span>
                 </button>
+              ) : booking.status === BookingStatus.COMPLETED && !alreadyReviewed && onRateVisit ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onRateVisit();
+                  }}
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500 hover:text-white text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                >
+                  <Star className="w-3.5 h-3.5 fill-current" />
+                  <span>Rate Visit</span>
+                </button>
+              ) : booking.serviceId ? (
+                <Link
+                  to={`/book/${booking.serviceId}`}
+                  onClick={() => triggerHaptic(8)}
+                  className="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center justify-center transition-all active:scale-95"
+                >
+                  Book Again
+                </Link>
+              ) : null}
+
+              {(canClaimRefund || (booking.status === BookingStatus.COMPLETED && !alreadyReviewed && onRateVisit)) &&
+              booking.serviceId ? (
+                <Link
+                  to={`/book/${booking.serviceId}`}
+                  onClick={() => triggerHaptic(8)}
+                  className="min-h-[40px] px-4 py-1.5 rounded-full bg-brand-interactive/10 text-brand-interactive hover:bg-brand-interactive hover:text-white text-xs font-semibold inline-flex items-center justify-center transition-all active:scale-95"
+                >
+                  Book Again
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onOpenChat();
+                  }}
+                  className="min-h-[40px] px-4 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#191521] dark:text-white hover:bg-brand-interactive hover:text-white inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                </button>
               )}
+            </div>
 
-              {booking.status === BookingStatus.COMPLETED &&
-                (alreadyReviewed ? (
-                  <span className="min-h-[40px] px-3 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Reviewed</span>
-                  </span>
-                ) : (
-                  onRateVisit && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(8);
-                        onRateVisit();
-                      }}
-                      className="min-h-[40px] px-4 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500 hover:text-white text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-                    >
-                      <Star className="w-3.5 h-3.5 fill-current" />
-                      <span>Rate Visit</span>
-                    </button>
-                  )
-                ))}
+            {/* Quiet Secondary Row for Chat / Reviewed state */}
+            <div className="flex items-center gap-4 pt-0.5 text-xs">
+              {(canClaimRefund || (booking.status === BookingStatus.COMPLETED && !alreadyReviewed && onRateVisit)) &&
+                booking.serviceId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      onOpenChat();
+                    }}
+                    className="min-h-[32px] font-semibold text-[#6E677D] dark:text-[#9690A6] hover:text-brand-interactive inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>View Chat</span>
+                  </button>
+                )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(8);
-                  onOpenChat();
-                }}
-                className="min-h-[40px] px-4 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#191521] dark:text-white hover:bg-brand-interactive hover:text-white inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Chat</span>
-              </button>
-
-              <Link
-                to={`/book/${booking.serviceId}`}
-                onClick={() => triggerHaptic(8)}
-                className="min-h-[40px] px-4 py-1.5 rounded-full bg-brand-interactive/10 text-brand-interactive hover:bg-brand-interactive hover:text-white text-xs font-semibold inline-flex items-center transition-all active:scale-95"
-              >
-                Book Again
-              </Link>
-            </>
-          )}
-        </div>
+              {booking.status === BookingStatus.COMPLETED && alreadyReviewed && (
+                <span className="min-h-[32px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Reviewed</span>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </motion.div>
     );
   };

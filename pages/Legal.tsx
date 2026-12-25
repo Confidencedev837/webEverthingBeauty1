@@ -24,19 +24,19 @@ const Legal: React.FC = () => {
         sections: [
           {
             subtitle: '1. Data Controller & Scope',
-            text: 'Everything Beauty ("Company", "we", "our", "us"), operating at https://www.everythingbeauty.app, acts as the Data Controller for personal data collected through our website, web application, and booking communications. This Policy complies with the Nigeria Data Protection Act (NDPA 2023) and applies to all Clients, independent Beauty Specialists ("Specialists"), and visitors.'
+            text: 'Everything Beauty ("Company", "we", "our", "us"), operating at https://www.everythingbeauty.app, acts as the Data Controller for personal data collected through our website, web application, and booking communications. This Policy complies with the Nigeria Data Protection Act (NDPA 2023) and applies to all Customers, independent Beauty Agents ("Beauty Agents"), and visitors.'
           },
           {
             subtitle: '2. Information We Collect',
-            text: 'We collect only data necessary to operate a safe, reliable beauty marketplace: (a) Identity & Contact Data: full name, email address, WhatsApp/phone number, and account role; (b) Booking & Location Data: service addresses, landmarks, optional GPS coordinates explicitly submitted during checkout, appointment dates/times, and booking notes; (c) Specialist Verification & Portfolio Data: specialty, years of experience, service pricing, portfolio photos/videos, and payout bank details where provided; (d) Technical & Usage Data: device/browser metadata, privacy-friendly page analytics, and local storage keys used solely for session continuity and notification rate-limiting.'
+            text: 'We collect only data necessary to operate a safe, reliable beauty marketplace: (a) Identity & Contact Data: full name, email address, WhatsApp/phone number, and account role; (b) Booking & Location Data: service addresses, landmarks, optional GPS coordinates explicitly submitted during checkout, appointment dates/times, and booking notes; (c) Beauty Agent Verification & Portfolio Data: specialty, years of experience, service pricing, portfolio photos/videos, and payout bank details where provided; (d) Technical & Usage Data: device/browser metadata, privacy-friendly page analytics, and local storage keys used solely for session continuity and notification rate-limiting.'
           },
           {
             subtitle: '3. Lawful Basis & How We Use Your Data',
-            text: 'We process personal data strictly under lawful bases recognized by the NDPA 2023: (a) Contract Performance — to match Clients with Specialists, dispatch booking confirmations, reminders, and status updates via email and WhatsApp, and facilitate in-app chat; (b) Legitimate Interests — to verify Specialists, prevent fraud, enforce anti-circumvention rules, and improve platform speed and reliability; (c) Consent — for optional GPS pin sharing, Google Sign-In, and promotional updates; and (d) Legal Obligation — to comply with Nigerian tax, regulatory, or lawful law-enforcement requests.'
+            text: 'We process personal data strictly under lawful bases recognized by the NDPA 2023: (a) Contract Performance — to match Customers with Beauty Agents, dispatch booking confirmations, reminders, and status updates via email and WhatsApp, and facilitate in-app chat; (b) Legitimate Interests — to verify Beauty Agents, prevent fraud, enforce anti-circumvention rules, and improve platform speed and reliability; (c) Consent — for optional GPS pin sharing, Google Sign-In, and promotional updates; and (d) Legal Obligation — to comply with Nigerian tax, regulatory, or lawful law-enforcement requests.'
           },
           {
             subtitle: '4. Data Sharing & Vetted Subprocessors',
-            text: 'We never sell, rent, or trade your personal data. Necessary booking details (name, service location, and appointment time) are shared strictly between the Client and the assigned Specialist to fulfill a confirmed or requested booking. We rely on vetted infrastructure providers bound by strict confidentiality and security standards: Supabase (database, authentication, and media storage), Resend (transactional and notification email delivery), Google Identity Services (optional sign-in), and Vercel (application hosting and aggregate web analytics).'
+            text: 'We never sell, rent, or trade your personal data. Necessary booking details (name, service location, and appointment time) are shared strictly between the Customer and the assigned Beauty Agent to fulfill a confirmed or requested booking. We rely on vetted infrastructure providers bound by strict confidentiality and security standards: Supabase (database, authentication, and media storage), Resend (transactional and notification email delivery), Google Identity Services (optional sign-in), and Vercel (application hosting and aggregate web analytics).'
           },
           {
             subtitle: '5. Security, Access Controls & Credentials',
@@ -62,19 +62,19 @@ const Legal: React.FC = () => {
           },
           {
             subtitle: '2. Marketplace Intermediary Role (No Employment or Agency)',
-            text: 'Everything Beauty is strictly a neutral technology marketplace connecting Clients with independent third-party Specialists. Everything Beauty does NOT provide beauty, hair, nail, barbing, or cosmetic services, and Specialists are NOT employees, partners, agents, or representatives of Everything Beauty. Any contract for beauty services is formed strictly and exclusively between the Client and the Specialist.'
+            text: 'Everything Beauty is strictly a neutral technology marketplace connecting Customers with independent third-party Beauty Agents. Everything Beauty does NOT provide beauty, hair, nail, barbing, or cosmetic services, and Beauty Agents are NOT employees, partners, agents, or representatives of Everything Beauty. Any contract for beauty services is formed strictly and exclusively between the Customer and the Beauty Agent.'
           },
           {
             subtitle: '3. Health, Allergies, Hygiene & Physical Safety',
-            text: 'Clients are solely responsible for disclosing all allergies, skin sensitivities, medical conditions, medications, or pregnancy before any service begins, and for inspecting tools and products prior to application. Specialists are solely responsible for sanitation, sterilization, licensing, and safe execution of their craft. While we review Specialist profiles prior to verification, we do not conduct universal criminal background checks or medical audits and make no warranty regarding physical outcomes or personal safety. Either party may refuse or halt a session immediately if unsafe, abusive, or unsanitary conditions arise.'
+            text: 'Customers are solely responsible for disclosing all allergies, skin sensitivities, medical conditions, medications, or pregnancy before any service begins, and for inspecting tools and products prior to application. Beauty Agents are solely responsible for sanitation, sterilization, licensing, and safe execution of their craft. While we review Beauty Agent profiles prior to verification, we do not conduct universal criminal background checks or medical audits and make no warranty regarding physical outcomes or personal safety. Either party may refuse or halt a session immediately if unsafe, abusive, or unsanitary conditions arise.'
           },
           {
             subtitle: '4. Escrow Payment Protection, Refunds & Cancellations',
-            text: 'All upfront client payments are held securely in escrow by Everything Beauty until the appointment is completed. If a client cancels within policy or a Specialist declines a paid booking, funds remain held and protected by Everything Beauty and are refunded fairly according to cancellation rules. Specialist earnings from completed appointments unlock for manual withdrawal two (2) hours after the service ends. Published service rates are displayed in Nigerian Naira (NGN). Cancellations or rescheduling made at least 4 hours prior to the confirmed appointment time carry no platform penalty unless otherwise stated on the service listing. Late cancellations or no-shows may incur a convenience/dispatch charge or account restriction. Users strictly agree NOT to bypass the Platform or solicit off-platform bookings to evade platform policies or fees; circumvention results in immediate permanent account termination.'
+            text: 'All upfront customer payments are held securely in escrow by Everything Beauty until the appointment is completed. If a customer cancels within policy or a Beauty Agent declines a paid booking, funds remain held and protected by Everything Beauty and are refunded fairly according to cancellation rules. Beauty Agent earnings from completed appointments unlock for manual withdrawal two (2) hours after the service ends. Published service rates are displayed in Nigerian Naira (NGN). Cancellations or rescheduling made at least 4 hours prior to the confirmed appointment time carry no platform penalty unless otherwise stated on the service listing. Late cancellations or no-shows may incur a convenience/dispatch charge or account restriction. Users strictly agree NOT to bypass the Platform or solicit off-platform bookings to evade platform policies or fees; circumvention results in immediate permanent account termination.'
           },
           {
             subtitle: '5. Payout Account Security & 14-Day Update Rule',
-            text: 'To protect Specialist earnings from unauthorized changes or account takeover, newly registered accounts complete an initial 20-day verification hold before adding payout bank details. Once saved, payout bank account details may only be updated once every fourteen (14) days. Requests for urgent verified changes during a cooldown window may be reviewed by Everything Beauty support after identity confirmation.'
+            text: 'To protect Beauty Agent earnings from unauthorized changes or account takeover, newly registered accounts complete an initial 20-day verification hold before adding payout bank details. Once saved, payout bank account details may only be updated once every fourteen (14) days. Requests for urgent verified changes during a cooldown window may be reviewed by Everything Beauty support after identity confirmation.'
           },
           {
             subtitle: '6. Zero-Tolerance Conduct & Platform Discretion',
@@ -82,7 +82,7 @@ const Legal: React.FC = () => {
           },
           {
             subtitle: '7. Disclaimer of Warranties',
-            text: 'The Platform is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied, including merchantability, fitness for a particular purpose, uninterrupted uptime, or satisfaction with any Specialist service.'
+            text: 'The Platform is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, express or implied, including merchantability, fitness for a particular purpose, uninterrupted uptime, or satisfaction with any Beauty Agent service.'
           },
           {
             subtitle: '8. Strict Limitation of Liability (Company & Stakeholders)',
@@ -102,28 +102,28 @@ const Legal: React.FC = () => {
 
     return {
       title: 'Partner Agreement',
-      effectiveDate: 'Effective December 2026 | Independent Specialist Terms',
+      effectiveDate: 'Effective December 2026 | Independent Beauty Agent Terms',
       icon: <Shield className="w-10 h-10 sm:w-12 sm:h-12 text-brand-interactive" />,
       sections: [
         {
           subtitle: '1. Independent Contractor Status',
-          text: 'By registering or operating as a Beauty Specialist ("Partner") on Everything Beauty, you operate strictly as an independent business contractor, not an employee, worker, franchisee, or legal agent of Everything Beauty. You bear sole responsibility for your own tools, products, transportation, insurance, and Nigerian tax obligations.'
+          text: 'By registering or operating as a Beauty Agent ("Partner") on Everything Beauty, you operate strictly as an independent business contractor, not an employee, worker, franchisee, or legal agent of Everything Beauty. You bear sole responsibility for your own tools, products, transportation, insurance, and Nigerian tax obligations.'
         },
         {
           subtitle: '2. Authenticity, Hygiene & Professional Standards',
-          text: 'You warrant that all profile details, certifications, and portfolio photos/videos represent your own genuine work, and that you hold any permits required for your craft. You agree to maintain strict tool sterilization, fresh product standards, punctuality, and respectful conduct at every Client doorstep or studio session.'
+          text: 'You warrant that all profile details, certifications, and portfolio photos/videos represent your own genuine work, and that you hold any permits required for your craft. You agree to maintain strict tool sterilization, fresh product standards, punctuality, and respectful conduct at every Customer doorstep or studio session.'
         },
         {
           subtitle: '3. Escrow Hold, Payouts & 14-Day Bank Account Rule',
-          text: 'Client payments are held securely in escrow until a booking is completed. If a client cancels or you decline a paid booking, the funds remain held and are refunded according to platform policy. Earnings from completed bookings unlock for manual withdrawal 2 hours after the service ends. For security, payout bank account details may only be added after your initial 20-day verification period and can only be updated once every 14 days.'
+          text: 'Customer payments are held securely in escrow until a booking is completed. If a customer cancels or you decline a paid booking, the funds remain held and are refunded according to platform policy. Earnings from completed bookings unlock for manual withdrawal 2 hours after the service ends. For security, payout bank account details may only be added after your initial 20-day verification period and can only be updated once every 14 days.'
         },
         {
           subtitle: '4. Pricing Transparency, Fees & Non-Circumvention',
-          text: 'You must honor the exact Naira (NGN) rates published on your active service listings without surprise surcharges at the Client doorstep. Everything Beauty may charge disclosed platform service commissions or listing fees. Diverting Platform-introduced Clients off-platform to evade fees or policies is grounds for immediate permanent removal.'
+          text: 'You must honor the exact Naira (NGN) rates published on your active service listings without surprise surcharges at the Customer doorstep. Everything Beauty may charge disclosed platform service commissions or listing fees. Diverting Platform-introduced Customers off-platform to evade fees or policies is grounds for immediate permanent removal.'
         },
         {
           subtitle: '5. Full Partner Indemnification',
-          text: 'You assume 100% liability for the services you perform and agree to indemnify and hold harmless Everything Beauty, its founders, directors, officers, shareholders, and stakeholders against any Client claim, bodily injury, allergic reaction, property damage, or regulatory dispute arising from your services, products, or conduct.'
+          text: 'You assume 100% liability for the services you perform and agree to indemnify and hold harmless Everything Beauty, its founders, directors, officers, shareholders, and stakeholders against any Customer claim, bodily injury, allergic reaction, property damage, or regulatory dispute arising from your services, products, or conduct.'
         }
       ]
     };

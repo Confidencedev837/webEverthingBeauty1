@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useParams, Link, useLocation, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence, useScroll, useAnimationControls, useMotionValueEvent } from 'framer-motion';
+import { motion, AnimatePresence, useScroll, useAnimationControls, useMotionValueEvent, useReducedMotion } from 'framer-motion';
 import { Star, Clock, MapPin, Heart, Bookmark, Share2, Check, ArrowRight, Calendar, Play, Pause, Volume2, VolumeX, Maximize, ChevronLeft, MessageSquare, Send, AlertCircle, RefreshCw, User, X } from 'lucide-react';
 import { Service, Review, ServiceGalleryItem, UserRole } from '../types';
 import {
   getServiceById,
+  getServicesByAgentId,
+  getServicesByIds,
   getReviewsForService,
   createReview,
   isVideoUrl,
@@ -19,9 +21,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import { buildPublicShareUrl } from '../constants';
-import { notifyServiceLiked, notifyServiceMilestone } from '../services/emailService';
+import { notifyServiceLiked, notifyServiceMilestone, recordServiceActivity } from '../services/emailService';
 import BookingModal from '../components/BookingModal';
 import BookingChatDrawer from '../components/BookingChatDrawer';
+import ServiceDiscoveryRail from '../components/ServiceDiscoveryRail';
 import InstagramMediaCarousel, {
   CarouselMediaSlide,
   InstagramCarouselDots,
@@ -32,27 +35,124 @@ import {
   markPendingScrollRestore,
   prepareAuthRedirect,
   getBookingDraft,
+  recordRecentlyViewedService,
+  getRecentlyViewedServiceIds,
 } from '../services/navigationState';
+import {
+  ServiceMorphRouteState,
+  RectSnapshot,
+  computeRectFlipDelta,
+  setPendingReverseHero,
+} from '../components/motion/iosMorph';
 
 const ServiceDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const prefersReducedMotion = useReducedMotion() ?? false;
+  const routeState = location.state as ServiceMorphRouteState | null;
+  const initialMorphService = routeState?.morphService ?? (id ? getCached<Service>(`service:${id}`) ?? null : null);
+
   const { user, currentUser, role, loading: authLoading } = useAuth();
   const { showSnackbar } = useSnackbar();
-  const [service, setService] = useState<Service | null>(null);
+  const [service, setService] = useState<Service | null>(initialMorphService);
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialMorphService);
   const [error, setError] = useState<string | null>(null);
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   const [isInquiryChatOpen, setIsInquiryChatOpen] = useState(false);
-  const [isLiked, setIsLiked] = useState(false);
-  const [isFavorite, setIsFavorite] = useState(false);
-  const [likesCount, setLikesCount] = useState(0);
-  const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
+  const [isLiked, setIsLiked] = useState(Boolean(initialMorphService?.isLiked));
+  const [isFavorite, setIsFavorite] = useState(Boolean(initialMorphService?.isFavorite));
+  const [likesCount, setLikesCount] = useState(initialMorphService?.likesCount ?? 0);
+  const [currentMediaIndex, setCurrentMediaIndex] = useState(routeState?.morphSlideIdx ?? 0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const heroMediaRef = useRef<HTMLDivElement>(null);
+  const lastFlippedKeyRef = useRef<string | null>(null);
+  const prevRouteIdRef = useRef<string | undefined>(id);
+  const discoveryRequestIdRef = useRef(0);
+
+  const [moreByAgentServices, setMoreByAgentServices] = useState<Service[]>([]);
+  const [loadingMoreByAgent, setLoadingMoreByAgent] = useState(false);
+  const [recentlyViewedServices, setRecentlyViewedServices] = useState<Service[]>([]);
+  const [loadingRecentlyViewed, setLoadingRecentlyViewed] = useState(false);
+
+  // Sync immediate morph preview & reset local media UI when switching services in-place
+  useLayoutEffect(() => {
+    if (prevRouteIdRef.current === id) return;
+    prevRouteIdRef.current = id;
+
+    const nextPreview =
+      routeState?.morphService ?? (id ? getCached<Service>(`service:${id}`) ?? null : null);
+    if (nextPreview) {
+      setService(nextPreview);
+      setLoading(false);
+    }
+    setMoreByAgentServices([]);
+    setLoadingMoreByAgent(true);
+    setCurrentMediaIndex(routeState?.morphSlideIdx ?? 0);
+    setIsPlaying(false);
+    setVideoError(false);
+    setIsLightboxOpen(false);
+    setIsDescExpanded(false);
+    setShowReviewForm(false);
+    setReviewError(null);
+    if (!routeState?.sourceMediaRect) {
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+    }
+  }, [id, routeState?.morphService, routeState?.morphSlideIdx, routeState?.sourceMediaRect, prefersReducedMotion]);
+
+  // Pure GPU-composited 60fps FLIP morph from tapped ServiceCard / Rail tile media -> full-page hero media
+  useLayoutEffect(() => {
+    if (prefersReducedMotion) return;
+    const fromRect = routeState?.sourceMediaRect;
+    const el = heroMediaRef.current;
+    if (!fromRect || !el) return;
+
+    const flipKey = `${service?.id || id || ''}:${Math.round(fromRect.left)}:${Math.round(fromRect.top)}:${Math.round(fromRect.width)}`;
+    if (lastFlippedKeyRef.current === flipKey) return;
+    lastFlippedKeyRef.current = flipKey;
+
+    window.scrollTo(0, 0);
+    const toRect = el.getBoundingClientRect();
+    const delta = computeRectFlipDelta(fromRect, {
+      left: toRect.left,
+      top: toRect.top,
+      width: toRect.width,
+      height: toRect.height,
+    });
+    if (!delta) return;
+
+    el.animate(
+      [
+        {
+          transform: `translate3d(${delta.dx}px, ${delta.dy}px, 0) scale(${delta.scaleX}, ${delta.scaleY})`,
+        },
+        {
+          transform: 'translate3d(0px, 0px, 0) scale(1, 1)',
+        },
+      ],
+      {
+        duration: 340,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      }
+    );
+  }, [routeState?.sourceMediaRect, prefersReducedMotion, service?.id, id]);
+
+  const handleBackToServices = useCallback(() => {
+    clearLastServiceId();
+    markPendingScrollRestore('/services');
+    const rect = heroMediaRef.current?.getBoundingClientRect();
+    if (service?.id && rect && rect.width > 0 && rect.height > 0) {
+      setPendingReverseHero(service.id, {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+  }, [service?.id]);
   const [hasNudged, setHasNudged] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const touchEndX = useRef<number | null>(null);
@@ -127,20 +227,29 @@ const ServiceDetail: React.FC = () => {
     setService(realService);
     setLastServiceId(realService.slug || realId);
 
-    // Upgrade legacy UUID URL silently to clean slug URL (e.g. /services/medium-knotless-braids)
+    // Upgrade legacy UUID URL silently to clean slug URL while preserving morph background state
     if (realService.slug && id !== realService.slug) {
-      navigate(`/services/${realService.slug}${location.search}${location.hash}`, { replace: true });
+      navigate(`/services/${realService.slug}${location.search}${location.hash}`, {
+        replace: true,
+        state: location.state,
+      });
     }
 
     const reviewsRes = await getReviewsForService(realId);
 
-    // Track a real view once per session (ignoring the owning specialist viewing their own listing)
+    // Track a real view once per session (ignoring the owning beauty agent viewing their own listing)
     if (!user || user.id !== realService.agentId) {
+      void recordServiceActivity({
+        serviceId: realId,
+        eventType: 'view',
+        viewerUserId: user?.id,
+        viewerAreaHint: currentUser?.address,
+      });
       void incrementServiceView(realId).then((newCount) => {
         if (newCount && newCount > 0) {
           void notifyServiceMilestone({
             agentId: realService.agentId,
-            agentName: realService.agentName || 'Specialist',
+            agentName: realService.agentName || 'Beauty Agent',
             serviceId: realId,
             serviceName: realService.name,
             serviceImage: realService.image,
@@ -162,6 +271,47 @@ const ServiceDetail: React.FC = () => {
     getFavoriteServiceIds(effectiveUserId).then((ids) => setIsFavorite(ids.includes(realId)));
 
     setLoading(false);
+
+    // Record view in recently-viewed history & fetch both discovery rails in parallel
+    const reqId = ++discoveryRequestIdRef.current;
+    const priorRecentIds = getRecentlyViewedServiceIds(realId, 10);
+    recordRecentlyViewedService(realId);
+
+    if (realService.agentId) {
+      setLoadingMoreByAgent(true);
+      void getServicesByAgentId(realService.agentId)
+        .then((res) => {
+          if (discoveryRequestIdRef.current !== reqId) return;
+          const others = (res.data || []).filter((item) => item.id !== realId);
+          setMoreByAgentServices(others);
+        })
+        .finally(() => {
+          if (discoveryRequestIdRef.current === reqId) {
+            setLoadingMoreByAgent(false);
+          }
+        });
+    } else {
+      setMoreByAgentServices([]);
+      setLoadingMoreByAgent(false);
+    }
+
+    if (priorRecentIds.length > 0) {
+      setLoadingRecentlyViewed(true);
+      void getServicesByIds(priorRecentIds)
+        .then((res) => {
+          if (discoveryRequestIdRef.current !== reqId) return;
+          const recent = (res.data || []).filter((item) => item.id !== realId);
+          setRecentlyViewedServices(recent);
+        })
+        .finally(() => {
+          if (discoveryRequestIdRef.current === reqId) {
+            setLoadingRecentlyViewed(false);
+          }
+        });
+    } else {
+      setRecentlyViewedServices([]);
+      setLoadingRecentlyViewed(false);
+    }
   };
 
   useEffect(() => {
@@ -216,9 +366,15 @@ const ServiceDetail: React.FC = () => {
       return;
     }
     if (nextState) {
+      void recordServiceActivity({
+        serviceId: service.id,
+        eventType: 'like',
+        viewerUserId: user?.id,
+        viewerAreaHint: currentUser?.address,
+      });
       void notifyServiceLiked({
         agentId: service.agentId,
-        agentName: service.agentName || 'Specialist',
+        agentName: service.agentName || 'Beauty Agent',
         serviceId: service.id,
         serviceName: service.name,
         likerId: user?.id,
@@ -239,6 +395,14 @@ const ServiceDetail: React.FC = () => {
       setIsFavorite(!nextState);
       showSnackbar(res.error || 'Could not update favorite status', 'error');
       return;
+    }
+    if (nextState) {
+      void recordServiceActivity({
+        serviceId: service.id,
+        eventType: 'save',
+        viewerUserId: user?.id,
+        viewerAreaHint: currentUser?.address,
+      });
     }
     showSnackbar(
       nextState
@@ -395,7 +559,7 @@ const ServiceDetail: React.FC = () => {
           return;
         }
         if (role === UserRole.AGENT) {
-          showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
+          showSnackbar('Beauty Agent accounts cannot book appointments. Please sign in with a customer account.', 'error');
           navigate(`/services/${service.id}`, { replace: true });
           return;
         }
@@ -412,11 +576,41 @@ const ServiceDetail: React.FC = () => {
       return;
     }
     if (role === UserRole.AGENT) {
-      showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
+      showSnackbar('Beauty Agent accounts cannot book appointments. Please sign in with a customer account.', 'error');
       return;
     }
     navigate(`/book/${service.id}`);
   };
+
+  const handleSelectDiscoveryService = useCallback(
+    (targetService: Service, sourceMediaRect: RectSnapshot | null) => {
+      const morphState: ServiceMorphRouteState = {
+        morphService: targetService,
+        sourceMediaRect,
+        morphSlideIdx: 0,
+      };
+      navigate(`/services/${targetService.slug || targetService.id}`, {
+        state: morphState,
+      });
+    },
+    [navigate]
+  );
+
+  const handleBookDiscoveryService = useCallback(
+    (targetService: Service) => {
+      if (!user) {
+        showSnackbar('Please sign in or register to book this service.', 'info');
+        navigate(prepareAuthRedirect(`/book/${targetService.id}`));
+        return;
+      }
+      if (role === UserRole.AGENT) {
+        showSnackbar('Beauty Agent accounts cannot book appointments. Please sign in with a customer account.', 'error');
+        return;
+      }
+      navigate(`/book/${targetService.id}`);
+    },
+    [user, role, navigate, showSnackbar]
+  );
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -519,7 +713,7 @@ const ServiceDetail: React.FC = () => {
   const currentMedia = gallery[currentMediaIndex] || gallery[0];
 
   return (
-    <div className="pt-24 pb-24 bg-brand-background dark:bg-[#0D0D0D] relative overflow-hidden">
+    <div className="pt-24 pb-24 min-h-screen bg-brand-background dark:bg-[#0D0D0D] relative overflow-hidden">
       {/* Luxury Beauty Ambient Backdrop Mesh for Glassmorphic Layers */}
       <div className="glass-ambient-mesh" aria-hidden="true" />
 
@@ -528,17 +722,14 @@ const ServiceDetail: React.FC = () => {
         <nav className="flex items-center gap-3 text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-6 sm:mb-8">
           <Link
             to="/services?all=true"
-            onClick={() => {
-              clearLastServiceId();
-              markPendingScrollRestore('/services');
-            }}
+            onClick={handleBackToServices}
             className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 dark:bg-[#1A1A1A]/90 border border-[#E6DCF2] dark:border-[#2C2438] text-sm font-bold text-[#1A1A1A] dark:text-white hover:border-brand-interactive/50 hover:text-brand-interactive shadow-sm backdrop-blur-md active:scale-95 transition-all inline-flex items-center gap-2 shrink-0"
           >
             <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
             <span>Services</span>
           </Link>
           <span className="text-base text-[#8C839B] dark:text-[#666]">/</span>
-          <span className="text-sm font-bold text-brand-interactive truncate max-w-[220px] sm:max-w-md">
+          <span className="text-sm font-bold text-brand-interactive truncate max-w-[200px] sm:max-w-md">
             {service.category}
           </span>
         </nav>
@@ -547,11 +738,10 @@ const ServiceDetail: React.FC = () => {
           {/* Main Content */}
           <div className="lg:col-span-2">
             <div className="mb-8 group">
-              {/* Continuous Zero-Gap Instagram Filmstrip Viewer (Exact 3:4 Portrait Ratio) */}
-              <motion.div
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="relative w-full max-w-2xl mx-auto lg:max-w-none"
+              {/* Continuous Zero-Gap Instagram Filmstrip Viewer (Pure GPU FLIP Hero Target) */}
+              <div
+                ref={heroMediaRef}
+                className="relative w-full max-w-2xl mx-auto lg:max-w-none transform-gpu will-change-transform"
               >
                 <InstagramMediaCarousel
                   slides={carouselSlides}
@@ -620,7 +810,7 @@ const ServiceDetail: React.FC = () => {
                     className="pt-3 pb-1"
                   />
                 )}
-              </motion.div>
+              </div>
 
               {/* Hero Action Row: Thumbnail Strip on Left + Radiant Book Now Button on Right */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-4 relative z-20 px-1">
@@ -674,23 +864,23 @@ const ServiceDetail: React.FC = () => {
                     </span>
                   </div>
                   <span className="font-black text-white text-xl sm:text-2xl lg:text-[26px] tracking-tight leading-none">
-                    ₦{service.price.toLocaleString()}
+                    ₦{(service.price ?? 0).toLocaleString()}
                   </span>
                 </motion.button>
               </div>
             </div>
 
             <div className="mt-6 sm:mt-8 mb-12">
-              {/* Category Kicker - Clean bold compact typography (No rounded box) */}
+              {/* Category Kicker - Clean natural sentence-case typography */}
               {service.category && (
                 <div className="mb-2">
-                  <span className="text-xs sm:text-[13px] font-black uppercase tracking-[0.22em] text-brand-interactive dark:text-brand-accent">
+                  <span className="text-xs sm:text-sm font-semibold text-brand-interactive dark:text-brand-accent">
                     {service.category}
                   </span>
                 </div>
               )}
 
-              {/* Title & Clean Quick Actions - Guaranteed single line on all screen sizes */}
+              {/* Title & Clean Quick Actions */}
               <div className="flex flex-row items-center justify-between gap-3 sm:gap-4 mb-3 w-full">
                 <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif font-black tracking-tight text-[#1A1A1A] dark:text-white flex-1 min-w-0 line-clamp-1">
                   {service.name}
@@ -757,12 +947,12 @@ const ServiceDetail: React.FC = () => {
                 </div>
 
                 {/* Divider */}
-                {service.durationMins > 0 && (
+                {(service.durationMins ?? 0) > 0 && (
                   <span className="text-gray-300 dark:text-[#333] font-black select-none text-xs">•</span>
                 )}
 
                 {/* Duration */}
-                {service.durationMins > 0 && (
+                {(service.durationMins ?? 0) > 0 && (
                   <div className="flex items-center space-x-1.5">
                     <Clock className="w-4 h-4 text-brand-interactive dark:text-brand-accent shrink-0" />
                     <span className="font-black tracking-tight text-[#1A1A1A] dark:text-white">
@@ -809,7 +999,7 @@ const ServiceDetail: React.FC = () => {
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm sm:text-base font-bold text-[#1A1A1A] dark:text-white truncate group-hover/spec:text-brand-interactive transition-colors">
-                        {service.agentName || 'Verified Specialist'}
+                        {service.agentName || 'Verified Beauty Agent'}
                       </p>
                       <p className="text-xs text-[#6C757D] dark:text-[#A0A0A0] truncate">
                         {[service.agentSpecialty || service.category, service.agentLocation]
@@ -824,7 +1014,7 @@ const ServiceDetail: React.FC = () => {
                       type="button"
                       onClick={() => {
                         if (!user) {
-                          showSnackbar('Please sign in to message this specialist.', 'info');
+                          showSnackbar('Please sign in to message this beauty agent.', 'info');
                           navigate(prepareAuthRedirect(`/services/${service.id}`));
                           return;
                         }
@@ -836,7 +1026,7 @@ const ServiceDetail: React.FC = () => {
                       className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-[#1C1C22] hover:bg-brand-interactive hover:text-white text-[#1A1A1A] dark:text-white border border-[#E2D8EE] dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer shadow-sm"
                     >
                       <MessageSquare className="w-4 h-4 text-brand-interactive group-hover:text-current shrink-0" />
-                      <span>Message Specialist</span>
+                      <span>Message Beauty Agent</span>
                     </button>
                   )}
                 </div>
@@ -892,7 +1082,7 @@ const ServiceDetail: React.FC = () => {
                 <div className="flex justify-between items-center mb-6">
                   <div className="flex items-center gap-3">
                     <h3 className="text-xl sm:text-2xl font-serif font-black text-[#1B1420] dark:text-white">
-                      Client Reviews
+                      Customer Reviews
                     </h3>
                     <span className="glass-pill px-3 py-1 text-xs font-black text-brand-interactive dark:text-brand-accent">
                       {reviews.length}
@@ -1006,7 +1196,7 @@ const ServiceDetail: React.FC = () => {
                     ))
                   ) : (
                     <div className="glass-panel p-8 text-center text-[#6C757D] dark:text-[#A0A0A0]">
-                      <p className="text-base font-medium">No client reviews yet. Be the first to book and share your feedback!</p>
+                      <p className="text-base font-medium">No customer reviews yet. Be the first to book and share your feedback!</p>
                     </div>
                   )}
                 </div>
@@ -1024,7 +1214,7 @@ const ServiceDetail: React.FC = () => {
               >
                 <div className="mb-4">
                   <div className="text-[#6C757D] text-xs font-bold uppercase tracking-wider mb-1">Service Price</div>
-                  <div className="text-3xl sm:text-4xl lg:text-[44px] font-serif font-black text-[#111111] dark:text-white tracking-tight">₦{service.price.toLocaleString()}</div>
+                  <div className="text-3xl sm:text-4xl lg:text-[44px] font-serif font-black text-[#111111] dark:text-white tracking-tight">₦{(service.price ?? 0).toLocaleString()}</div>
                 </div>
 
                 <div className="space-y-2.5 mb-5">
@@ -1067,19 +1257,61 @@ const ServiceDetail: React.FC = () => {
                       </div>
                     )}
                     <div>
-                      <div className="text-xs sm:text-[13px] font-black uppercase tracking-[0.16em] text-brand-interactive dark:text-brand-accent mb-0.5">Service by</div>
+                      <div className="text-xs font-bold text-brand-interactive dark:text-brand-accent mb-0.5">Service by</div>
                       <div className="text-base sm:text-lg font-serif font-black text-[#1A1A1A] dark:text-white leading-snug">{service.agentName}</div>
                       <div className="text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0]">{service.agentSpecialty}</div>
                     </div>
                   </div>
                   <Link to={`/${service.agentSlug || service.agentId}`} className="flex items-center text-xs font-bold text-brand-interactive group">
-                    View Full Artist Profile <ArrowRight className="ml-1.5 w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                    View Beauty Agent Profile <ArrowRight className="ml-1.5 w-4 h-4 group-hover:translate-x-1 transition-transform" />
                   </Link>
                 </motion.div>
               )}
             </div>
           </div>
         </div>
+
+        {/* Discovery Row 1: More Services by this Beauty Agent */}
+        <ServiceDiscoveryRail
+          title={
+            <>
+              More from{' '}
+              <span className="font-editorial font-normal text-brand-interactive dark:text-brand-accent">
+                {(service.agentName || 'this Beauty Agent').trim().split(/\s+/)[0]}
+              </span>
+            </>
+          }
+          subtitle={`Other treatments and looks by ${service.agentName || 'this Beauty Agent'}`}
+          services={moreByAgentServices}
+          loading={loadingMoreByAgent}
+          showAgentName={false}
+          viewAllTo={service.agentId ? `/${service.agentSlug || service.agentId}` : undefined}
+          viewAllLabel="View All"
+          currentUserId={user?.id}
+          onSelectService={handleSelectDiscoveryService}
+          onBookService={handleBookDiscoveryService}
+        />
+
+        {/* Discovery Row 2: Recently Viewed Services */}
+        <ServiceDiscoveryRail
+          title={
+            <>
+              Recently{' '}
+              <span className="font-editorial font-normal text-brand-interactive dark:text-brand-accent">
+                viewed
+              </span>
+            </>
+          }
+          subtitle="Looks you checked out earlier"
+          services={recentlyViewedServices}
+          loading={loadingRecentlyViewed}
+          showAgentName={true}
+          viewAllTo="/services?all=true"
+          viewAllLabel="Explore All"
+          currentUserId={user?.id}
+          onSelectService={handleSelectDiscoveryService}
+          onBookService={handleBookDiscoveryService}
+        />
       </div>
 
       {/* Fullscreen Lightbox Image / Gallery Modal */}
@@ -1185,13 +1417,13 @@ const ServiceDetail: React.FC = () => {
           isInquiryChatOpen && user
             ? {
               agentId: service.agentId,
-              agentName: service.agentName || 'Specialist',
+              agentName: service.agentName || 'Beauty Agent',
               agentAvatar: service.agentImage,
               serviceId: service.id,
               serviceName: service.name,
               servicePrice: service.price,
               customerId: user.id,
-              customerName: currentUser?.name || 'Client',
+              customerName: currentUser?.name || 'Customer',
               customerAvatar: currentUser?.avatar,
             }
             : null
@@ -1199,7 +1431,7 @@ const ServiceDetail: React.FC = () => {
         isOpen={isInquiryChatOpen}
         onClose={() => setIsInquiryChatOpen(false)}
         currentUserId={user?.id || currentUser?.id || ''}
-        currentUserName={currentUser?.name || 'Client'}
+        currentUserName={currentUser?.name || 'Customer'}
         currentUserRole={role === UserRole.ADMIN ? 'ADMIN' : 'CUSTOMER'}
       />
     </div>

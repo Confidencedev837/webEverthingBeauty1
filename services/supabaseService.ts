@@ -324,9 +324,9 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         features: Array.isArray(s.features) ? s.features : [],
         agentId: s.agent_id || agentProfile?.id || '',
         agentSlug: agentProfile?.slug || undefined,
-        agentName: agentProfile?.full_name || 'Beauty Specialist',
+        agentName: agentProfile?.full_name || 'Beauty Agent',
         agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
-        agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
+        agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
         agentLocation: agentProfile?.location || 'Nigeria',
         gallery
       };
@@ -446,9 +446,9 @@ async function executeFetchServiceById(idOrSlug: string, CACHE_KEY: string): Pro
       features: Array.isArray(s.features) ? s.features : [],
       agentId: s.agent_id || agentProfile?.id || '',
       agentSlug: agentProfile?.slug || undefined,
-      agentName: agentProfile?.full_name || 'Beauty Specialist',
+      agentName: agentProfile?.full_name || 'Beauty Agent',
       agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
-      agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
+      agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
       agentLocation: agentProfile?.location || 'Nigeria',
       gallery
     };
@@ -494,8 +494,9 @@ async function executeFetchAgents(CACHE_KEY: string): Promise<{ data: Agent[]; e
     const [agentsRes, servicesRes, reviewsRes] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, slug, full_name, specialization, years_exp, avatar_url, banner_url, bio, location, phone, service_type, gallery, verification_status')
-        .eq('user_type', 'agent'),
+        .select('id, slug, full_name, specialization, years_exp, avatar_url, banner_url, bio, location, phone, service_type, gallery, verification_status, is_banned')
+        .eq('user_type', 'agent')
+        .or('is_banned.is.null,is_banned.eq.false'),
       supabase
         .from('services')
         .select('id, agent_id'),
@@ -555,8 +556,8 @@ async function executeFetchAgents(CACHE_KEY: string): Promise<{ data: Agent[]; e
       return {
         id: a.id,
         slug: a.slug || undefined,
-        name: a.full_name || 'Beauty Specialist',
-        specialty: a.specialization || 'Beauty Professional',
+        name: a.full_name || 'Beauty Agent',
+        specialty: a.specialization || 'Beauty Agent',
         rating,
         reviews: reviewCount,
         experience: a.years_exp || 0,
@@ -638,7 +639,7 @@ async function executeFetchAgentById(idOrSlug: string, CACHE_KEY: string): Promi
     }
 
     if (!a) {
-      return { data: null, error: 'We could not find this specialist profile.' };
+      return { data: null, error: 'We could not find this beauty agent profile.' };
     }
 
     const serviceIds = services.map((s: any) => s.id);
@@ -669,8 +670,8 @@ async function executeFetchAgentById(idOrSlug: string, CACHE_KEY: string): Promi
     const agentObj: Agent = {
       id: a.id,
       slug: a.slug || undefined,
-      name: a.full_name || 'Beauty Specialist',
-      specialty: a.specialization || 'Beauty Professional',
+      name: a.full_name || 'Beauty Agent',
+      specialty: a.specialization || 'Beauty Agent',
       rating,
       reviews: reviewCount,
       experience: a.years_exp || 0,
@@ -801,9 +802,9 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         features: Array.isArray(s.features) ? s.features : [],
         agentId: s.agent_id || agentProfile?.id || '',
         agentSlug: agentProfile?.slug || undefined,
-        agentName: agentProfile?.full_name || 'Beauty Specialist',
+        agentName: agentProfile?.full_name || 'Beauty Agent',
         agentImage: agentProfile?.avatar_url || '',
-        agentSpecialty: agentProfile?.specialization || s.category || 'Specialist',
+        agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
         agentLocation: agentProfile?.location || 'Nigeria',
         gallery
       };
@@ -815,6 +816,181 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
     console.error('getServicesByAgentId exception:', err);
     return { data: [], error: err?.message || 'Failed to retrieve agent services' };
   }
+}
+
+/**
+ * Fetch a batch of live services by UUID (used for "Recently viewed" rails),
+ * preserving the caller's exact order and filtering out banned Beauty Agents.
+ */
+export async function getServicesByIds(ids: string[]): Promise<{ data: Service[]; error?: string }> {
+  const cleanIds = Array.from(
+    new Set(
+      ids
+        .map((raw) => raw.trim())
+        .filter((val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val))
+    )
+  ).slice(0, 14);
+
+  if (cleanIds.length === 0) {
+    return { data: [] };
+  }
+
+  const CACHE_KEY = `services_by_ids:${cleanIds.join(',')}`;
+  const cached = getCached<Service[]>(CACHE_KEY);
+  if (cached && isCacheFresh(CACHE_KEY)) {
+    return { data: cached };
+  }
+
+  return withInFlight(CACHE_KEY, async () => {
+    try {
+      const selectWithBan = `
+        id,
+        slug,
+        agent_id,
+        name,
+        category,
+        price,
+        description,
+        image_url,
+        duration_mins,
+        features,
+        created_at,
+        profiles:agent_id (
+          id,
+          slug,
+          full_name,
+          avatar_url,
+          specialization,
+          location,
+          verification_status,
+          is_banned
+        )
+      `;
+      const selectFallback = `
+        id,
+        slug,
+        agent_id,
+        name,
+        category,
+        price,
+        description,
+        image_url,
+        duration_mins,
+        features,
+        created_at,
+        profiles:agent_id (
+          id,
+          slug,
+          full_name,
+          avatar_url,
+          specialization,
+          location,
+          verification_status
+        )
+      `;
+
+      let { data: dbServices, error } = await supabase
+        .from('services')
+        .select(selectWithBan)
+        .in('id', cleanIds);
+
+      if (error && /is_banned/i.test(error.message)) {
+        const retry = await supabase
+          .from('services')
+          .select(selectFallback)
+          .in('id', cleanIds);
+        dbServices = retry.data as typeof dbServices;
+        error = retry.error;
+      }
+
+      if (error) {
+        console.error('getServicesByIds query error:', error.message);
+        return { data: [], error: error.message };
+      }
+
+      if (!dbServices || dbServices.length === 0) {
+        setCached(CACHE_KEY, [], 30000);
+        return { data: [] };
+      }
+
+      const visibleRows = dbServices.filter((s: any) => {
+        const agentProfile = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
+        return !agentProfile?.is_banned;
+      });
+
+      if (visibleRows.length === 0) {
+        setCached(CACHE_KEY, [], 30000);
+        return { data: [] };
+      }
+
+      const visibleIds = visibleRows.map((s: any) => s.id);
+      const { data: reviews } = await supabase
+        .from('reviews')
+        .select('service_id, rating')
+        .in('service_id', visibleIds);
+
+      const ratingsMap: Record<string, { total: number; count: number }> = {};
+      if (reviews) {
+        for (const r of reviews) {
+          if (r.service_id) {
+            if (!ratingsMap[r.service_id]) ratingsMap[r.service_id] = { total: 0, count: 0 };
+            ratingsMap[r.service_id].total += Number(r.rating || 5);
+            ratingsMap[r.service_id].count += 1;
+          }
+        }
+      }
+
+      const byId = new Map<string, Service>();
+      for (const s of visibleRows as any[]) {
+        const agentProfile = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
+        const images: string[] = Array.isArray(s.image_url)
+          ? s.image_url.filter(Boolean)
+          : (typeof s.image_url === 'string' && s.image_url.trim() ? [s.image_url] : []);
+
+        const gallery: ServiceGalleryItem[] = images.map((imgUrl) => ({
+          type: isVideoUrl(imgUrl) ? 'video' : 'image',
+          url: imgUrl,
+          thumbnail: isVideoUrl(imgUrl) ? '' : imgUrl
+        }));
+
+        const primaryImage = images.find((img) => !isVideoUrl(img)) || images[0] || '';
+        const revInfo = ratingsMap[s.id];
+        const rating = revInfo && revInfo.count > 0 ? Number((revInfo.total / revInfo.count).toFixed(1)) : 0;
+        const reviewCount = revInfo ? revInfo.count : 0;
+
+        byId.set(s.id, {
+          id: s.id,
+          slug: s.slug || undefined,
+          name: s.name || 'Untitled Service',
+          category: s.category || 'General',
+          price: Number(s.price) || 0,
+          rating,
+          reviewCount,
+          description: s.description || '',
+          image: primaryImage,
+          durationMins: s.duration_mins || 0,
+          features: Array.isArray(s.features) ? s.features : [],
+          agentId: s.agent_id || agentProfile?.id || '',
+          agentSlug: agentProfile?.slug || undefined,
+          agentName: agentProfile?.full_name || 'Beauty Agent',
+          agentImage: agentProfile?.avatar_url || '',
+          agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
+          agentLocation: agentProfile?.location || 'Nigeria',
+          gallery
+        });
+      }
+
+      const ordered = cleanIds
+        .map((serviceId) => byId.get(serviceId))
+        .filter((item): item is Service => Boolean(item));
+
+      setCached(CACHE_KEY, ordered, 60000);
+      return { data: ordered };
+    } catch (err: any) {
+      console.error('getServicesByIds exception:', err);
+      return { data: [], error: err?.message || 'Failed to retrieve services' };
+    }
+  });
 }
 
 // ==========================================
@@ -1219,7 +1395,7 @@ export async function getReviewsForService(serviceId: string, forceRefresh = fal
         const c = Array.isArray(r.customer) ? r.customer[0] : r.customer;
         return {
           id: r.id,
-          userName: c?.full_name || 'Client',
+          userName: c?.full_name || 'Customer',
           userAvatar: c?.avatar_url || '',
           date: new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
           rating: Number(r.rating) || 5,
@@ -1850,11 +2026,46 @@ export async function getServiceLikeCount(serviceId: string, forceRefresh = fals
   });
 }
 
+export async function migrateGuestFavoritesAndLikes(userId: string): Promise<void> {
+  if (!userId || userId === 'guest_user' || typeof window === 'undefined') return;
+  try {
+    const guestFavs = getLocalSet('eb_favorites_guest_user');
+    const guestLikes = getLocalSet('eb_likes_guest_user');
+
+    if (guestFavs.length > 0) {
+      for (const serviceId of guestFavs) {
+        updateLocalSet(`eb_favorites_${userId}`, serviceId, true);
+        void supabase
+          .from('favorites')
+          .upsert({ customer_id: userId, service_id: serviceId }, { onConflict: 'customer_id,service_id', ignoreDuplicates: true });
+      }
+      localStorage.removeItem('eb_favorites_guest_user');
+      invalidateCache(`favorites:${userId}`);
+    }
+
+    if (guestLikes.length > 0) {
+      for (const serviceId of guestLikes) {
+        updateLocalSet(`eb_likes_${userId}`, serviceId, true);
+        void supabase
+          .from('service_likes')
+          .upsert({ user_id: userId, service_id: serviceId }, { onConflict: 'user_id,service_id', ignoreDuplicates: true });
+      }
+      localStorage.removeItem('eb_likes_guest_user');
+      invalidateCache(`likes:${userId}`);
+    }
+  } catch {
+    // Ignore storage access errors in restricted browsing modes
+  }
+}
+
 export async function getLikedServices(userId: string): Promise<Service[]> {
   const likedIds = await getLikedServiceIds(userId);
   if (!likedIds || likedIds.length === 0) return [];
-  const allServicesRes = await getServices();
-  const all = allServicesRes.data || [];
+  let all = (await getServices()).data || [];
+  const missingAny = likedIds.some((id) => !all.some((s) => s.id === id));
+  if (missingAny) {
+    all = (await getServices(true)).data || all;
+  }
   return all.filter((s) => likedIds.includes(s.id));
 }
 
@@ -1933,8 +2144,11 @@ export async function getServiceFavoriteCount(serviceId: string, forceRefresh = 
 export async function getFavoriteServices(userId: string): Promise<Service[]> {
   const favIds = await getFavoriteServiceIds(userId);
   if (!favIds || favIds.length === 0) return [];
-  const allServicesRes = await getServices();
-  const all = allServicesRes.data || [];
+  let all = (await getServices()).data || [];
+  const missingAny = favIds.some((id) => !all.some((s) => s.id === id));
+  if (missingAny) {
+    all = (await getServices(true)).data || all;
+  }
   return all.filter((s) => favIds.includes(s.id));
 }
 
@@ -2431,7 +2645,7 @@ export async function ensureChatThread(params: {
 }): Promise<{ threadId: string | null; tableAvailable: boolean; error?: string }> {
   const { customerId, agentId, serviceId, bookingId } = params;
   if (!customerId || !agentId || customerId === agentId) {
-    return { threadId: null, tableAvailable: true, error: 'Distinct customer and specialist required.' };
+    return { threadId: null, tableAvailable: true, error: 'Distinct customer and beauty agent required.' };
   }
 
   try {
@@ -2675,7 +2889,7 @@ export async function sendUnifiedChatMessage(params: {
         service_id: params.serviceId || null,
         sender_id: params.senderId,
         sender_role: params.senderRole,
-        sender_name: params.senderName || (params.senderRole === 'AGENT' ? 'Specialist' : 'Client'),
+        sender_name: params.senderName || (params.senderRole === 'AGENT' ? 'Beauty Agent' : 'Customer'),
         message_type: 'user',
         message: cleanText,
         client_message_id: clientMsgId
@@ -2868,10 +3082,10 @@ export async function getChatThreadsForUser(
       return {
         id: t.id,
         customerId: t.customer_id,
-        customerName: c?.full_name || 'Client',
+        customerName: c?.full_name || 'Customer',
         customerAvatar: c?.avatar_url || '',
         agentId: t.agent_id,
-        agentName: a?.full_name || 'Specialist',
+        agentName: a?.full_name || 'Beauty Agent',
         agentAvatar: a?.avatar_url || '',
         agentSpecialty: a?.specialization || undefined,
         lastServiceId: t.last_service_id || undefined,
@@ -3042,7 +3256,7 @@ export async function getReviewsForAgent(agentId: string): Promise<Review[]> {
       const c = Array.isArray(r.customer) ? r.customer[0] : r.customer;
       return {
         id: r.id,
-        userName: c?.full_name || 'Verified Client',
+        userName: c?.full_name || 'Verified Customer',
         userAvatar: c?.avatar_url || '',
         date: new Date(r.created_at).toLocaleDateString('en-NG', { month: 'short', day: 'numeric', year: 'numeric' }),
         rating: Number(r.rating) || 5,

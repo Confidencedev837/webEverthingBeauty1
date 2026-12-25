@@ -159,7 +159,7 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
   const [copied, setCopied] = useState(false);
   const { showSnackbar } = useSnackbar();
   const shareUrl = buildPublicShareUrl(`/agent/${agent.slug || agent.id}`);
-  const shareText = `Book ${agent.name}${agent.specialty ? `, ${agent.specialty} specialist` : ''} on Everything Beauty:`;
+  const shareText = `Book ${agent.name}${agent.specialty ? `, ${agent.specialty} beauty agent` : ''} on Everything Beauty:`;
 
   if (!isOpen) return null;
 
@@ -211,7 +211,7 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
                 <Share2 className="w-4 h-4" />
               </div>
               <h3 className="font-serif font-black text-base text-[#1A1A1A] dark:text-white">
-                Share Specialist Profile
+                Share Beauty Agent Profile
               </h3>
             </div>
             <button
@@ -237,7 +237,7 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
                 {agent.name}
               </h4>
               <p className="text-xs text-brand-interactive font-medium truncate">
-                {agent.specialty || 'Beauty Professional'}
+                {agent.specialty || 'Beauty Agent'}
               </p>
               <p className="text-[11px] text-[#6C757D] dark:text-[#A0A0A0]">
                 {handle}
@@ -461,7 +461,7 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
     setHeartBurst(true);
     setTimeout(() => setHeartBurst(false), 900);
     if (!isLiked) {
-      onToggleLike({ stopPropagation: () => {}, preventDefault: () => {} } as React.MouseEvent);
+      onToggleLike({ stopPropagation: () => { }, preventDefault: () => { } } as React.MouseEvent);
     }
   };
 
@@ -516,7 +516,7 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
                   fill="#1D9BF0"
                   stroke="#FFFFFF"
                   strokeWidth={2}
-                  aria-label="Verified specialist"
+                  aria-label="Verified beauty agent"
                 />
               )}
               <span className="text-[#8E8E8E] text-xs">•</span>
@@ -775,7 +775,7 @@ const AgentProfile: React.FC = () => {
   // Book Now action: redirects & smoothly scrolls to transformed Instagram-style services feed
   const handleBookNowClick = () => {
     if (services.length === 0) {
-      showSnackbar?.('This specialist has not published any bookable services yet.', 'info');
+      showSnackbar?.('This beauty agent has not published any bookable services yet.', 'info');
       return;
     }
     setActiveTab('services');
@@ -973,7 +973,7 @@ const AgentProfile: React.FC = () => {
       if (targetAgentId) {
         void notifyServiceLiked({
           agentId: targetAgentId,
-          agentName: likedService?.agentName || agent?.name || 'Specialist',
+          agentName: likedService?.agentName || agent?.name || 'Beauty Agent',
           serviceId,
           serviceName: likedService?.name || 'your service',
           likerId: user.id,
@@ -1038,7 +1038,7 @@ const AgentProfile: React.FC = () => {
   const handleOpenSpecialistChat = () => {
     if (!agent) return;
     if (!user) {
-      showSnackbar?.('Please sign in to message this specialist.', 'info');
+      showSnackbar?.('Please sign in to message this beauty agent.', 'info');
       navigate(prepareAuthRedirect(`/${agent.slug || agent.id}`));
       return;
     }
@@ -1081,7 +1081,7 @@ const AgentProfile: React.FC = () => {
         <div className="max-w-md mx-auto p-6 md:p-8 bg-white dark:bg-[#1A1A1A] rounded-2xl md:rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-xl">
           <AlertCircle className="w-10 h-10 md:w-12 md:h-12 text-brand-interactive mx-auto mb-3" />
           <h2 className="text-xl md:text-2xl font-serif font-black mb-1.5 text-[#1A1A1A] dark:text-white">
-            Specialist Not Found
+            Beauty Agent Not Found
           </h2>
           <p className="text-xs md:text-sm text-[#6C757D] mb-6">
             This professional profile is currently unavailable or has been moved.
@@ -1101,7 +1101,7 @@ const AgentProfile: React.FC = () => {
               }}
               className="px-5 py-2.5 bg-brand-surface dark:bg-[#252525] rounded-xl text-xs md:text-sm font-bold text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D]"
             >
-              All Specialists
+              All Beauty Agents
             </Link>
           </div>
         </div>
@@ -1124,11 +1124,11 @@ const AgentProfile: React.FC = () => {
             markPendingScrollRestore('/agents');
             navigate('/agents?all=true');
           }}
-          aria-label="Back to all specialists"
+          aria-label="Back to all beauty agents"
           className="min-h-[44px] px-3 py-2 -ml-1 text-[#1A1A1A] dark:text-white bg-brand-surface/70 dark:bg-[#1A1A1A] border border-[#E6DCF2] dark:border-[#2C2438] rounded-2xl hover:border-brand-interactive/50 active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1.5 text-xs font-bold shrink-0"
         >
           <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-          <span>All Specialists</span>
+          <span>All Beauty Agents</span>
         </button>
 
         {/* Clean Handle without check icon (as requested: "REMOVE THE CHECK ICON AT THE TOP") */}
@@ -1183,7 +1183,7 @@ const AgentProfile: React.FC = () => {
               className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 dark:bg-[#1A1A1A]/90 border border-[#E6DCF2] dark:border-[#2C2438] text-sm font-bold text-[#1A1A1A] dark:text-white hover:border-brand-interactive/50 hover:text-brand-interactive shadow-sm backdrop-blur-md active:scale-95 transition-all inline-flex items-center gap-2"
             >
               <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-              <span>All Specialists</span>
+              <span>All Beauty Agents</span>
             </Link>
             <span className="text-base text-[#8C839B] dark:text-[#666]">/</span>
             <span className="text-sm font-bold text-[#1A1A1A] dark:text-white truncate max-w-sm">
@@ -1227,7 +1227,7 @@ const AgentProfile: React.FC = () => {
                       fill="#1D9BF0"
                       stroke="#FFFFFF"
                       strokeWidth={2}
-                      aria-label="Verified specialist"
+                      aria-label="Verified beauty agent"
                     />
                   )}
                 </h1>
@@ -1345,7 +1345,7 @@ const AgentProfile: React.FC = () => {
                     {agent.name}
                   </h2>
                   <p className="text-sm font-semibold text-brand-interactive">
-                    {agent.specialty || 'Beauty Professional'}
+                    {agent.specialty || 'Beauty Agent'}
                   </p>
                 </div>
 
@@ -1382,7 +1382,7 @@ const AgentProfile: React.FC = () => {
                 <p className="text-sm lg:text-base font-medium leading-relaxed text-[#1A1A1A] dark:text-[#E8E6F0] max-w-2xl pt-0.5">
                   {agent.bio && agent.bio.trim() !== ''
                     ? agent.bio
-                    : 'Certified beauty specialist providing on-demand appointments, editorial styling, and custom glam.'}
+                    : 'Certified Beauty Agent providing on-demand appointments, editorial styling, and custom glam.'}
                 </p>
               </div>
 
@@ -1473,11 +1473,11 @@ const AgentProfile: React.FC = () => {
                     fill="#1D9BF0"
                     stroke="#FFFFFF"
                     strokeWidth={2}
-                    aria-label="Verified specialist"
+                    aria-label="Verified beauty agent"
                   />
                 )}
                 <span className="text-xs text-[#6C757D] dark:text-[#A0A0A0] font-medium ml-1">
-                  · {agent.specialty || 'Beauty Professional'}
+                  · {agent.specialty || 'Beauty Agent'}
                 </span>
               </div>
 
@@ -1514,7 +1514,7 @@ const AgentProfile: React.FC = () => {
               <p className="pt-1 text-xs sm:text-sm font-medium leading-relaxed text-[#1A1A1A] dark:text-[#E8E6F0]">
                 {agent.bio && agent.bio.trim() !== ''
                   ? agent.bio
-                  : 'Certified beauty specialist providing on-demand appointments, editorial styling, and custom glam.'}
+                  : 'Certified Beauty Agent providing on-demand appointments, editorial styling, and custom glam.'}
               </p>
             </div>
 
@@ -1990,7 +1990,7 @@ const AgentProfile: React.FC = () => {
                         <div className="absolute inset-x-0 bottom-0 p-2 md:p-4 bg-gradient-to-t from-black/90 via-black/40 to-transparent text-white">
                           <p className="text-[10px] md:text-sm font-bold line-clamp-1">{reel.title}</p>
                           <span className="text-[9px] md:text-xs font-black text-white bg-black/50 px-2 py-0.5 rounded-md border border-white/20">
-                            ₦{reel.price.toLocaleString()}
+                            ₦{(reel.price ?? 0).toLocaleString()}
                           </span>
                         </div>
                       </div>
@@ -2091,8 +2091,8 @@ const AgentProfile: React.FC = () => {
                       subType={communitySubTab}
                       description={
                         communitySubTab === 'followers'
-                          ? `Be the first to follow ${agent?.name || 'this specialist'}`
-                          : `${agent?.name || 'This specialist'} hasn't followed any accounts yet`
+                          ? `Be the first to follow ${agent?.name || 'this beauty agent'}`
+                          : `${agent?.name || 'This beauty agent'} hasn't followed any accounts yet`
                       }
                     />
                   )}
@@ -2188,7 +2188,7 @@ const AgentProfile: React.FC = () => {
                 serviceName: services[0]?.name,
                 servicePrice: services[0]?.price,
                 customerId: user.id,
-                customerName: currentUser?.name || 'Client',
+                customerName: currentUser?.name || 'Customer',
                 customerAvatar: currentUser?.avatar,
               }
               : null
@@ -2196,7 +2196,7 @@ const AgentProfile: React.FC = () => {
           isOpen={isInquiryChatOpen}
           onClose={() => setIsInquiryChatOpen(false)}
           currentUserId={user?.id || currentUser?.id || ''}
-          currentUserName={currentUser?.name || 'Client'}
+          currentUserName={currentUser?.name || 'Customer'}
           currentUserRole={currentUser?.role === UserRole.ADMIN ? 'ADMIN' : 'CUSTOMER'}
         />
       )}

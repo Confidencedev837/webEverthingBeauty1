@@ -28,7 +28,7 @@ const CreateService: React.FC = () => {
       return;
     }
     if (role && role !== UserRole.AGENT && role !== UserRole.ADMIN) {
-      showSnackbar('Only beauty specialists can post services.', 'info');
+      showSnackbar('Only Beauty Agents can post services.', 'info');
       navigate('/', { replace: true });
     }
   }, [loading, user, role, navigate, showSnackbar]);

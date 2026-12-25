@@ -36,6 +36,7 @@
    - Specialist privacy gate: never expose exact customer street address, GPS link, or phone number on the agent side until booking status is `CONFIRMED` or `COMPLETED`.
 6. **Completeness & Verification**: No `// TODO` placeholders, no `any` leaks, no silent `catch {}`, no new packages without approval. Always run `npx tsc --noEmit` and `npm run build` after changes, deploy if requested, and **always explain clearly what was done** with only directly verified outputs.
 7. **Max Two Buttons Per Row**: Never place 3 or more action buttons together on the same horizontal row (especially on mobile booking/service rows like `[Chat] [Accept] [Decline]`). Keep at most 2 buttons on one row (primary action leading + 1 secondary action), and separate any 3rd or destructive action onto its own quiet row/link underneath so users never mis-tap or feel crowded.
+8. **Unified Brand Terminology (`Beauty Agents` & `Customer`)**: Across the entire website, UI, modals, and emails, always call service providers **Beauty Agents** (never `Specialist`, `Beauty Professional`, `Beauty Expert`, or generic `Artists`). Call buyers **Customers** (never `Client`) in agent/admin/auth/email copy, and never stamp a `"Customer"` or `"Client"` role tag on a customer's own Navbar, Dashboard, or Account/Profile page — keep their own workspace completely natural.
 
 ---
 

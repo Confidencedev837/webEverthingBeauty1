@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
+import { MOTION_SPRINGS } from '../components/motion/MotionPrimitives';
 import { Search, Star, ShieldCheck, BadgeCheck, MapPin, LocateFixed, Award, ArrowRight, Briefcase, Users, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, RefreshCw, AlertCircle, User, X, Compass, Tag, Calendar } from 'lucide-react';
 import { Link, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Agent, Service, UserRole } from '../types';
@@ -73,14 +74,14 @@ const Agents: React.FC = () => {
       const coords = await requestOptInUserCoordinates();
       setUserCoords(coords);
       setNearMeActive(true);
-      showSnackbar(`Showing specialists nearest to you (within ${nearMeRadiusKm} km).`, 'success');
+      showSnackbar(`Showing beauty agents nearest to you (within ${nearMeRadiusKm} km).`, 'success');
     } catch (err) {
       const fallbackCoords = resolveAreaCoordinates(currentUser?.address);
       if (fallbackCoords) {
         setUserCoords(fallbackCoords);
         setNearMeActive(true);
         showSnackbar(
-          `Showing specialists closest to your saved area (within ${nearMeRadiusKm} km).`,
+          `Showing beauty agents closest to your saved area (within ${nearMeRadiusKm} km).`,
           'info'
         );
       } else {
@@ -98,6 +99,42 @@ const Agents: React.FC = () => {
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState<Service | null>(null);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const agentsGridRef = useRef<HTMLDivElement>(null);
+  const nearIntentHandledRef = useRef(false);
+
+  // Auto-activate Near Me & scroll smoothly to nearby Beauty Agents when arriving via ?near=true
+  useEffect(() => {
+    const wantsNear = searchParams.get('near') === 'true';
+    if (!wantsNear || nearIntentHandledRef.current || loading) return;
+    nearIntentHandledRef.current = true;
+
+    const activateNearAndScroll = async () => {
+      const savedCoords = resolveAreaCoordinates(currentUser?.address);
+      if (savedCoords) {
+        setUserCoords(savedCoords);
+        setNearMeActive(true);
+      } else {
+        try {
+          const gps = await requestOptInUserCoordinates();
+          setUserCoords(gps);
+          setNearMeActive(true);
+        } catch {
+          // Fall back smoothly to Lagos center so nearest agents still display cleanly
+          const lagosFallback = resolveAreaCoordinates('Lagos');
+          if (lagosFallback) {
+            setUserCoords(lagosFallback);
+            setNearMeActive(true);
+          }
+        }
+      }
+
+      window.setTimeout(() => {
+        agentsGridRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 220);
+    };
+
+    void activateNearAndScroll();
+  }, [searchParams, loading, currentUser?.address]);
 
   // Resume last viewed agent profile if user returns via Navbar tab, unless returning via Back (POP) or "View All"
   useEffect(() => {
@@ -179,7 +216,7 @@ const Agents: React.FC = () => {
         return;
       }
       if (role === UserRole.AGENT) {
-        showSnackbar('Specialist accounts cannot book appointments. Please sign in with a client account.', 'error');
+        showSnackbar('Beauty Agent accounts cannot book appointments. Please sign in with a customer account.', 'error');
         return;
       }
       navigate(`/book/${agentService.id}`);
@@ -263,17 +300,17 @@ const Agents: React.FC = () => {
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
-              className="flex items-center space-x-2 text-brand-interactive text-xs font-black uppercase tracking-[0.22em] mb-4 sm:mb-6 justify-center lg:justify-start"
+              className="flex items-center space-x-2 text-brand-interactive font-editorial text-sm sm:text-base font-medium mb-3 sm:mb-4 justify-center lg:justify-start"
             >
               <Users className="w-4 h-4 text-brand-interactive" />
-              <span>Elite Professionals</span>
+              <span>verified beauty agents</span>
             </motion.div>
             <motion.h1
               initial={{ opacity: 0, x: -30 }}
               animate={{ opacity: 1, x: 0 }}
               className="text-3xl sm:text-4xl md:text-5xl lg:text-7xl font-serif font-bold mb-4 sm:mb-6 leading-tight text-[#1A1A1A] dark:text-white"
             >
-              Meet verified <span className="font-editorial font-semibold text-brand-interactive">beauty</span> specialists
+              Meet verified <span className="font-editorial font-semibold text-brand-interactive">Beauty</span> Agents
             </motion.h1>
             <motion.p
               initial={{ opacity: 0, x: -30 }}
@@ -281,7 +318,7 @@ const Agents: React.FC = () => {
               transition={{ delay: 0.1 }}
               className="text-base sm:text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] font-medium leading-relaxed"
             >
-              Discover vetted, verified beauty experts across Nigeria ready to deliver transformative services to your doorstep.
+              Discover vetted, verified Beauty Agents across Lagos and Ibadan ready to deliver transformative services to your doorstep.
             </motion.p>
           </div>
 
@@ -297,7 +334,7 @@ const Agents: React.FC = () => {
                 <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6 text-brand-interactive" strokeWidth={1.8} aria-hidden="true" />
               </div>
               <div className="text-[11px] sm:text-xs font-semibold text-[#5E566B] dark:text-[#B0A8BE]">
-                Verified Artists
+                Verified Beauty Agents
               </div>
             </div>
             <div className="p-4 sm:p-6 md:p-8 bg-brand-interactive text-white rounded-2xl sm:rounded-3xl md:rounded-[2.5rem] shadow-lg sm:shadow-xl shadow-brand-interactive/20 transition-all text-center">
@@ -325,7 +362,7 @@ const Agents: React.FC = () => {
                 }}
                 services={services}
                 agents={agents}
-                placeholder="Search beauty specialists by name, specialty, location..."
+                placeholder="Search Beauty Agents by name, specialty, location..."
               />
             </div>
 
@@ -345,7 +382,7 @@ const Agents: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        <span className="text-brand-interactive font-black">{sortedAgents.length}</span> live specialists for{' '}
+                        <span className="text-brand-interactive font-black">{sortedAgents.length}</span> live beauty agents for{' '}
                         <span className="text-[#1A1A1A] dark:text-white font-black">"{search}"</span>
                       </>
                     )}
@@ -375,14 +412,14 @@ const Agents: React.FC = () => {
                         onClick={() => void handleToggleNearMe()}
                         disabled={locatingNearMe}
                         className={`min-h-[44px] px-5 py-2 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer border shadow-sm ${nearMeActive
-                            ? 'bg-brand-interactive text-white border-brand-interactive shadow-[0_8px_20px_rgba(108,53,166,0.32)]'
-                            : 'bg-brand-interactive/[0.08] dark:bg-[#1E1A28] text-brand-primary dark:text-white border-brand-interactive/30 hover:border-brand-interactive hover:bg-brand-interactive/15'
+                          ? 'bg-brand-interactive text-white border-brand-interactive shadow-[0_8px_20px_rgba(108,53,166,0.32)]'
+                          : 'bg-brand-interactive/[0.08] dark:bg-[#1E1A28] text-brand-primary dark:text-white border-brand-interactive/30 hover:border-brand-interactive hover:bg-brand-interactive/15'
                           }`}
                       >
                         <LocateFixed className={`w-4 h-4 text-brand-interactive ${nearMeActive ? '!text-white' : ''} ${locatingNearMe ? 'animate-spin' : ''}`} />
                         <span>
                           {locatingNearMe
-                            ? 'Finding specialists nearest to you...'
+                            ? 'Finding beauty agents nearest to you...'
                             : nearMeActive
                               ? `Nearest (${nearMeRadiusKm} km)`
                               : 'Find Nearest to Me'}
@@ -402,8 +439,8 @@ const Agents: React.FC = () => {
                               type="button"
                               onClick={() => setNearMeRadiusKm(km)}
                               className={`min-h-[34px] px-3 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${nearMeRadiusKm === km
-                                  ? 'bg-brand-interactive text-white'
-                                  : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive'
+                                ? 'bg-brand-interactive text-white'
+                                : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive'
                                 }`}
                             >
                               {km} km
@@ -445,7 +482,7 @@ const Agents: React.FC = () => {
                       <select
                         value={sortBy}
                         onChange={(e) => setSortBy(e.target.value)}
-                        aria-label="Sort specialists"
+                        aria-label="Sort beauty agents"
                         className="bg-transparent text-[#1A1A1A] dark:text-white outline-none cursor-pointer font-bold text-xs sm:text-sm hover:text-brand-interactive transition-colors appearance-none pr-4"
                       >
                         <option value="relevance" className="bg-white dark:bg-[#1A1A1A]">Recommended</option>
@@ -507,203 +544,211 @@ const Agents: React.FC = () => {
         )}
 
         {/* Agents Grid */}
+        <div ref={agentsGridRef} className="scroll-mt-28">
         {loading ? (
           <div className="mb-12">
             <LoadingState message="loading agents..." />
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 md:gap-6 mb-12">
-            {sortedAgents.length > 0 ? (
-              paginatedAgents.map((agent, idx) => (
-                <motion.div
-                  key={agent.id}
-                  initial={{ opacity: 0, y: 20 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.04 }}
-                  viewport={{ once: true }}
-                  className="group relative overflow-hidden bg-white dark:bg-[#161616] rounded-2xl sm:rounded-3xl p-3 sm:p-5 md:p-6 border border-[#E9ECEF] dark:border-[#262626] hover:border-brand-interactive/50 dark:hover:border-brand-interactive/50 shadow-[0_4px_20px_rgba(0,0,0,0.04)] hover:shadow-[0_12px_32px_rgba(108,53,166,0.15)] dark:hover:shadow-[0_12px_32px_rgba(0,0,0,0.6)] hover:-translate-y-1 transition-all duration-300 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-5"
-                >
-                  {/* Translucent Banner Backdrop in that 15% sweet spot */}
-                  <div className="absolute inset-0 rounded-2xl sm:rounded-3xl overflow-hidden pointer-events-none z-0">
-                    {agent.banner && agent.banner.trim() !== '' ? (
-                      <img
-                        src={agent.banner}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover opacity-15 dark:opacity-15 filter blur-[0.5px] scale-105 group-hover:scale-110 transition-transform duration-700"
-                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-r from-brand-interactive/10 via-purple-500/5 to-transparent" />
-                    )}
-                    {/* Glassmorphic Gradient Overlay so text is 100% visible and sharp */}
-                    <div className="absolute inset-0 bg-gradient-to-r from-white/96 via-white/92 to-white/98 dark:from-[#161616]/96 dark:via-[#161616]/92 dark:to-[#161616]/98 backdrop-blur-[1px]" />
-                  </div>
+          <LayoutGroup id="agents-directory-grid">
+            <motion.div layout className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 md:gap-6 mb-12">
+              {sortedAgents.length > 0 ? (
+                paginatedAgents.map((agent, idx) => (
+                  <motion.div
+                    key={agent.id}
+                    layout="position"
+                    initial={{ opacity: 0, y: 16 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    transition={{
+                      ...MOTION_SPRINGS.gentle,
+                      delay: Math.min(idx * 0.035, 0.24),
+                    }}
+                    viewport={{ once: true }}
+                    className="group relative overflow-hidden bg-white dark:bg-[#161616] rounded-2xl sm:rounded-3xl p-3 sm:p-5 md:p-6 border border-[#E9ECEF] dark:border-[#262626] hover:border-brand-interactive/50 dark:hover:border-brand-interactive/50 shadow-[0_4px_20px_rgba(0,0,0,0.04)] hover:shadow-[0_12px_32px_rgba(108,53,166,0.15)] dark:hover:shadow-[0_12px_32px_rgba(0,0,0,0.6)] hover:-translate-y-1 transition-all duration-300 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-5"
+                  >
+                    {/* Translucent Banner Backdrop in that 15% sweet spot */}
+                    <div className="absolute inset-0 rounded-2xl sm:rounded-3xl overflow-hidden pointer-events-none z-0">
+                      {agent.banner && agent.banner.trim() !== '' ? (
+                        <img
+                          src={agent.banner}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover opacity-15 dark:opacity-15 filter blur-[0.5px] scale-105 group-hover:scale-110 transition-transform duration-700"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-r from-brand-interactive/10 via-purple-500/5 to-transparent" />
+                      )}
+                      {/* Glassmorphic Gradient Overlay so text is 100% visible and sharp */}
+                      <div className="absolute inset-0 bg-gradient-to-r from-white/96 via-white/92 to-white/98 dark:from-[#161616]/96 dark:via-[#161616]/92 dark:to-[#161616]/98 backdrop-blur-[1px]" />
+                    </div>
 
-                  {/* Top / Main Section: Perfectly Round Avatar + Agent Details */}
-                  <div className="flex items-start sm:items-center gap-3 sm:gap-4.5 flex-1 min-w-0 z-10">
-                    {/* Left: Round Avatar with Brand Instagram Gradient Ring - 100% Circular Guarantees */}
-                    <div className="relative shrink-0 aspect-square">
-                      <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 aspect-square rounded-full p-[2px] sm:p-[2.5px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shadow-sm group-hover:shadow-[0_0_15px_rgba(244,63,94,0.35)] transition-all duration-300 shrink-0">
-                        <div className="w-full h-full p-0.5 bg-white dark:bg-[#161616] rounded-full aspect-square">
-                          <div className="w-full h-full rounded-full overflow-hidden bg-brand-surface dark:bg-[#202020] aspect-square">
-                            <img
-                              src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
-                              alt={agent.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover object-center rounded-full block group-hover:scale-105 transition-transform duration-500"
-                              onError={(e) => { e.currentTarget.src = getInitialsSvg(agent.name); }}
-                            />
+                    {/* Top / Main Section: Perfectly Round Avatar + Agent Details */}
+                    <div className="flex items-start sm:items-center gap-3 sm:gap-4.5 flex-1 min-w-0 z-10">
+                      {/* Left: Round Avatar with Brand Instagram Gradient Ring - 100% Circular Guarantees */}
+                      <div className="relative shrink-0 aspect-square">
+                        <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 aspect-square rounded-full p-[2px] sm:p-[2.5px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shadow-sm group-hover:shadow-[0_0_15px_rgba(244,63,94,0.35)] transition-all duration-300 shrink-0">
+                          <div className="w-full h-full p-0.5 bg-white dark:bg-[#161616] rounded-full aspect-square">
+                            <div className="w-full h-full rounded-full overflow-hidden bg-brand-surface dark:bg-[#202020] aspect-square">
+                              <img
+                                src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
+                                alt={agent.name}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover object-center rounded-full block group-hover:scale-105 transition-transform duration-500"
+                                onError={(e) => { e.currentTarget.src = getInitialsSvg(agent.name); }}
+                              />
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
 
-                    {/* Middle: Details, Specialty, Bio, Stats */}
-                    <div className="flex-1 min-w-0 space-y-1 sm:space-y-1.5">
-                      {/* Header Row: Name + Blue Verified Tick & Unboxed Rating */}
-                      <div className="flex items-center justify-between gap-2">
-                        <Link
-                          to={`/${agent.slug || agent.id}`}
-                          className="inline-flex items-center gap-1 min-w-0 text-sm sm:text-base md:text-lg font-serif font-bold text-[#1A1A1A] dark:text-white group-hover:text-brand-interactive transition-colors"
-                        >
-                          <span className="truncate">{agent.name}</span>
-                          {agent.verificationStatus === 'VERIFIED' && (
-                            <BadgeCheck
-                              className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0"
-                              fill="#1D9BF0"
-                              stroke="#FFFFFF"
-                              strokeWidth={2}
-                              aria-label="Verified specialist"
-                            />
+                      {/* Middle: Details, Specialty, Bio, Stats */}
+                      <div className="flex-1 min-w-0 space-y-1 sm:space-y-1.5">
+                        {/* Header Row: Name + Blue Verified Tick & Unboxed Rating */}
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            to={`/${agent.slug || agent.id}`}
+                            className="inline-flex items-center gap-1 min-w-0 text-sm sm:text-base md:text-lg font-serif font-bold text-[#1A1A1A] dark:text-white group-hover:text-brand-interactive transition-colors"
+                          >
+                            <span className="truncate">{agent.name}</span>
+                            {agent.verificationStatus === 'VERIFIED' && (
+                              <BadgeCheck
+                                className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0"
+                                fill="#1D9BF0"
+                                stroke="#FFFFFF"
+                                strokeWidth={2}
+                                aria-label="Verified beauty agent"
+                              />
+                            )}
+                          </Link>
+
+                          <div className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 text-[11px] sm:text-xs font-bold shrink-0">
+                            <Star className={`w-3.5 h-3.5 ${agent.rating > 0 ? 'fill-amber-400 text-amber-400' : 'fill-amber-400 text-amber-500 dark:text-amber-400'}`} />
+                            <span className="tabular-nums">{agent.rating > 0 ? agent.rating.toFixed(1) : 'New'}</span>
+                          </div>
+                        </div>
+
+                        {/* Specialty & Location (Unboxed, natural case) */}
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <span className="text-[11px] sm:text-xs font-semibold text-brand-interactive">
+                            {agent.specialty}
+                          </span>
+                          {agent.location && (
+                            <span className="flex items-center text-[11px] sm:text-xs text-[#6C757D] dark:text-[#A0A0A0]">
+                              <MapPin className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-brand-interactive mr-0.5 shrink-0" />
+                              <span className="truncate max-w-[120px] sm:max-w-[150px]">{agent.location}</span>
+                            </span>
                           )}
-                        </Link>
+                          {nearMeActive && userCoords && (() => {
+                            const distKm = getDistanceKmToLocation(userCoords, agent.location);
+                            if (distKm === null) return null;
+                            return (
+                              <span className="text-[11px] font-semibold text-brand-interactive dark:text-brand-accent">
+                                · {formatDistanceAndEta(distKm)}
+                              </span>
+                            );
+                          })()}
+                        </div>
 
-                        <div className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 text-[11px] sm:text-xs font-bold shrink-0">
-                          <Star className={`w-3.5 h-3.5 ${agent.rating > 0 ? 'fill-amber-400 text-amber-400' : 'fill-amber-400 text-amber-500 dark:text-amber-400'}`} />
-                          <span className="tabular-nums">{agent.rating > 0 ? agent.rating.toFixed(1) : 'New'}</span>
+                        {/* Bio Snippet */}
+                        {agent.bio && (
+                          <p className="text-[11px] sm:text-xs text-[#6C757D] dark:text-[#B0B0B0] line-clamp-1 sm:line-clamp-2 leading-relaxed">
+                            {agent.bio}
+                          </p>
+                        )}
+
+                        {/* Compact Inline Stats */}
+                        <div className="flex items-center gap-2 sm:gap-3 pt-0.5 text-[10px] sm:text-[11px] font-bold text-[#6C757D] dark:text-[#999]">
+                          <span className="flex items-center space-x-1">
+                            <Briefcase className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-brand-interactive" />
+                            <span>{agent.experience}y exp</span>
+                          </span>
+                          <span>•</span>
+                          <span className="flex items-center space-x-1">
+                            <Award className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-brand-interactive" />
+                            <span>{agent.services?.length || 0} services</span>
+                          </span>
+                          {agent.completedBookings && agent.completedBookings > 0 && (
+                            <>
+                              <span>•</span>
+                              <span className="text-emerald-600 dark:text-emerald-400 font-black">
+                                {agent.completedBookings} completed
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
-
-                      {/* Specialty & Location (Unboxed, natural case) */}
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        <span className="text-[11px] sm:text-xs font-semibold text-brand-interactive">
-                          {agent.specialty}
-                        </span>
-                        {agent.location && (
-                          <span className="flex items-center text-[11px] sm:text-xs text-[#6C757D] dark:text-[#A0A0A0]">
-                            <MapPin className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-brand-interactive mr-0.5 shrink-0" />
-                            <span className="truncate max-w-[120px] sm:max-w-[150px]">{agent.location}</span>
-                          </span>
-                        )}
-                        {nearMeActive && userCoords && (() => {
-                          const distKm = getDistanceKmToLocation(userCoords, agent.location);
-                          if (distKm === null) return null;
-                          return (
-                            <span className="text-[11px] font-semibold text-brand-interactive dark:text-brand-accent">
-                              · {formatDistanceAndEta(distKm)}
-                            </span>
-                          );
-                        })()}
-                      </div>
-
-                      {/* Bio Snippet */}
-                      {agent.bio && (
-                        <p className="text-[11px] sm:text-xs text-[#6C757D] dark:text-[#B0B0B0] line-clamp-1 sm:line-clamp-2 leading-relaxed">
-                          {agent.bio}
-                        </p>
-                      )}
-
-                      {/* Compact Inline Stats */}
-                      <div className="flex items-center gap-2 sm:gap-3 pt-0.5 text-[10px] sm:text-[11px] font-bold text-[#6C757D] dark:text-[#999]">
-                        <span className="flex items-center space-x-1">
-                          <Briefcase className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-brand-interactive" />
-                          <span>{agent.experience}y exp</span>
-                        </span>
-                        <span>•</span>
-                        <span className="flex items-center space-x-1">
-                          <Award className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-brand-interactive" />
-                          <span>{agent.services?.length || 0} services</span>
-                        </span>
-                        {agent.completedBookings && agent.completedBookings > 0 && (
-                          <>
-                            <span>•</span>
-                            <span className="text-emerald-600 dark:text-emerald-400 font-black">
-                              {agent.completedBookings} completed
-                            </span>
-                          </>
-                        )}
-                      </div>
                     </div>
-                  </div>
 
-                  {/* Right / Bottom: Actions (Book Now primary + View Profile secondary) */}
-                  <div className="w-full sm:w-auto shrink-0 flex sm:flex-col items-center justify-between sm:justify-center gap-2.5 sm:pl-4 sm:border-l sm:border-[#E9ECEF] sm:dark:border-[#262626] z-10 pt-1 sm:pt-0">
-                    <button
-                      onClick={() => navigate(`/agent/${agent.id}?book=true#services`)}
-                      className="flex-[1.6] sm:flex-none sm:w-40 py-2.5 px-5 rounded-2xl bg-brand-interactive text-white font-bold text-xs hover:bg-brand-interactive/90 transition-all flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(108,53,166,0.34)] ring-1 ring-white/20 active:scale-95 cursor-pointer whitespace-nowrap"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>Book Now</span>
-                    </button>
-                    <Link
-                      to={`/${agent.slug || agent.id}`}
-                      className="flex-1 sm:flex-none sm:w-40 py-2.5 px-4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] text-[#5C556A] dark:text-[#A59EB5] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.1] font-semibold text-xs transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer whitespace-nowrap"
-                    >
-                      <span>View Profile</span>
-                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                    </Link>
+                    {/* Right / Bottom: Actions (Book Now primary + View Profile secondary) */}
+                    <div className="w-full sm:w-auto shrink-0 flex sm:flex-col items-center justify-between sm:justify-center gap-2.5 sm:pl-4 sm:border-l sm:border-[#E9ECEF] sm:dark:border-[#262626] z-10 pt-1 sm:pt-0">
+                      <button
+                        onClick={() => navigate(`/agent/${agent.id}?book=true#services`)}
+                        className="flex-[1.6] sm:flex-none sm:w-40 py-2.5 px-5 rounded-2xl bg-brand-interactive text-white font-bold text-xs hover:bg-brand-interactive/90 transition-all flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(108,53,166,0.34)] ring-1 ring-white/20 active:scale-95 cursor-pointer whitespace-nowrap"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>Book Now</span>
+                      </button>
+                      <Link
+                        to={`/${agent.slug || agent.id}`}
+                        className="flex-1 sm:flex-none sm:w-40 py-2.5 px-4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] text-[#5C556A] dark:text-[#A59EB5] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.1] font-semibold text-xs transition-all flex items-center justify-center gap-1 active:scale-95 cursor-pointer whitespace-nowrap"
+                      >
+                        <span>View Profile</span>
+                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </Link>
+                    </div>
+                  </motion.div>
+                ))
+              ) : (
+                <div className="col-span-full py-16 sm:py-24 md:py-32 text-center bg-brand-background dark:bg-[#1A1A1A] rounded-3xl md:rounded-[4rem] border border-[#E9ECEF] dark:border-[#2D2D2D] p-8 shadow-lg">
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-6 text-brand-interactive shadow-[0_0_20px_rgba(108,53,166,0.15)]">
+                    <Search className="w-8 h-8 sm:w-10 sm:h-10" />
                   </div>
-                </motion.div>
-              ))
-            ) : (
-              <div className="col-span-full py-16 sm:py-24 md:py-32 text-center bg-brand-background dark:bg-[#1A1A1A] rounded-3xl md:rounded-[4rem] border border-[#E9ECEF] dark:border-[#2D2D2D] p-8 shadow-lg">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-6 text-brand-interactive shadow-[0_0_20px_rgba(108,53,166,0.15)]">
-                  <Search className="w-8 h-8 sm:w-10 sm:h-10" />
-                </div>
-                <h3 className="text-2xl sm:text-3xl font-bold mb-2">
-                  {nearMeActive ? `No specialists within ${nearMeRadiusKm} km` : 'No beauty specialists found'}
-                </h3>
-                <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#B0B0B0] max-w-md mx-auto mb-6">
-                  {agents.length === 0
-                    ? 'No beauty professionals have registered yet.'
-                    : nearMeActive
-                      ? 'Try widening your distance range or view specialists across all locations.'
-                      : 'Try refining your search terms or selecting another specialization.'}
-                </p>
-                {agents.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-center gap-3">
-                    {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
+                  <h3 className="text-2xl sm:text-3xl font-bold mb-2">
+                    {nearMeActive ? `No beauty agents within ${nearMeRadiusKm} km` : 'No Beauty Agents found'}
+                  </h3>
+                  <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#B0B0B0] max-w-md mx-auto mb-6">
+                    {agents.length === 0
+                      ? 'No beauty agents have registered yet.'
+                      : nearMeActive
+                        ? 'Try widening your distance range or view beauty agents across all locations.'
+                        : 'Try refining your search terms or selecting another specialization.'}
+                  </p>
+                  {agents.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
+                        <button
+                          type="button"
+                          onClick={() => setNearMeRadiusKm(NEAR_ME_MAX_KM)}
+                          className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
+                        >
+                          Widen to {NEAR_ME_MAX_KM} km
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setNearMeRadiusKm(NEAR_ME_MAX_KM)}
-                        className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
-                      >
-                        Widen to {NEAR_ME_MAX_KM} km
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNearMeActive(false);
-                        setSearch('');
-                        setSelectedSpecialty('All');
-                      }}
-                      className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
+                        onClick={() => {
+                          setNearMeActive(false);
+                          setSearch('');
+                          setSelectedSpecialty('All');
+                        }}
+                        className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
                           ? 'bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-white border border-brand-interactive/25'
                           : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90'
-                        }`}
-                    >
-                      {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                          }`}
+                      >
+                        {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          </LayoutGroup>
         )}
+        </div>
 
         {/* Load More Button */}
         {hasMore && (

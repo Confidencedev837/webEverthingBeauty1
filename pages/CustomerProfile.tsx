@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
+import { MOTION_EASINGS } from '../components/motion/MotionPrimitives';
 import { useAuth } from '../context/AuthContext';
 import CustomerProfileEditor from '../components/customer/CustomerProfileEditor';
 import ConfirmActionModal from '../components/ConfirmActionModal';
@@ -63,7 +65,12 @@ const CustomerProfile: React.FC = () => {
           </Link>
         </div>
 
-        <header className="pb-8 border-b border-[#E3D9F0] dark:border-[#231F2D] mb-8">
+        <motion.header
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.36, ease: MOTION_EASINGS.appleEaseOut }}
+          className="pb-8 border-b border-[#E3D9F0] dark:border-[#231F2D] mb-8"
+        >
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#191521] dark:text-white">
             Edit your{' '}
             <span className="font-editorial font-normal text-brand-interactive dark:text-brand-accent">
@@ -71,14 +78,20 @@ const CustomerProfile: React.FC = () => {
             </span>
           </h1>
           <p className="text-sm text-[#5E586B] dark:text-[#A8A3B5] mt-1.5 max-w-xl leading-relaxed">
-            Hi {firstName}, update your photo, short bio, and Google-pinned doorstep address here so verified specialists can prepare well and find you without hassle.
+            Hi {firstName}, update your photo, short bio, and Google-pinned doorstep address here so verified beauty agents can prepare well and find you without hassle.
           </p>
-        </header>
+        </motion.header>
 
-        <CustomerProfileEditor
-          defaultOpenLocationFinder={openPinByDefault}
-          onRequestSignOut={() => setIsSignOutConfirmOpen(true)}
-        />
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.42, delay: 0.06, ease: MOTION_EASINGS.appleEaseOut }}
+        >
+          <CustomerProfileEditor
+            defaultOpenLocationFinder={openPinByDefault}
+            onRequestSignOut={() => setIsSignOutConfirmOpen(true)}
+          />
+        </motion.div>
       </div>
 
       <ConfirmActionModal

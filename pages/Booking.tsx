@@ -56,6 +56,7 @@ import {
 import {
   DEFAULT_BOOKING_FEE,
   getBookingFeeSettings,
+  calculateDynamicBookingFee,
   BookingFeeSettings
 } from '../services/platformSettingsService';
 import {
@@ -64,7 +65,6 @@ import {
   OUTSIDE_LAUNCH_AREA_MESSAGE
 } from '../services/launchLocations';
 import { dispatchBookingCreatedAlert } from '../services/whatsappService';
-import { sendBookingCreatedEmails } from '../services/emailService';
 import { humanizeError } from '../services/errorFormatter';
 import {
   prepareAuthRedirect,
@@ -89,7 +89,7 @@ const LAST_END_MINUTES = 18 * 60;
 const MAX_DAYS_AHEAD = 90;
 
 const CANCELLATION_POLICY = 'Free cancellation or rescheduling up to 4 hours before your appointment.';
-const PAYMENT_NOTE = 'Protected in escrow and released to your specialist after completion.';
+const PAYMENT_NOTE = 'Protected in escrow and released to your beauty agent after completion.';
 
 interface LaunchRegionConfig {
   id: string;
@@ -111,7 +111,7 @@ const NG_STATES = LAUNCH_REGIONS.map((r) => r.id);
 
 const VAGUE_TERMS = [
   'lagos', 'ibadan', 'nigeria',
-  'home', 'my home', 'my house', 'house', 'office', 'my office', 'location', 'client location',
+  'home', 'my home', 'my house', 'house', 'office', 'my office', 'location', 'customer location',
   'around', 'nearby', 'anywhere', 'call me', 'gate', 'somewhere', 'na', 'nil', 'none'
 ];
 
@@ -122,7 +122,7 @@ const STEP_META: Record<BookingStep, { title: string; splitMuted: string; sub: s
   1: { title: 'Pick', splitMuted: 'a time', sub: 'Choose a day and open arrival slot.' },
   2: { title: 'Your', splitMuted: 'doorstep', sub: 'Available in Lagos and Ibadan. Pin your spot on Google Maps or type your address.' },
   3: { title: 'Review', splitMuted: 'details', sub: 'Check your appointment schedule, location, and notes.' },
-  4: { title: 'Secure', splitMuted: 'payment', sub: 'Pay securely into Everything Beauty Escrow — full instant refund if your specialist declines.' }
+  4: { title: 'Secure', splitMuted: 'payment', sub: 'Pay securely into Everything Beauty Escrow — full instant refund if your beauty agent declines.' }
 };
 
 const SLOT_LABEL: Record<SlotState, string> = {
@@ -599,26 +599,10 @@ const Booking: React.FC = () => {
         } else {
           setConfirmedBookingId(returnedRef.slice(0, 10).toUpperCase());
         }
-        if (service && user) {
-          void sendBookingCreatedEmails({
-            bookingId: finalBid || undefined,
-            customerId: user.id,
-            customerEmail: currentUser?.email || user?.email,
-            customerName: currentUser?.name || 'Valued Client',
-            agentId: service.agentId,
-            agentName: service.agentName || 'Specialist',
-            serviceName: service.name,
-            serviceImage: service.image,
-            date,
-            time,
-            address: resolvedAddressSummary || `${area || stateName}`,
-            addressTypeLabel: formatVenueTypeLabel(addressType || 'private_home'),
-            totalAmount,
-            isPaid: true,
-          });
-        }
+        // Post-payment specialist & client emails are dispatched automatically on the server
+        // inside paystack-verify / paystack-webhook (idempotent, zero duplicates).
         setIsSuccess(true);
-        showSnackbar('Payment secured in escrow! Your specialist has been notified to confirm your slot.', 'success');
+        showSnackbar('Payment secured in escrow! Your beauty agent has been emailed to confirm your slot.', 'success');
       } else if (verifyRes.error) {
         setCurrentStep(4);
         setErrorMessage(verifyRes.error);
@@ -764,8 +748,12 @@ const Booking: React.FC = () => {
   }, [service?.agentId]);
 
   const durationMins = service?.durationMins || 60;
-  const bookingFeeNgn = bookingFeeConfig.amountNgn;
-  const totalAmount = (service?.price || 0) + bookingFeeNgn;
+  const feeBreakdown = useMemo(
+    () => calculateDynamicBookingFee(service?.price || 0, bookingFeeConfig),
+    [service?.price, bookingFeeConfig]
+  );
+  const bookingFeeNgn = feeBreakdown.totalFeeNgn;
+  const totalAmount = feeBreakdown.grandTotalNgn;
   const isToday = date === lagosNow.dateISO;
 
   // Conflict and day-off check
@@ -775,7 +763,7 @@ const Booking: React.FC = () => {
     const dayName = weekdayName(date);
     if (availability && availability.days.length > 0 && !availability.days.includes(dayName)) {
       setDayOffWarning(
-        `${service.agentName || 'This specialist'} is off on ${dayName}s. Pick one of their open days: ${availability.days.join(', ')}.`
+        `${service.agentName || 'This beauty agent'} is off on ${dayName}s. Pick one of their open days: ${availability.days.join(', ')}.`
       );
     } else {
       setDayOffWarning(null);
@@ -1134,7 +1122,7 @@ const Booking: React.FC = () => {
       if (!coords) {
         setCoords({ lat, lng, accuracy });
       }
-      showSnackbar(`Live ${detectedCity} location verified for specialist safety.`, 'success');
+      showSnackbar(`Live ${detectedCity} location verified for beauty agent safety.`, 'success');
     } catch {
       setErrorMessage(
         'Could not confirm your live GPS. Enable Location access (and disable any VPN) or book from your phone.'
@@ -1150,7 +1138,7 @@ const Booking: React.FC = () => {
       return;
     }
     if (!liveVerifiedGps) {
-      setErrorMessage('For specialist safety, tap Verify Live Location so we can confirm you are currently in Lagos or Ibadan.');
+      setErrorMessage('For beauty agent safety, tap Verify Live Location so we can confirm you are currently in Lagos or Ibadan.');
       return;
     }
     if (!addressType) {
@@ -1195,7 +1183,7 @@ const Booking: React.FC = () => {
     }
     if (!liveVerifiedGps) {
       setShowFieldErrors(true);
-      setErrorMessage('For specialist safety, tap Verify Live Location to confirm your device is currently in Lagos or Ibadan.');
+      setErrorMessage('For beauty agent safety, tap Verify Live Location to confirm your device is currently in Lagos or Ibadan.');
       return;
     }
     if (!manualAddressValidation.isValid) {
@@ -1220,7 +1208,7 @@ const Booking: React.FC = () => {
 
   const handleProceedToStep2 = () => {
     if (availability?.isEmergencyOff) {
-      setErrorMessage('Specialist is temporarily unavailable right now.');
+      setErrorMessage('Beauty Agent is temporarily unavailable right now.');
       return;
     }
     if (dayOffWarning) {
@@ -1255,7 +1243,7 @@ const Booking: React.FC = () => {
     if (!service) return false;
 
     if (availability?.isEmergencyOff || dayOffWarning) {
-      setErrorMessage('Specialist is unavailable for the selected schedule. Please choose another day.');
+      setErrorMessage('Beauty Agent is unavailable for the selected schedule. Please choose another day.');
       return false;
     }
 
@@ -1290,7 +1278,7 @@ const Booking: React.FC = () => {
     }
 
     if (role === UserRole.AGENT) {
-      setErrorMessage('Specialist accounts cannot book appointments. Please sign in with a client account.');
+      setErrorMessage('Beauty Agent accounts cannot book appointments. Please sign in with a customer account.');
       return false;
     }
 
@@ -1343,7 +1331,7 @@ const Booking: React.FC = () => {
     if (effectiveLandmark) noteParts.push(`Gate / Landmark: ${effectiveLandmark}`);
     if (phone.trim()) noteParts.push(`Phone: ${normalizeNgPhone(phone) || phone.trim()}`);
     if (coords) noteParts.push(`GPS Pin: (${coords.lat}, ${coords.lng} ±${coords.accuracy}m)`);
-    if (notes.trim()) noteParts.push(`Client Notes: ${notes.trim()}`);
+    if (notes.trim()) noteParts.push(`Customer Notes: ${notes.trim()}`);
     const customerNotesCompiled = noteParts.join(' | ');
 
     const effectiveCoords =
@@ -1410,9 +1398,9 @@ const Booking: React.FC = () => {
     void dispatchBookingCreatedAlert({
       booking: bookingRow,
       serviceName: service.name,
-      agentName: service.agentName || 'Specialist',
+      agentName: service.agentName || 'Beauty Agent',
       agentPhone: (service as { agentPhone?: string }).agentPhone,
-      customerName: currentUser?.name || 'Valued Client',
+      customerName: currentUser?.name || 'Valued Customer',
       customerPhone: phone.trim() || currentUser?.phone,
       date,
       time,
@@ -1420,26 +1408,11 @@ const Booking: React.FC = () => {
       totalAmount,
     });
 
-    void sendBookingCreatedEmails({
-      bookingId,
-      customerId: user.id,
-      customerEmail: currentUser?.email || user?.email,
-      customerName: currentUser?.name || 'Valued Client',
-      agentId: service.agentId,
-      agentName: service.agentName || 'Specialist',
-      serviceName: service.name,
-      serviceImage: service.image,
-      date,
-      time,
-      address: fullAddress,
-      addressTypeLabel: formatVenueTypeLabel(addressType || 'private_home'),
-      totalAmount,
-      isPaid: true,
-    });
-
+    // Post-payment specialist & client emails are already dispatched server-side inside
+    // paystack-verify / paystack-webhook so they never double-send or get missed on tab close.
     setIsSuccess(true);
     showSnackbar(
-      'Payment secured in escrow! Your specialist has been notified to confirm your slot.',
+      'Payment secured in escrow! Your beauty agent has been emailed to confirm your slot.',
       'success'
     );
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1505,10 +1478,10 @@ const Booking: React.FC = () => {
             <AlertCircle className="w-8 h-8" />
           </div>
           <h2 className="text-2xl font-serif font-bold text-[#191817] dark:text-white">
-            Client Account Required
+            Customer Account Required
           </h2>
           <p className="text-sm text-[#6E6C68] dark:text-[#9E9CA8] leading-relaxed">
-            You are currently signed in with a Beauty Specialist profile. Switch to a client account to book this appointment.
+            You are currently signed in with a Beauty Agent profile. Switch to a customer account to book this appointment.
           </p>
           <div className="pt-2 flex flex-col sm:flex-row gap-3">
             <button
@@ -1610,12 +1583,12 @@ const Booking: React.FC = () => {
                     if (errorMessage) setErrorMessage('');
                   }}
                   className={`relative p-3 rounded-2xl text-left transition-all active:scale-[0.98] cursor-pointer border ${selected
-                      ? opt.isCaution
-                        ? 'border-amber-500/70 bg-amber-500/10 dark:bg-amber-500/15'
-                        : 'border-brand-interactive bg-brand-interactive/10 dark:bg-brand-interactive/20'
-                      : showFieldErrors && !addressType
-                        ? 'border-rose-500/60 bg-[#EFEFEA] dark:bg-[#202028]'
-                        : 'border-transparent bg-[#EFEFEA] dark:bg-[#202028] hover:border-black/10 dark:hover:border-white/15'
+                    ? opt.isCaution
+                      ? 'border-amber-500/70 bg-amber-500/10 dark:bg-amber-500/15'
+                      : 'border-brand-interactive bg-brand-interactive/10 dark:bg-brand-interactive/20'
+                    : showFieldErrors && !addressType
+                      ? 'border-rose-500/60 bg-[#EFEFEA] dark:bg-[#202028]'
+                      : 'border-transparent bg-[#EFEFEA] dark:bg-[#202028] hover:border-black/10 dark:hover:border-white/15'
                     }`}
                 >
                   {selected && (
@@ -1630,10 +1603,10 @@ const Booking: React.FC = () => {
                   )}
                   <div
                     className={`mb-1.5 ${selected
-                        ? opt.isCaution
-                          ? 'text-amber-700 dark:text-amber-300'
-                          : 'text-brand-interactive'
-                        : 'text-[#6E6C68] dark:text-[#9694A2]'
+                      ? opt.isCaution
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-brand-interactive'
+                      : 'text-[#6E6C68] dark:text-[#9694A2]'
                       }`}
                   >
                     {venueIcon(opt.id)}
@@ -1650,7 +1623,7 @@ const Booking: React.FC = () => {
           </div>
           {addressType === 'hotel_shortlet' && (
             <p className="text-[11px] text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5 py-0.5 leading-relaxed">
-              Specialists see the venue type before accepting. Standard daylight check-in and safety monitoring apply.
+              Beauty Agents see the venue type before accepting. Standard daylight check-in and safety monitoring apply.
             </p>
           )}
         </div>
@@ -1682,7 +1655,7 @@ const Booking: React.FC = () => {
                   <span className="font-bold text-[#191817] dark:text-white block">
                     Confirm you are in Lagos or Ibadan
                   </span>
-                  For specialist safety, we verify your device GPS before booking. If you are on a laptop or VPN, switch off VPN or open on your phone.
+                  For beauty agent safety, we verify your device GPS before booking. If you are on a laptop or VPN, switch off VPN or open on your phone.
                 </div>
               </div>
               <button
@@ -1776,8 +1749,8 @@ const Booking: React.FC = () => {
                       </div>
                       <p className="text-xs text-white/75 mt-1 leading-relaxed">
                         {bookingFeeNgn > 0
-                          ? `Includes ₦${bookingFeeNgn.toLocaleString()} ${bookingFeeConfig.label}`
-                          : `${bookingFeeConfig.label} included`}
+                          ? `Includes ₦${bookingFeeNgn.toLocaleString()} travel, hygiene & escrow cover`
+                          : 'Travel, hygiene & escrow cover included'}
                       </p>
                       <button
                         type="button"
@@ -1902,8 +1875,8 @@ const Booking: React.FC = () => {
                 <div className="p-4 rounded-[1.5rem] bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs sm:text-sm flex items-start gap-3">
                   <Ban className="w-5 h-5 shrink-0 mt-0.5" />
                   <div>
-                    <strong className="font-bold block">Specialist unavailable</strong>
-                    This specialist is not taking bookings right now. Please try another day.
+                    <strong className="font-bold block">Beauty Agent unavailable</strong>
+                    This beauty agent is not taking bookings right now. Please try another day.
                   </div>
                 </div>
               )}
@@ -2579,25 +2552,34 @@ const Booking: React.FC = () => {
                     transition={IOS_SPRING}
                     className="p-5 sm:p-7 rounded-[2rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] space-y-5"
                   >
-                    {/* Line-item summary */}
-                    <div className="p-4 rounded-2xl bg-[#F6F5F1] dark:bg-[#1E1E26] space-y-2.5 text-sm">
-                      <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
-                        <span>{service.name}</span>
-                        <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                    {/* Line-item summary with exact 3-part fee breakdown */}
+                    <div className="p-4 rounded-2xl bg-[#F6F5F1] dark:bg-[#1E1E26] space-y-2 text-sm">
+                      <div className="flex items-center justify-between text-[#191817] dark:text-white">
+                        <span className="font-medium">{service.name}</span>
+                        <span className="font-semibold tabular-nums">
                           ₦{service.price.toLocaleString()}
                         </span>
                       </div>
                       {bookingFeeNgn > 0 && (
-                        <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
-                          <div>
-                            <span className="block">{bookingFeeConfig.label}</span>
-                            <span className="text-[11px] text-[#7D7A74] dark:text-[#8E8C99]">
-                              {bookingFeeConfig.subtitle}
+                        <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.07] space-y-1.5 text-xs sm:text-[13px]">
+                          <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                            <span>Travel &amp; Logistics</span>
+                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                              ₦{feeBreakdown.travelFeeNgn.toLocaleString()}
                             </span>
                           </div>
-                          <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
-                            ₦{bookingFeeNgn.toLocaleString()}
-                          </span>
+                          <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                            <span>Hygiene &amp; Sanitation</span>
+                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                              ₦{feeBreakdown.sanitationFeeNgn.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                            <span>Service &amp; Escrow Protection</span>
+                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                              ₦{feeBreakdown.serviceFeeNgn.toLocaleString()}
+                            </span>
+                          </div>
                         </div>
                       )}
                       <div className="pt-2.5 border-t border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between font-bold text-base text-[#191817] dark:text-white">
@@ -2615,7 +2597,7 @@ const Booking: React.FC = () => {
                         <span className="font-bold block text-[#191817] dark:text-white">
                           Protected by Everything Beauty Escrow
                         </span>
-                        Pay securely with Card, Bank Transfer, USSD, or OPay. Your money stays held in escrow until your session is finished and you share your 4-digit completion code. Full instant refund if your specialist declines.
+                        Pay securely with Card, Bank Transfer, USSD, or OPay. Your money stays held in escrow until your session is finished and you share your 4-digit completion code. Full instant refund if your beauty agent declines.
                       </div>
                     </div>
 
@@ -2699,7 +2681,7 @@ const Booking: React.FC = () => {
             <p className="text-sm text-[#6E6C68] dark:text-[#9694A2] leading-relaxed mb-8">
               Your session with <strong className="text-[#191817] dark:text-white">{service.agentName}</strong> is scheduled for{' '}
               <strong className="text-[#191817] dark:text-white">{formatLongDate(date)} at {time}</strong>.
-              {!verifiedPaymentRef && ' Once your specialist confirms availability, complete Paystack payment from your dashboard.'}
+              {!verifiedPaymentRef && ' Once your beauty agent confirms availability, complete Paystack payment from your dashboard.'}
             </p>
 
             <div className="w-full space-y-3">
@@ -2709,13 +2691,13 @@ const Booking: React.FC = () => {
                   onClick={() =>
                     setChatTarget({
                       agentId: service.agentId,
-                      agentName: service.agentName || 'Specialist',
+                      agentName: service.agentName || 'Beauty Agent',
                       agentAvatar: service.agentImage,
                       serviceId: service.id,
                       serviceName: service.name,
                       servicePrice: totalAmount,
                       customerId: user.id,
-                      customerName: currentUser?.name || 'Client',
+                      customerName: currentUser?.name || 'Customer',
                       customerAvatar: currentUser?.avatar,
                       booking: pendingBookingId
                         ? {
@@ -2724,9 +2706,9 @@ const Booking: React.FC = () => {
                           serviceName: service.name,
                           serviceImage: service.image,
                           customerId: user.id,
-                          customerName: currentUser?.name || 'Client',
+                          customerName: currentUser?.name || 'Customer',
                           agentId: service.agentId,
-                          agentName: service.agentName || 'Specialist',
+                          agentName: service.agentName || 'Beauty Agent',
                           agentAvatar: service.agentImage,
                           date,
                           time,
@@ -2930,7 +2912,7 @@ const Booking: React.FC = () => {
         isOpen={Boolean(chatTarget)}
         onClose={() => setChatTarget(null)}
         currentUserId={user?.id || currentUser?.id || ''}
-        currentUserName={currentUser?.name || 'Client'}
+        currentUserName={currentUser?.name || 'Customer'}
         currentUserRole="CUSTOMER"
       />
     </div>

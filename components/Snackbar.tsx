@@ -108,9 +108,9 @@ export const SnackbarProvider: React.FC<SnackbarProviderProps> = ({ children }) 
     return (
         <SnackbarContext.Provider value={{ showSnackbar, dismissSnackbar }}>
             {children}
-            {/* Full-width on phones (never clipped off-screen), anchored card on larger screens */}
+            {/* Full-width on phones (never clipped off-screen), always above all modals/sheets/drawers */}
             <div
-                className="fixed left-4 right-4 sm:left-auto sm:right-6 bottom-24 sm:bottom-6 z-[100] flex flex-col gap-3 pointer-events-none sm:max-w-md"
+                className="fixed left-4 right-4 sm:left-auto sm:right-6 bottom-24 sm:bottom-6 z-[9999] flex flex-col gap-3 pointer-events-none sm:max-w-md"
                 style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
             >
                 <AnimatePresence>

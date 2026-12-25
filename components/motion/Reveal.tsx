@@ -22,8 +22,8 @@ export const Reveal: React.FC<RevealProps> = ({
 
   return (
     <MotionComponent
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
+      initial={{ opacity: 0, y, scale: 0.985 }}
+      whileInView={{ opacity: 1, y: 0, scale: 1 }}
       viewport={{ once: true, amount }}
       transition={{
         duration,

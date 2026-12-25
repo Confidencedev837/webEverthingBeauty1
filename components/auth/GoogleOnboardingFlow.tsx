@@ -20,6 +20,7 @@ import {
 import DobInput from '../DobInput';
 import { validateAdultDob } from '../../services/safetyService';
 import { useSnackbar } from '../Snackbar';
+import { MicroParticleBurst } from '../motion/MotionPrimitives';
 
 export const LAUNCH_CITIES = ['Lagos', 'Ibadan'] as const;
 
@@ -194,7 +195,7 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
     if (isCraftStep) {
       return {
         title: 'Your craft & style',
-        subtitle: 'Let clients know what you do best and how you work.',
+        subtitle: 'Let customers know what you do best and how you work.',
       };
     }
     return {
@@ -248,7 +249,7 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
 
     if (isCraftStep) {
       if (!values.specialization.trim()) {
-        reportError('Pick or type your main beauty specialty so clients can find you.', 'onboarding-spec');
+        reportError('Pick or type your main beauty specialty so customers can find you.', 'onboarding-spec');
         return false;
       }
       return true;
@@ -365,8 +366,8 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                     >
                       {(
                         [
-                          { id: 'customer', label: 'Client', sub: 'Book beauty visits', icon: UserIcon },
-                          { id: 'agent', label: 'Specialist', sub: 'Offer your craft', icon: Briefcase },
+                          { id: 'customer', label: 'Customer', sub: 'Book beauty visits', icon: UserIcon },
+                          { id: 'agent', label: 'Beauty Agent', sub: 'Offer your craft', icon: Briefcase },
                         ] as const
                       ).map((option) => {
                         const active = values.userType === option.id;
@@ -382,11 +383,10 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                               triggerHaptic(8);
                               onChange({ userType: option.id });
                             }}
-                            className={`relative z-10 flex items-center gap-2.5 px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer min-h-[56px] ${
-                              active
-                                ? 'text-[#1A1A1A] dark:text-white'
-                                : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
-                            }`}
+                            className={`relative z-10 flex items-center gap-2.5 px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer min-h-[56px] ${active
+                              ? 'text-[#1A1A1A] dark:text-white'
+                              : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
+                              }`}
                           >
                             {active && (
                               <motion.div
@@ -396,9 +396,8 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                               />
                             )}
                             <Icon
-                              className={`w-4 h-4 shrink-0 ${
-                                active ? 'text-brand-interactive' : 'text-[#6C757D] dark:text-[#8E8E8E]'
-                              }`}
+                              className={`w-4 h-4 shrink-0 ${active ? 'text-brand-interactive' : 'text-[#6C757D] dark:text-[#8E8E8E]'
+                                }`}
                             />
                             <div className="min-w-0">
                               <span className="block text-sm font-bold leading-tight truncate">
@@ -532,11 +531,10 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                               triggerHaptic(8);
                               onChange({ location: city });
                             }}
-                            className={`relative z-10 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer min-h-[44px] ${
-                              active
-                                ? 'text-[#1A1A1A] dark:text-white'
-                                : 'text-[#6C757D] dark:text-[#9A9A9A] hover:text-[#1A1A1A] dark:hover:text-white'
-                            }`}
+                            className={`relative z-10 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer min-h-[44px] ${active
+                              ? 'text-[#1A1A1A] dark:text-white'
+                              : 'text-[#6C757D] dark:text-[#9A9A9A] hover:text-[#1A1A1A] dark:hover:text-white'
+                              }`}
                           >
                             {active && (
                               <motion.div
@@ -606,11 +604,10 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                               setInlineError(null);
                               onChange({ specialization: spec });
                             }}
-                            className={`text-xs font-semibold pb-0.5 border-b-2 transition-colors cursor-pointer ${
-                              selected
-                                ? 'text-brand-interactive border-brand-interactive'
-                                : 'text-[#6C757D] dark:text-[#9A9A9A] border-transparent hover:text-[#1A1A1A] dark:hover:text-white'
-                            }`}
+                            className={`text-xs font-semibold pb-0.5 border-b-2 transition-colors cursor-pointer ${selected
+                              ? 'text-brand-interactive border-brand-interactive'
+                              : 'text-[#6C757D] dark:text-[#9A9A9A] border-transparent hover:text-[#1A1A1A] dark:hover:text-white'
+                              }`}
                           >
                             {spec}
                           </button>
@@ -664,11 +661,10 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                                 triggerHaptic(6);
                                 onChange({ serviceDelivery: mode.id });
                               }}
-                              className={`relative z-10 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
-                                active
-                                  ? 'text-[#1A1A1A] dark:text-white'
-                                  : 'text-[#6C757D] dark:text-[#9A9A9A]'
-                              }`}
+                              className={`relative z-10 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${active
+                                ? 'text-[#1A1A1A] dark:text-white'
+                                : 'text-[#6C757D] dark:text-[#9A9A9A]'
+                                }`}
                             >
                               {active && (
                                 <motion.div
@@ -719,7 +715,7 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                     <div className="py-3 flex items-center justify-between gap-4">
                       <span className="text-[#6C757D] dark:text-[#9A9A9A]">Account</span>
                       <span className="font-semibold text-[#1A1A1A] dark:text-white">
-                        {isAgent ? 'Beauty Specialist' : 'Client'}
+                        {isAgent ? 'Beauty Agent' : 'Customer'}
                       </span>
                     </div>
                     <div className="py-3 flex items-center justify-between gap-4">
@@ -764,11 +760,10 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
 
                   {/* Terms Consent */}
                   <label
-                    className={`flex items-start gap-3 py-2.5 px-2 -mx-2 rounded-xl cursor-pointer select-none transition-colors ${
-                      termsErrorFlash && !values.acceptedTerms
-                        ? 'bg-amber-500/10 ring-1 ring-amber-500/60'
-                        : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
-                    }`}
+                    className={`flex items-start gap-3 py-2.5 px-2 -mx-2 rounded-xl cursor-pointer select-none transition-colors ${termsErrorFlash && !values.acceptedTerms
+                      ? 'bg-amber-500/10 ring-1 ring-amber-500/60'
+                      : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -842,11 +837,10 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
             type="submit"
             whileTap={prefersReduced ? undefined : { scale: 0.97 }}
             disabled={loading}
-            className={`relative overflow-hidden flex-1 py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-90 transition-colors min-h-[48px] ${
-              submitSuccess
-                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/25'
-                : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/25 hover:bg-brand-interactive/90'
-            }`}
+            className={`relative overflow-hidden flex-1 py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer disabled:opacity-90 transition-colors min-h-[48px] ${submitSuccess
+              ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/25'
+              : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/25 hover:bg-brand-interactive/90'
+              }`}
           >
             {loading && !submitSuccess && (
               <motion.div
@@ -862,8 +856,9 @@ const GoogleOnboardingFlow: React.FC<GoogleOnboardingFlowProps> = ({
                 initial={prefersReduced ? { opacity: 0 } : { scale: 0.75, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: 'spring', stiffness: 460, damping: 22 }}
-                className="flex items-center gap-2"
+                className="relative flex items-center gap-2"
               >
+                <MicroParticleBurst active={submitSuccess} size="md" />
                 <Check className="w-5 h-5 stroke-[3]" />
                 <span>You Are All Set</span>
               </motion.span>

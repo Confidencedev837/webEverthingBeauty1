@@ -226,7 +226,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       shortCode: `EB-${String(b.id).slice(0, 8).toUpperCase()}`,
       serviceName: String(serviceObj?.name || 'Beauty Service'),
       customerName: String(customerObj?.full_name || 'Customer'),
-      agentName: String(agentObj?.full_name || 'Specialist'),
+      agentName: String(agentObj?.full_name || 'Beauty Agent'),
       date: String(b.date || ''),
       time: String(b.time || ''),
       status,
@@ -284,7 +284,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     activity.push({
       id: `pf-${p.id}`,
       kind: 'signup',
-      title: `New ${isAgent ? 'specialist' : 'customer'} joined: ${p.full_name || 'Member'}`,
+      title: `New ${isAgent ? 'beauty agent' : 'customer'} joined: ${p.full_name || 'Member'}`,
       detail: isAgent
         ? `Verification: ${p.verification_status || 'pending'}`
         : 'Customer account created',
@@ -298,7 +298,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       id: `sv-${s.id}`,
       kind: 'service',
       title: `Service listed: ${s.name}`,
-      detail: `by ${agentObj?.full_name || 'Specialist'}`,
+      detail: `by ${agentObj?.full_name || 'Beauty Agent'}`,
       timestamp: String(s.created_at || new Date().toISOString()),
       amountNgn: Math.round(Number(s.price || 0)),
     });
@@ -319,7 +319,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     activity.push({
       id: `sp-${st.id}`,
       kind: 'support',
-      title: `Support message from ${st.user_name} (${st.user_role === 'AGENT' ? 'Specialist' : 'Customer'})`,
+      title: `Support message from ${st.user_name} (${st.user_role === 'AGENT' ? 'Beauty Agent' : 'Customer'})`,
       detail: String(st.last_message_preview || 'Needs review'),
       timestamp: String(st.last_message_at),
     });
@@ -440,4 +440,180 @@ export async function markAllAdminAlertsRead(): Promise<boolean> {
     .update({ is_read: true, read_at: new Date().toISOString() })
     .eq('is_read', false);
   return !error;
+}
+
+export interface AdminManagedUser {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  location: string;
+  avatar: string;
+  specialty: string;
+  userType: 'agent' | 'customer';
+  verificationStatus: string;
+  isBanned: boolean;
+  bannedAt: string | null;
+  bannedReason: string | null;
+  createdAt: string;
+}
+
+export interface AdminManualTransferRecord {
+  id: string;
+  recipientUserId: string;
+  recipientName: string;
+  recipientRole: string;
+  transferType: 'refund' | 'payout' | 'goodwill';
+  amountNgn: number;
+  bankName: string;
+  accountNumberMasked: string;
+  accountName: string;
+  reason: string;
+  paystackReference: string;
+  status: string;
+  createdAt: string;
+}
+
+export const NIGERIAN_ADMIN_TRANSFER_BANKS: readonly string[] = [
+  'OPay Digital Services',
+  'PalmPay',
+  'Kuda Bank',
+  'Moniepoint MFB',
+  'Access Bank',
+  'Guaranty Trust Bank (GTBank)',
+  'Zenith Bank',
+  'First Bank of Nigeria',
+  'United Bank for Africa (UBA)',
+  'Fidelity Bank',
+  'First City Monument Bank (FCMB)',
+  'Stanbic IBTC Bank',
+  'Sterling Bank',
+  'Union Bank of Nigeria',
+  'Wema Bank',
+  'Polaris Bank',
+  'Ecobank Nigeria',
+  'Keystone Bank',
+  'Providus Bank',
+  'Globus Bank',
+  'Jaiz Bank',
+  'SunTrust Bank',
+  'Titan Trust Bank',
+  'Unity Bank',
+];
+
+export async function fetchAllUsersForAdmin(): Promise<AdminManagedUser[]> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(
+      'id, full_name, email, phone, location, avatar_url, specialization, user_type, verification_status, is_banned, banned_at, banned_reason, created_at'
+    )
+    .in('user_type', ['agent', 'customer'])
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    name: String(row.full_name || 'Member'),
+    email: String(row.email || ''),
+    phone: String(row.phone || ''),
+    location: String(row.location || ''),
+    avatar: String(row.avatar_url || ''),
+    specialty: String(row.specialization || ''),
+    userType: String(row.user_type || '').toLowerCase() === 'agent' ? 'agent' : 'customer',
+    verificationStatus: String(row.verification_status || 'pending'),
+    isBanned: Boolean(row.is_banned),
+    bannedAt: row.banned_at ? String(row.banned_at) : null,
+    bannedReason: row.banned_reason ? String(row.banned_reason) : null,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  }));
+}
+
+export async function fetchAdminManualTransfers(limit = 30): Promise<AdminManualTransferRecord[]> {
+  const { data, error } = await supabase
+    .from('admin_manual_transfers')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    recipientUserId: String(row.recipient_user_id),
+    recipientName: String(row.recipient_name || 'Member'),
+    recipientRole: String(row.recipient_role || 'customer'),
+    transferType:
+      row.transfer_type === 'payout' || row.transfer_type === 'goodwill' ? row.transfer_type : 'refund',
+    amountNgn: Math.round(Number(row.amount_ngn || 0)),
+    bankName: String(row.bank_name || ''),
+    accountNumberMasked: String(row.account_number_masked || ''),
+    accountName: String(row.account_name || ''),
+    reason: String(row.reason || ''),
+    paystackReference: String(row.paystack_reference || ''),
+    status: String(row.status || 'initiated'),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  }));
+}
+
+export async function adminToggleUserBan(params: {
+  action: 'ban' | 'unban';
+  targetUserId: string;
+  reason?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const { data, error } = await supabase.functions.invoke<{ success?: boolean; error?: string }>(
+    'admin-account-action',
+    { body: params }
+  );
+  if (error) {
+    return { success: false, error: 'Could not update account status right now. Please try again.' };
+  }
+  if (!data?.success) {
+    return { success: false, error: data?.error || 'Could not update account status right now.' };
+  }
+  return { success: true };
+}
+
+export async function adminResolveBankAccount(
+  bankName: string,
+  accountNumber: string
+): Promise<{ success: boolean; accountName?: string; error?: string }> {
+  const { data, error } = await supabase.functions.invoke<{
+    success?: boolean;
+    accountName?: string;
+    error?: string;
+  }>('admin-send-money', {
+    body: { mode: 'resolve', bankName, accountNumber },
+  });
+  if (error) {
+    return { success: false, error: 'Could not verify that bank account right now.' };
+  }
+  if (!data?.success || !data.accountName) {
+    return { success: false, error: data?.error || 'Could not verify that bank account.' };
+  }
+  return { success: true, accountName: data.accountName };
+}
+
+export async function adminSendMoney(params: {
+  recipientUserId: string;
+  transferType: 'refund' | 'payout' | 'goodwill';
+  amountNgn: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  reason: string;
+}): Promise<{ success: boolean; reference?: string; error?: string }> {
+  const { data, error } = await supabase.functions.invoke<{
+    success?: boolean;
+    reference?: string;
+    error?: string;
+  }>('admin-send-money', {
+    body: { mode: 'transfer', ...params },
+  });
+  if (error) {
+    return { success: false, error: 'Could not initiate transfer right now. Check Paystack balance and retry.' };
+  }
+  if (!data?.success) {
+    return { success: false, error: data?.error || 'Could not initiate transfer right now.' };
+  }
+  return { success: true, reference: data.reference };
 }

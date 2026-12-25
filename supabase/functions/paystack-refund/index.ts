@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,7 +41,7 @@ interface RefundPayload {
 const ADMIN_ALERT_EMAIL = "ebeautyuniversal@gmail.com";
 
 async function recordAndEmailAdminAlert(params: {
-  admin: ReturnType<typeof createClient>;
+  admin: SupabaseClient;
   supabaseUrl: string;
   supabaseAnonKey: string;
   serviceRoleKey: string;
@@ -186,6 +186,8 @@ serve(async (req: Request) => {
         agent_id,
         service_id,
         status,
+        booking_date,
+        booking_time,
         total_amount,
         amount_paid_kobo,
         payment_status,
@@ -204,7 +206,7 @@ serve(async (req: Request) => {
     const agentObj = Array.isArray(booking?.agent) ? booking?.agent[0] : booking?.agent;
     const serviceName = String(serviceObj?.name || "Beauty Service");
     const customerName = String(customerObj?.full_name || "Customer");
-    const agentName = String(agentObj?.full_name || "Specialist");
+    const agentName = String(agentObj?.full_name || "Beauty Agent");
 
     if (bookingErr || !booking) {
       return new Response(
@@ -234,18 +236,56 @@ serve(async (req: Request) => {
 
     if (String(booking.payout_status || "unpaid") !== "unpaid") {
       return new Response(
-        JSON.stringify({ success: false, error: "Specialist payout has already been processed for this booking." }),
+        JSON.stringify({ success: false, error: "Beauty Agent payout has already been processed for this booking." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // MODE 1: Specialist declines a paid booking -> immediately unlock Instant Bank Refund for the customer
+    // MODE 1: Beauty Agent declines a paid booking OR customer cancels >= 4h before visit -> unlock Instant Bank Refund
     if (mode === "unlock_on_decline") {
       if (caller.id !== booking.agent_id && caller.id !== booking.customer_id) {
         return new Response(
           JSON.stringify({ success: false, error: "Not authorized to modify this booking." }),
           { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
+      }
+
+      // Server-side 4-hour late-cancellation guard when triggered by the customer
+      if (caller.id === booking.customer_id && caller.id !== booking.agent_id) {
+        if (String(booking.status || "").toLowerCase() !== "cancelled") {
+          return new Response(
+            JSON.stringify({ success: false, error: "Cancel the booking before requesting a refund." }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        const dateMatch = String(booking.booking_date || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const timeMatch = String(booking.booking_time || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+        if (dateMatch && timeMatch) {
+          let hour = Number(timeMatch[1]);
+          const minute = Number(timeMatch[2]);
+          const mer = timeMatch[3]?.toUpperCase();
+          if (mer === "PM" && hour < 12) hour += 12;
+          if (mer === "AM" && hour === 12) hour = 0;
+          // Africa/Lagos is UTC+1 year-round
+          const startUtcMs = Date.UTC(
+            Number(dateMatch[1]),
+            Number(dateMatch[2]) - 1,
+            Number(dateMatch[3]),
+            hour - 1,
+            minute
+          );
+          const fourHoursMs = 4 * 60 * 60 * 1000;
+          if (startUtcMs - Date.now() < fourHoursMs) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: "Cancellations within 4 hours of start time require Customer Service review.",
+              }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+        }
       }
 
       await admin
@@ -332,9 +372,15 @@ serve(async (req: Request) => {
       );
     }
 
-    if (String(booking.status || "").toLowerCase() !== "cancelled" && paymentStatus !== "refund_pending") {
+    // Strictly enforce refund eligibility: only bookings explicitly unlocked as 'refund_pending'
+    // (on Beauty Agent decline OR >= 4h customer cancellation) qualify for self-serve instant refund.
+    if (paymentStatus !== "refund_pending") {
       return new Response(
-        JSON.stringify({ success: false, error: "Booking must be cancelled or declined before refunding." }),
+        JSON.stringify({
+          success: false,
+          error:
+            "This booking is not eligible for self-serve instant refund (cancellations within 4 hours of start time require Customer Service review).",
+        }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -358,7 +404,7 @@ serve(async (req: Request) => {
       const accountNumber = typeof body.accountNumber === "string"
         ? body.accountNumber.replace(/\D/g, "")
         : "";
-      const accountName = typeof body.accountName === "string" ? body.accountName.trim() : "Valued Client";
+      const accountName = typeof body.accountName === "string" ? body.accountName.trim() : "Valued Customer";
       const bankCode = NIGERIAN_BANK_CODES[bankName] || "";
 
       if (!bankCode || accountNumber.length !== 10) {

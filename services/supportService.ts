@@ -251,19 +251,19 @@ export function buildAccountAwareSupportReply(
       }
       return {
         escalateToFounder: true,
-        reply: `Your specialist application is currently ${statusText}. Our verification team reviews profiles daily, and I have flagged yours for a quick check right here.`,
+        reply: `Your beauty agent application is currently ${statusText}. Our verification team reviews profiles daily, and I have flagged yours for a quick check right here.`,
       };
     }
     if (/\b(service|delete|edit|price|photo|video)\b/i.test(q)) {
       return {
         escalateToFounder: false,
         reply:
-          'You can add, edit, or delete your services anytime from the My Services tab in your Specialist Dashboard. If you want to adjust prices on an upcoming booking, message the client first in your Messages tab.',
+          'You can add, edit, or delete your services anytime from the My Services tab in your Beauty Agent Dashboard. If you want to adjust prices on an upcoming booking, message the customer first in your Messages tab.',
       };
     }
     return {
       escalateToFounder: true,
-      reply: `Got it, ${first}. Our specialist support team has your message and will reply right here shortly.`,
+      reply: `Got it, ${first}. Our beauty agent support team has your message and will reply right here shortly.`,
     };
   }
 
@@ -294,7 +294,7 @@ export function buildAccountAwareSupportReply(
     return {
       escalateToFounder: false,
       reply:
-        'Any paid appointment cancelled at least 4 hours before start (or declined by the specialist) unlocks an instant, zero-deduction refund in your Receipts tab.',
+        'Any paid appointment cancelled at least 4 hours before start (or declined by the beauty agent) unlocks an instant, zero-deduction refund in your Receipts tab.',
     };
   }
 
@@ -327,7 +327,7 @@ export function buildAccountAwareSupportReply(
     return {
       escalateToFounder: false,
       reply:
-        'To protect everyone on Everything Beauty, you can message any specialist directly inside the app — open your Chats tab or tap Chat on any service or appointment.',
+        'To protect everyone on Everything Beauty, you can message any beauty agent directly inside the app — open your Chats tab or tap Chat on any service or appointment.',
     };
   }
 

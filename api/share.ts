@@ -205,7 +205,7 @@ export default async function handler(req: any, res: any) {
   const isBot = isLinkPreviewCrawler(userAgent);
 
   let resolvedPath = type === 'agent' ? `/${id}` : `/services/${id}`;
-  let title = 'Everything Beauty — Verified Nigerian Beauty Specialists';
+  let title = 'Everything Beauty — Verified Nigerian Beauty Agents';
   let description =
     'Book verified makeup artists, hairstylists, nail technicians, and barbers straight to your doorstep.';
   let image = DEFAULT_OG_IMAGE;
@@ -287,10 +287,10 @@ export default async function handler(req: any, res: any) {
           );
           const agentServices = ((await servicesResp.json().catch(() => [])) as any[]) || [];
 
-          const fullName = row.full_name ? toTitleCase(String(row.full_name)) : 'Verified Specialist';
+          const fullName = row.full_name ? toTitleCase(String(row.full_name)) : 'Verified Beauty Agent';
           const specialty = row.specialization
             ? toTitleCase(String(row.specialization))
-            : 'Beauty Specialist';
+            : 'Beauty Agent';
           const loc = row.location ? String(row.location).trim() : '';
 
           const prices = agentServices

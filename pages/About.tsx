@@ -6,6 +6,7 @@ import {
   useSpring,
   useReducedMotion
 } from 'framer-motion';
+import { ParallaxLayer } from '../components/motion/MotionPrimitives';
 import {
   ShieldCheck,
   Clock,
@@ -144,7 +145,7 @@ const HeroMosaicShowcase: React.FC<HeroMosaicShowcaseProps> = ({
 
           {/* Large thin elongated upright (non-italicized) caption clear of Corner 4 calendar and Corner 3 tiles */}
           <div className="absolute bottom-4 sm:bottom-6 left-16 sm:left-28 right-14 sm:right-20 z-20">
-            <p className="font-display-tall font-light not-italic text-[1.45rem] sm:text-[2.1rem] lg:text-[2.35rem] leading-[1.03] tracking-[0.02em] text-[#FAF1D6] drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
+            <p className="font-display-tall font-normal not-italic text-[1.45rem] sm:text-[2.1rem] lg:text-[2.35rem] leading-[1.03] tracking-[0.02em] text-[#FAF1D6] drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
               {title}
             </p>
           </div>
@@ -179,34 +180,39 @@ const HeroMosaicShowcase: React.FC<HeroMosaicShowcaseProps> = ({
           ))
         )}
 
-        {/* Corner 4 (Bottom-Left facing left copy): Floating tilted background-free 3D calendar */}
-        <motion.img
-          src="/images/about-calendar-icon.png"
-          alt=""
-          aria-hidden="true"
-          initial={prefersReducedMotion ? { rotate: -14 } : { opacity: 0, scale: 0.85, rotate: -20, y: 12 }}
-          animate={
-            prefersReducedMotion
-              ? { opacity: 1, rotate: -14 }
-              : {
-                opacity: 1,
-                scale: 1,
-                y: [0, -7, 0],
-                rotate: [-15, -11, -15]
-              }
-          }
-          transition={
-            prefersReducedMotion
-              ? undefined
-              : {
-                opacity: { duration: 0.45, ease: IOS_EASE },
-                scale: { duration: 0.45, ease: IOS_EASE },
-                y: { repeat: Infinity, duration: 4.4, ease: 'easeInOut' },
-                rotate: { repeat: Infinity, duration: 5.2, ease: 'easeInOut' }
-              }
-          }
-          className="pointer-events-none select-none absolute -bottom-5 -left-2 sm:-bottom-8 sm:-left-6 w-20 sm:w-28 lg:w-[7.5rem] h-auto z-30 drop-shadow-[0_18px_28px_rgba(32,12,58,0.45)]"
-        />
+        {/* Corner 4 (Bottom-Left facing left copy): Floating tilted background-free 3D calendar with layered depth parallax */}
+        <ParallaxLayer
+          distance={16}
+          className="pointer-events-none select-none absolute -bottom-5 -left-2 sm:-bottom-8 sm:-left-6 w-20 sm:w-28 lg:w-[7.5rem] z-30"
+        >
+          <motion.img
+            src="/images/about-calendar-icon.png"
+            alt=""
+            aria-hidden="true"
+            initial={prefersReducedMotion ? { rotate: -14 } : { opacity: 0, scale: 0.85, rotate: -20, y: 12 }}
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1, rotate: -14 }
+                : {
+                  opacity: 1,
+                  scale: 1,
+                  y: [0, -7, 0],
+                  rotate: [-15, -11, -15]
+                }
+            }
+            transition={
+              prefersReducedMotion
+                ? undefined
+                : {
+                  opacity: { duration: 0.45, ease: IOS_EASE },
+                  scale: { duration: 0.45, ease: IOS_EASE },
+                  y: { repeat: Infinity, duration: 4.4, ease: 'easeInOut' },
+                  rotate: { repeat: Infinity, duration: 5.2, ease: 'easeInOut' }
+                }
+            }
+            className="w-full h-auto drop-shadow-[0_18px_28px_rgba(32,12,58,0.45)]"
+          />
+        </ParallaxLayer>
       </div>
     </div>
   );
@@ -381,7 +387,7 @@ const About: React.FC = () => {
               </h1>
 
               <p className="text-base sm:text-lg text-[#4A4A5A] dark:text-[#C5BFD1] font-medium leading-[1.75] max-w-xl">
-                Booking a reliable makeup artist, braider, nail tech, or barber in Nigeria should not feel like a gamble. We built Everything Beauty so clients get trusted specialists at their doorstep, and skilled beauty pros get real bookings without begging in DMs.
+                Booking a reliable makeup artist, braider, nail tech, or barber in Nigeria should not feel like a gamble. We built Everything Beauty so customers get trusted beauty agents at their doorstep, and skilled beauty pros get real bookings without begging in DMs.
               </p>
 
               <div className="flex flex-wrap gap-3 pt-2">
@@ -395,7 +401,7 @@ const About: React.FC = () => {
                   to="/agents"
                   className="px-6 py-3.5 rounded-2xl bg-[#FFF8E7] text-[#5C4106] border border-[#C89B2B]/70 hover:bg-[#32104D] hover:text-white hover:border-[#32104D] dark:bg-[#1F1710] dark:text-[#F6DC8D] dark:border-[#C89B2B]/60 dark:hover:bg-[#F2D27A] dark:hover:text-[#1A1124] font-bold text-xs sm:text-sm inline-flex items-center justify-center active:scale-95 transition-all"
                 >
-                  Browse Verified Specialists
+                  Browse Verified Beauty Agents
                 </Link>
               </div>
             </motion.div>
@@ -409,7 +415,7 @@ const About: React.FC = () => {
               <HeroMosaicShowcase
                 title="calm morning living-room glam session"
                 imageSrc="/images/about-hero-glam.jpg"
-                imageAlt="Makeup artist applying soft glam to a smiling client in morning living-room light"
+                imageAlt="Makeup artist applying soft glam to a smiling customer in morning living-room light"
               />
             </motion.div>
           </div>
@@ -466,7 +472,7 @@ const About: React.FC = () => {
                   "But now, it's Saturday morning, and you're still not sure whether your appointment is still intact. You don't know if the stylist is running late, if the salon is already crowded, or whether you'll arrive only to find out that someone else has taken your slot.",
                   'You start getting ready anyway.',
                   'Meanwhile, the stylist is already overwhelmed. Her inbox is filled with dozens of messages asking about prices, availability, and services. Some people disappear after hearing the price. Others ask for appointments she can no longer accommodate.',
-                  'She spends hours managing conversations instead of focusing on her craft and the clients who are ready to book.'
+                  'She spends hours managing conversations instead of focusing on her craft and the customers who are ready to book.'
                 ].map((paragraph, pIdx) => (
                   <motion.p
                     key={pIdx}
@@ -486,7 +492,7 @@ const About: React.FC = () => {
                   transition={{ duration: 0.4, ease: IOS_EASE }}
                   className="text-[#1A1A1A] dark:text-white font-bold border-l-2 border-brand-gold pl-4"
                 >
-                  The problem isn&apos;t a lack of talented beauty professionals or customers willing to pay for great service. It&apos;s the lack of a reliable way to connect them.
+                  The problem isn&apos;t a lack of talented beauty agents or customers willing to pay for great service. It&apos;s the lack of a reliable way to connect them.
                 </motion.p>
 
                 <motion.p
@@ -504,7 +510,7 @@ const About: React.FC = () => {
                   viewport={{ once: true, amount: 0.25 }}
                   transition={{ duration: 0.36, ease: IOS_EASE }}
                 >
-                  Beauty professionals deserve a better way to manage bookings, communicate with clients, and spend less time chasing appointments.
+                  Beauty Agents deserve a better way to manage bookings, communicate with customers, and spend less time chasing appointments.
                 </motion.p>
 
                 <motion.p
@@ -542,7 +548,7 @@ const About: React.FC = () => {
               {
                 icon: <BadgeCheck className="w-5 h-5" />,
                 title: 'manual profile and portfolio review',
-                desc: 'Every specialist applies with their location, experience, and real work gallery. Profiles are reviewed before receiving a verified shield on our directory.'
+                desc: 'Every beauty agent applies with their location, experience, and real work gallery. Profiles are reviewed before receiving a verified shield on our directory.'
               },
               {
                 icon: <CheckCircle2 className="w-5 h-5" />,
@@ -552,7 +558,7 @@ const About: React.FC = () => {
               {
                 icon: <MessageSquare className="w-5 h-5" />,
                 title: 'tracked status, email, and WhatsApp alerts',
-                desc: 'Both client and specialist receive instant booking references, confirmation alerts, status updates, and direct in-app chat so nobody is left in the dark.'
+                desc: 'Both customer and beauty agent receive instant booking references, confirmation alerts, status updates, and direct in-app chat so nobody is left in the dark.'
               },
               {
                 icon: <Clock className="w-5 h-5" />,
@@ -585,10 +591,10 @@ const About: React.FC = () => {
           <MediaBriefSlot
             slotLabel="media 03 · trust & hygiene"
             title="clean tools and a warm doorstep arrival"
-            description="Everything Beauty specialist arriving at a client's doorstep with a clean brush kit."
+            description="Everything Beauty agent arriving at a customer's doorstep with a clean brush kit."
             aspectClass="aspect-[4/3] sm:aspect-[16/10] max-w-4xl mx-auto"
             imageSrc="/images/about-doorstep-arrival.jpg"
-            imageAlt="Everything Beauty specialist arriving at a client doorstep with her brush kit"
+            imageAlt="Everything Beauty agent arriving at a customer doorstep with her brush kit"
           />
         </div>
       </section>
@@ -637,7 +643,7 @@ const About: React.FC = () => {
               </h2>
 
               <p className="text-sm sm:text-base text-[#D6CFE3] font-medium leading-relaxed">
-                Whether you are booking your next look without leaving your home, or you are a skilled beauty professional tired of losing bookings in DMs, your space is waiting here.
+                Whether you are booking your next look without leaving your home, or you are a skilled beauty agent tired of losing bookings in DMs, your space is waiting here.
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2">
@@ -652,7 +658,7 @@ const About: React.FC = () => {
                   className="w-full sm:w-auto px-7 py-3.5 rounded-2xl bg-white/10 border border-brand-gold-soft/70 text-[#FFE8A3] hover:bg-brand-gold-soft hover:text-[#1A1124] hover:border-brand-gold-soft font-bold text-sm inline-flex items-center justify-center space-x-2 active:scale-95 transition-all"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Join as a Specialist</span>
+                  <span>Join as a Beauty Agent</span>
                 </Link>
               </div>
             </div>

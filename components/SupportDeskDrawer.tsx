@@ -268,7 +268,7 @@ const SupportDeskDrawer: React.FC<SupportDeskDrawerProps> = ({
 
   const topics = userRole === 'AGENT' ? AGENT_TOPICS : CUSTOMER_TOPICS;
   const headerTitle = isAdminView
-    ? `${adminTargetThread?.userName || 'Member'} (${adminTargetThread?.userRole === 'AGENT' ? 'Specialist' : 'Customer'})`
+    ? `${adminTargetThread?.userName || 'Member'} (${adminTargetThread?.userRole === 'AGENT' ? 'Beauty Agent' : 'Customer'})`
     : 'Everything Beauty Support';
 
   return (
@@ -446,11 +446,10 @@ const SupportDeskDrawer: React.FC<SupportDeskDrawerProps> = ({
                           className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                         >
                           <div
-                            className={`max-w-[84%] sm:max-w-[78%] px-3.5 py-2 text-[13.5px] sm:text-sm leading-relaxed break-words shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] rounded-2xl ${
-                              isMe
-                                ? 'bg-[#EAE0FA] dark:bg-[#4B2675] text-[#111B21] dark:text-white rounded-tr-sm'
-                                : 'bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-tl-sm'
-                            }`}
+                            className={`max-w-[84%] sm:max-w-[78%] px-3.5 py-2 text-[13.5px] sm:text-sm leading-relaxed break-words shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] rounded-2xl ${isMe
+                              ? 'bg-[#EAE0FA] dark:bg-[#4B2675] text-[#111B21] dark:text-white rounded-tr-sm'
+                              : 'bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-tl-sm'
+                              }`}
                           >
                             <span>{msg.message}</span>
                             <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 translate-y-0.5 text-[10px] leading-none text-[#667781] dark:text-white/60">

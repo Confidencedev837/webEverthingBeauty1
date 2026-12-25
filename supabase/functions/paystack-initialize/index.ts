@@ -160,24 +160,40 @@ serve(async (req: Request) => {
     const serviceRow = Array.isArray(booking.services) ? booking.services[0] : booking.services;
     const customerRow = Array.isArray(booking.customer) ? booking.customer[0] : booking.customer;
 
-    // Read live admin-configured Booking Protection fee from platform_settings
-    let bookingFeeNgn = DEFAULT_BOOKING_FEE_NGN;
+    // Read live admin-configured dynamic fee percentage + min/max caps from platform_settings
+    let feePercent = 25.73;
+    let minFeeNgn = 1273;
+    let maxFeeNgn = 12573;
     try {
       const { data: feeSetting } = await admin
         .from("platform_settings")
         .select("value_json")
         .eq("key", "booking_fee")
         .maybeSingle();
-      const rawFee = Number((feeSetting?.value_json as Record<string, unknown> | null)?.amount_ngn);
-      if (Number.isFinite(rawFee) && rawFee >= 0 && rawFee <= 100000) {
-        bookingFeeNgn = Math.round(rawFee);
+      const rawJson = (feeSetting?.value_json || {}) as Record<string, unknown>;
+      const rawPct = Number(rawJson.fee_percent);
+      const rawMin = Number(rawJson.min_fee_ngn);
+      const rawMax = Number(rawJson.max_fee_ngn);
+      if (Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 60) {
+        feePercent = Number(rawPct.toFixed(2));
+      }
+      if (Number.isFinite(rawMin) && rawMin >= 0 && rawMin <= 50000) {
+        minFeeNgn = Math.round(rawMin);
+      }
+      if (Number.isFinite(rawMax) && rawMax >= minFeeNgn && rawMax <= 100000) {
+        maxFeeNgn = Math.round(rawMax);
       }
     } catch {
-      bookingFeeNgn = DEFAULT_BOOKING_FEE_NGN;
+      // Keep calibrated defaults (25.73%, ₦1,273–₦12,573)
     }
 
     // Server-authoritative integer NGN -> integer kobo calculation (never trust client price)
     const dbServicePriceNgn = Math.round(Number(serviceRow?.price || 0));
+    const rawDynamicFee = Math.round((dbServicePriceNgn * feePercent) / 100);
+    const bookingFeeNgn =
+      dbServicePriceNgn > 0 && feePercent > 0
+        ? Math.min(maxFeeNgn, Math.max(minFeeNgn, rawDynamicFee))
+        : 0;
     const authoritativeNgn =
       dbServicePriceNgn > 0
         ? dbServicePriceNgn + bookingFeeNgn
@@ -227,7 +243,7 @@ serve(async (req: Request) => {
     const customerEmail =
       (typeof customerRow?.email === "string" && customerRow.email.includes("@")
         ? customerRow.email.trim()
-        : caller.email) || `${caller.id.slice(0, 8)}@clients.everythingbeauty.app`;
+        : caller.email) || `${caller.id.slice(0, 8)}@customers.everythingbeauty.app`;
 
     const shortBooking = booking.id.replace(/-/g, "").slice(0, 10).toUpperCase();
     const randSuffix = crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
@@ -280,9 +296,9 @@ serve(async (req: Request) => {
               value: `#${booking.id.slice(0, 8).toUpperCase()}`,
             },
             {
-              display_name: "Client",
+              display_name: "Customer",
               variable_name: "client_name",
-              value: customerRow?.full_name || "Valued Client",
+              value: customerRow?.full_name || "Valued Customer",
             },
           ],
         },

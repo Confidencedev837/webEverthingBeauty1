@@ -62,13 +62,13 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
     let protectedActiveNgn = 0;
     let totalPaidNgn = 0;
     let totalRefundedNgn = 0;
+    const countedRefundBookingIds = new Set<string>();
 
     for (const b of bookings) {
-      // Only count actual verified/paid kobo amounts — never sum unpaid listing prices
       const paidNgn =
         typeof b.amountPaidKobo === 'number' && b.amountPaidKobo > 0
           ? Math.round(b.amountPaidKobo / 100)
-          : 0;
+          : Math.round(b.price || 0);
 
       if (b.paymentStatus === 'paid' && paidNgn > 0) {
         totalPaidNgn += paidNgn;
@@ -77,15 +77,15 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
         }
       } else if (b.paymentStatus === 'refunded' && paidNgn > 0) {
         totalRefundedNgn += paidNgn;
+        countedRefundBookingIds.add(b.id);
       }
     }
 
-    // Also include verified refunded transactions if a booking row didn't carry amountPaidKobo
-    if (totalRefundedNgn === 0) {
-      for (const tx of transactions) {
-        if (tx.status === 'refunded' && tx.amountKobo > 0) {
-          totalRefundedNgn += Math.round(tx.amountKobo / 100);
-        }
+    // Also include verified refunded transactions for any booking not yet counted above
+    for (const tx of transactions) {
+      if (tx.status === 'refunded' && tx.amountKobo > 0 && !countedRefundBookingIds.has(tx.bookingId)) {
+        totalRefundedNgn += Math.round(tx.amountKobo / 100);
+        if (tx.bookingId) countedRefundBookingIds.add(tx.bookingId);
       }
     }
 
@@ -103,12 +103,7 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
   );
 
   const refundReadyBookings = useMemo(
-    () =>
-      bookings.filter(
-        (b) =>
-          b.paymentStatus === 'refund_pending' ||
-          (b.status === BookingStatus.CANCELLED && b.paymentStatus === 'paid')
-      ),
+    () => bookings.filter((b) => b.paymentStatus === 'refund_pending'),
     [bookings]
   );
 
@@ -259,10 +254,10 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                   Every payment you make is held safely by Everything Beauty Escrow until your beauty session is completely finished.
                 </p>
                 <p>
-                  When your specialist finishes, we send a 4-digit completion code to your dashboard and email. Share it only after you are satisfied — never before work begins.
+                  When your beauty agent finishes, we send a 4-digit completion code to your dashboard and email. Share it only after you are satisfied — never before work begins.
                 </p>
                 <p>
-                  If your specialist declines, your full payment unlocks immediately for a fast transfer straight to your PalmPay, OPay, or Nigerian bank account.
+                  If your beauty agent declines, your full payment unlocks immediately for a fast transfer straight to your PalmPay, OPay, or Nigerian bank account.
                 </p>
               </div>
             </motion.div>
@@ -328,8 +323,8 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                   <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
                     with {b.agentName} · {formatHumanDate(b.date)}
                     {b.status === BookingStatus.CONFIRMED
-                      ? ' · Specialist confirmed, ready to pay'
-                      : ' · Pay now or once specialist confirms'}
+                      ? ' · Beauty Agent confirmed, ready to pay'
+                      : ' · Pay now or once beauty agent confirms'}
                   </p>
                 </div>
                 <button
@@ -372,33 +367,40 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
               <motion.div
                 key={row.id}
                 layoutId={receiptLayoutId}
-                onClick={() => {
-                  if (row.booking) onInspectBooking(row.booking, receiptLayoutId);
-                }}
-                role={row.booking ? 'button' : undefined}
-                tabIndex={row.booking ? 0 : undefined}
-                onKeyDown={(e) => {
-                  if (row.booking && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    onInspectBooking(row.booking, receiptLayoutId);
-                  }
-                }}
                 className={`py-4 flex items-center justify-between gap-3 ${
                   row.booking
-                    ? 'hover:bg-brand-interactive/[0.03] dark:hover:bg-white/[0.02] px-2 -mx-2 rounded-xl transition-colors cursor-pointer'
+                    ? 'hover:bg-brand-interactive/[0.03] dark:hover:bg-white/[0.02] px-2 -mx-2 rounded-xl transition-colors'
                     : ''
                 }`}
               >
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#191521] dark:text-white truncate">
-                    {row.title}
-                  </p>
-                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
-                    {row.subtitle} · {formatHumanDate(row.dateIso)}
-                  </p>
+                <div className="min-w-0 flex-1">
+                  {row.booking ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectBooking(row.booking!, receiptLayoutId)}
+                      className="w-full text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
+                    >
+                      <p className="text-sm font-bold text-[#191521] dark:text-white group-hover:text-brand-interactive transition-colors truncate">
+                        {row.title}
+                      </p>
+                      <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
+                        {row.subtitle} · {formatHumanDate(row.dateIso)}
+                      </p>
+                    </button>
+                  ) : (
+                    <div>
+                      <p className="text-sm font-bold text-[#191521] dark:text-white truncate">
+                        {row.title}
+                      </p>
+                      <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
+                        {row.subtitle} · {formatHumanDate(row.dateIso)}
+                      </p>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => void handleCopyRef(row.reference, e)}
+                    aria-label={`Copy reference ${row.reference}`}
                     className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#7D768C] dark:text-[#8E899E] hover:text-brand-interactive cursor-pointer"
                   >
                     <span className="truncate max-w-[190px] tabular-nums">{row.reference}</span>
@@ -410,33 +412,67 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="text-right">
-                    <div className="text-sm font-bold tabular-nums text-[#191521] dark:text-white">
-                      ₦{row.amountNgn.toLocaleString()}
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold ${
-                        row.status === 'paid'
-                          ? 'text-emerald-600 dark:text-emerald-400'
+                {row.booking ? (
+                  <button
+                    type="button"
+                    onClick={() => onInspectBooking(row.booking!, receiptLayoutId)}
+                    aria-label={`View receipt details for ${row.title}`}
+                    className="flex items-center gap-3 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
+                  >
+                    <div className="text-right">
+                      <div className="text-sm font-bold tabular-nums text-[#191521] dark:text-white">
+                        ₦{row.amountNgn.toLocaleString()}
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          row.status === 'paid'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : row.status === 'refunded'
+                              ? 'text-brand-interactive dark:text-brand-accent'
+                              : row.status === 'refund_pending'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {row.status === 'paid'
+                          ? 'Paid'
                           : row.status === 'refunded'
-                            ? 'text-brand-interactive dark:text-brand-accent'
+                            ? 'Refunded'
                             : row.status === 'refund_pending'
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                      }`}
-                    >
-                      {row.status === 'paid'
-                        ? 'Paid'
-                        : row.status === 'refunded'
-                          ? 'Refunded'
-                          : row.status === 'refund_pending'
-                            ? 'Refund ready'
-                            : 'Not completed'}
-                    </span>
+                              ? 'Refund ready'
+                              : 'Not completed'}
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#8C859B]" />
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="text-right">
+                      <div className="text-sm font-bold tabular-nums text-[#191521] dark:text-white">
+                        ₦{row.amountNgn.toLocaleString()}
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          row.status === 'paid'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : row.status === 'refunded'
+                              ? 'text-brand-interactive dark:text-brand-accent'
+                              : row.status === 'refund_pending'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {row.status === 'paid'
+                          ? 'Paid'
+                          : row.status === 'refunded'
+                            ? 'Refunded'
+                            : row.status === 'refund_pending'
+                              ? 'Refund ready'
+                              : 'Not completed'}
+                      </span>
+                    </div>
                   </div>
-                  {row.booking && <ChevronRight className="w-4 h-4 text-[#8C859B]" />}
-                </div>
+                )}
               </motion.div>
               );
             })}

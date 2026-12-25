@@ -7,7 +7,7 @@ interface LoadingStateProps {
 }
 
 const DEFAULT_CUES = [
-  'Loading verified specialists',
+  'Loading verified beauty agents',
   'Checking open time slots',
   'Almost ready',
 ];

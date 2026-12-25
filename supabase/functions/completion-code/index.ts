@@ -106,7 +106,7 @@ serve(async (req: Request) => {
 
     if (booking.agent_id !== caller.id) {
       return new Response(
-        JSON.stringify({ success: false, error: "Only the assigned specialist can request a completion code." }),
+        JSON.stringify({ success: false, error: "Only the assigned beauty agent can request a completion code." }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -161,7 +161,7 @@ serve(async (req: Request) => {
             alreadySentRecently: true,
             cooldownSeconds: waitSec,
             expiresAt: existingPin.expires_at,
-            message: `Your client already has an active code. You can send a new one in ${waitSec}s.`,
+            message: `Your customer already has an active code. You can send a new one in ${waitSec}s.`,
           }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
@@ -219,7 +219,7 @@ serve(async (req: Request) => {
     const serviceName = String(serviceObj?.name || "your beauty service");
     const serviceImage = typeof serviceObj?.image_url === "string" ? serviceObj.image_url : undefined;
     const customerName = String(customerObj?.full_name || "there");
-    const agentName = String(agentObj?.full_name || "your specialist");
+    const agentName = String(agentObj?.full_name || "your beauty agent");
     const amountNgn = Math.round(
       (typeof booking.amount_paid_kobo === "number" && booking.amount_paid_kobo > 0
         ? booking.amount_paid_kobo
@@ -316,7 +316,7 @@ serve(async (req: Request) => {
         expiresAt: expiresAtIso,
         cooldownSeconds: 60,
         emailSent,
-        message: "We sent a 4-digit completion code to your client's email and dashboard.",
+        message: "We sent a 4-digit completion code to your customer's email and dashboard.",
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );

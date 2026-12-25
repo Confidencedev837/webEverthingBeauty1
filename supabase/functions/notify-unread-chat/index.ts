@@ -138,11 +138,11 @@ serve(async (req: Request) => {
     const serviceRow = Array.isArray(thread.service) ? thread.service[0] : thread.service;
 
     const recipientName = recipientIsAgent
-      ? agentProfile?.full_name || "Specialist"
+      ? agentProfile?.full_name || "Beauty Agent"
       : customerProfile?.full_name || "there";
     const senderName =
       msg.sender_name ||
-      (recipientIsAgent ? customerProfile?.full_name || "A client" : agentProfile?.full_name || "Your specialist");
+      (recipientIsAgent ? customerProfile?.full_name || "A customer" : agentProfile?.full_name || "Your beauty agent");
     const senderAvatar = recipientIsAgent
       ? customerProfile?.avatar_url
       : agentProfile?.avatar_url;

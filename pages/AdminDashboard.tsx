@@ -30,6 +30,11 @@ import {
   Clock,
   FileCheck2,
   Loader2,
+  ExternalLink,
+  ZoomIn,
+  Ban,
+  ShieldOff,
+  Banknote,
 } from 'lucide-react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
@@ -64,22 +69,36 @@ import {
   fetchAdminAlerts,
   markAdminAlertRead,
   markAllAdminAlertsRead,
+  fetchAllUsersForAdmin,
+  fetchAdminManualTransfers,
+  adminToggleUserBan,
+  adminResolveBankAccount,
+  adminSendMoney,
+  NIGERIAN_ADMIN_TRANSFER_BANKS,
+  AdminManagedUser,
+  AdminManualTransferRecord,
 } from '../services/adminOpsService';
 import {
   SupportThread,
   listAllSupportThreadsForAdmin,
 } from '../services/supportService';
-import { sendAgentVerificationEmail, sendPromoCampaignEmail } from '../services/emailService';
+import {
+  sendAdminDirectEmailToSpecialist,
+  sendAgentVerificationEmail,
+  sendPromoCampaignEmail,
+} from '../services/emailService';
 import {
   DEFAULT_BOOKING_FEE,
   getBookingFeeSettings,
   updateBookingFeeSettings,
+  calculateDynamicBookingFee,
 } from '../services/platformSettingsService';
 import { prepareAuthRedirect } from '../services/navigationState';
 import { formatChatListTimestamp, formatHumanDateTime } from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
 import ConfirmActionModal from '../components/ConfirmActionModal';
+import OriginMorphModal from '../components/motion/OriginMorphModal';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 
@@ -93,6 +112,34 @@ const ADMIN_TABS: readonly AdminTab[] = [
   'users',
   'audit',
   'broadcast',
+];
+
+const DECLINE_REASON_PRESETS = [
+  'The ID photo uploaded is not a valid Government ID. Please upload a clear photo of your NIN slip/card, Driver\'s License, Voter\'s Card, or International Passport.',
+  'Your Government ID photo is blurry, cropped, or hard to read. Please take a well-lit photo showing the full ID clearly.',
+  'Your live selfie does not clearly match the photo on your Government ID. Please take a fresh, well-lit live selfie with no filters or sunglasses.',
+  'We could not reach your guarantor phone number to confirm your profile. Please check the number or provide an alternate reachable guarantor.',
+] as const;
+
+const DIRECT_EMAIL_PRESETS: ReadonlyArray<{ label: string; subject: string; message: string }> = [
+  {
+    label: 'Request clearer ID photo',
+    subject: 'Quick request: clearer photo of your Government ID',
+    message:
+      'We started reviewing your beauty agent profile, and the Government ID photo came through a little blurry. Please open your dashboard and upload a sharper photo where your full name and face are easy to read so we can finish approving your studio.',
+  },
+  {
+    label: 'Request fresh live selfie',
+    subject: 'Quick request: fresh live selfie for verification',
+    message:
+      'To finish verifying your studio profile, please upload a fresh live selfie taken in good daylight without filters or sunglasses so our team can match it with your Government ID.',
+  },
+  {
+    label: 'Complete safety verification',
+    subject: 'Finish your safety verification to get verified',
+    message:
+      'Your beauty agent profile is almost ready to get verified on Everything Beauty. Please open your studio dashboard and complete the quick Safety Verification step (Government ID, live selfie, and guarantor) so we can approve you to accept bookings.',
+  },
 ];
 
 const AdminDashboard: React.FC = () => {
@@ -116,6 +163,14 @@ const AdminDashboard: React.FC = () => {
   const [selectedAuditTarget, setSelectedAuditTarget] = useState<ChatContextTarget | null>(null);
   const [selectedSupportThread, setSelectedSupportThread] = useState<SupportThread | null>(null);
   const [agentPendingReject, setAgentPendingReject] = useState<Agent | null>(null);
+  const [rejectReason, setRejectReason] = useState<string>('');
+  const [rejectFormError, setRejectFormError] = useState<string | null>(null);
+  const [agentToEmail, setAgentToEmail] = useState<Agent | null>(null);
+  const [directEmailSubject, setDirectEmailSubject] = useState<string>('');
+  const [directEmailMessage, setDirectEmailMessage] = useState<string>('');
+  const [directEmailError, setDirectEmailError] = useState<string | null>(null);
+  const [sendingDirectEmail, setSendingDirectEmail] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState<{ title: string; url: string } | null>(null);
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
 
   const [bookingQuery, setBookingQuery] = useState('');
@@ -133,9 +188,32 @@ const AdminDashboard: React.FC = () => {
   const [isBroadcastConfirmOpen, setIsBroadcastConfirmOpen] = useState(false);
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
   const [broadcastProgress, setBroadcastProgress] = useState<{ sent: number; total: number } | null>(null);
-  const [bookingFeeAmount, setBookingFeeAmount] = useState<string>(String(DEFAULT_BOOKING_FEE.amountNgn));
+  const [bookingFeePercent, setBookingFeePercent] = useState<string>(String(DEFAULT_BOOKING_FEE.feePercent));
+  const [bookingFeeMin, setBookingFeeMin] = useState<string>(String(DEFAULT_BOOKING_FEE.minFeeNgn));
+  const [bookingFeeMax, setBookingFeeMax] = useState<string>(String(DEFAULT_BOOKING_FEE.maxFeeNgn));
   const [bookingFeeLabel, setBookingFeeLabel] = useState<string>(DEFAULT_BOOKING_FEE.label);
   const [savingBookingFee, setSavingBookingFee] = useState(false);
+
+  // Full User Moderation (All Beauty Agents + Customers) & Manual Admin Money Transfers
+  const [managedUsers, setManagedUsers] = useState<AdminManagedUser[]>([]);
+  const [userFilter, setUserFilter] = useState<'all' | 'agent' | 'customer' | 'banned'>('all');
+  const [userQuery, setUserQuery] = useState('');
+  const [userPendingBan, setUserPendingBan] = useState<AdminManagedUser | null>(null);
+  const [banReason, setBanReason] = useState('');
+  const [banModalError, setBanModalError] = useState<string | null>(null);
+  const [processingBan, setProcessingBan] = useState(false);
+
+  const [manualTransfers, setManualTransfers] = useState<AdminManualTransferRecord[]>([]);
+  const [transferRecipient, setTransferRecipient] = useState<AdminManagedUser | null>(null);
+  const [transferType, setTransferType] = useState<'refund' | 'payout' | 'goodwill'>('refund');
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferBank, setTransferBank] = useState('OPay Digital Services');
+  const [transferAccountNumber, setTransferAccountNumber] = useState('');
+  const [transferAccountName, setTransferAccountName] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+  const [resolvingTransferAcct, setResolvingTransferAcct] = useState(false);
+  const [sendingTransfer, setSendingTransfer] = useState(false);
+  const [transferModalError, setTransferModalError] = useState<string | null>(null);
 
   // Trust & Safety Admin state: private KYC docs, immutable booking lifecycle timelines, manual summary digest
   const [verificationsByAgent, setVerificationsByAgent] = useState<Record<string, SpecialistVerificationRecord>>({});
@@ -185,7 +263,18 @@ const AdminDashboard: React.FC = () => {
       setError(null);
 
       try {
-        const [agentsRes, threadsRes, liveRes, supportRes, recipientsRes, alertsRes, feeRes, kycMap] = await Promise.all([
+        const [
+          agentsRes,
+          threadsRes,
+          liveRes,
+          supportRes,
+          recipientsRes,
+          alertsRes,
+          feeRes,
+          kycMap,
+          allUsersRes,
+          transfersRes,
+        ] = await Promise.all([
           getAgents(),
           getChatThreadsForUser(user.id, 'admin'),
           fetchAdminLiveSnapshot(),
@@ -194,6 +283,8 @@ const AdminDashboard: React.FC = () => {
           fetchAdminAlerts(80),
           getBookingFeeSettings(true),
           getAllSpecialistVerificationsForAdmin(),
+          fetchAllUsersForAdmin(),
+          fetchAdminManualTransfers(30),
         ]);
 
         if (agentsRes.error) setError(agentsRes.error);
@@ -204,9 +295,16 @@ const AdminDashboard: React.FC = () => {
         setSupportThreads(supportRes);
         setBroadcastRecipients(recipientsRes);
         setAlerts(alertsRes);
-        setBookingFeeAmount(String(feeRes.amountNgn));
+        setBookingFeePercent(String(feeRes.feePercent));
+        setBookingFeeMin(String(feeRes.minFeeNgn));
+        setBookingFeeMax(String(feeRes.maxFeeNgn));
         setBookingFeeLabel(feeRes.label);
         setVerificationsByAgent(kycMap);
+        setManagedUsers(allUsersRes);
+        setManualTransfers(transfersRes);
+        if (isManual) {
+          setSignedKycUrls({});
+        }
       } catch {
         setError('Could not load live company data right now. Please refresh.');
       } finally {
@@ -246,30 +344,48 @@ const AdminDashboard: React.FC = () => {
       );
       void sendAgentVerificationEmail({
         agentId,
-        agentName: target?.name || 'Specialist',
+        agentName: target?.name || 'Beauty Agent',
         status: 'verified',
       });
-      showSnackbar(`${target?.name || 'Specialist'} verified and notified.`, 'success');
+      showSnackbar(`${target?.name || 'Beauty Agent'} verified and notified.`, 'success');
     } else {
-      showSnackbar('Could not verify specialist right now.', 'error');
+      showSnackbar('Could not verify beauty agent right now.', 'error');
     }
     setProcessingId(null);
   };
 
+  const openDeclineModal = (agent: Agent) => {
+    setAgentPendingReject(agent);
+    setRejectReason('');
+    setRejectFormError(null);
+  };
+
+  const openDirectEmailModal = (agent: Agent) => {
+    setAgentToEmail(agent);
+    setDirectEmailSubject(`A quick update on your Everything Beauty studio`);
+    setDirectEmailMessage('');
+    setDirectEmailError(null);
+  };
+
   const handleConfirmReject = async () => {
     if (!agentPendingReject) return;
+    const trimmedReason = rejectReason.trim();
+    if (trimmedReason.length < 10) {
+      setRejectFormError('Pick a reason above or write a brief note so the beauty agent knows what to fix.');
+      return;
+    }
+
     const target = agentPendingReject;
+    setRejectFormError(null);
     setProcessingId(target.id);
     const ok = await updateAgentVerification(target.id, 'rejected');
-    setProcessingId(null);
-    setAgentPendingReject(null);
 
     if (ok) {
       if (verificationsByAgent[target.id] && user?.id) {
-        void reviewSpecialistVerification(target.id, 'rejected', user.id, 'Please resubmit a clearer ID, live selfie, and reachable guarantor.');
+        void reviewSpecialistVerification(target.id, 'rejected', user.id, trimmedReason);
         setVerificationsByAgent((prev) => ({
           ...prev,
-          [target.id]: { ...prev[target.id], status: 'rejected' },
+          [target.id]: { ...prev[target.id], status: 'rejected', adminNotes: trimmedReason },
         }));
       }
       setAgents((prev) =>
@@ -277,15 +393,58 @@ const AdminDashboard: React.FC = () => {
           a.id === target.id ? { ...a, verificationStatus: VerificationStatus.REJECTED } : a
         )
       );
-      void sendAgentVerificationEmail({
+      const emailRes = await sendAgentVerificationEmail({
         agentId: target.id,
-        agentName: target.name || 'Specialist',
+        agentName: target.name || 'Beauty Agent',
         status: 'rejected',
+        reason: trimmedReason,
       });
-      showSnackbar(`${target.name} application declined.`, 'info');
+      setProcessingId(null);
+      setAgentPendingReject(null);
+      setRejectReason('');
+      showSnackbar(
+        emailRes.sent
+          ? `${target.name} declined and emailed with your feedback.`
+          : `${target.name} declined (note saved to their dashboard).`,
+        'info'
+      );
     } else {
-      showSnackbar('Could not decline application right now.', 'error');
+      setProcessingId(null);
+      setRejectFormError('Could not decline this application right now. Please try again.');
     }
+  };
+
+  const handleSendDirectEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agentToEmail) return;
+    if (!directEmailSubject.trim()) {
+      setDirectEmailError('Enter a clear email subject.');
+      return;
+    }
+    if (directEmailMessage.trim().length < 10) {
+      setDirectEmailError('Write a short message explaining what you need from this beauty agent.');
+      return;
+    }
+
+    setDirectEmailError(null);
+    setSendingDirectEmail(true);
+    const res = await sendAdminDirectEmailToSpecialist({
+      agentId: agentToEmail.id,
+      agentName: agentToEmail.name || 'Beauty Agent',
+      subject: directEmailSubject.trim(),
+      message: directEmailMessage.trim(),
+    });
+    setSendingDirectEmail(false);
+
+    if (!res.sent) {
+      setDirectEmailError(res.reason || 'Could not send that email right now. Please try again.');
+      return;
+    }
+
+    const sentName = agentToEmail.name;
+    setAgentToEmail(null);
+    setDirectEmailMessage('');
+    showSnackbar(`Email sent to ${sentName}.`, 'success');
   };
 
   const handleConfirmLogout = async () => {
@@ -408,33 +567,190 @@ const AdminDashboard: React.FC = () => {
   };
 
   const handleSaveBookingFee = async () => {
-    const numericFee = Number(bookingFeeAmount.replace(/[^0-9]/g, ''));
-    if (!Number.isFinite(numericFee) || numericFee < 0 || numericFee > 100_000) {
-      showSnackbar('Enter a valid amount between ₦0 and ₦100,000.', 'error');
+    const pct = Number(bookingFeePercent);
+    const minNgn = Math.round(Number(bookingFeeMin));
+    const maxNgn = Math.round(Number(bookingFeeMax));
+    if (!Number.isFinite(pct) || pct < 0 || pct > 60) {
+      showSnackbar('Enter a valid fee percentage between 0% and 60%.', 'error');
+      return;
+    }
+    if (!Number.isFinite(minNgn) || minNgn < 0 || !Number.isFinite(maxNgn) || maxNgn < minNgn || maxNgn > 100_000) {
+      showSnackbar('Minimum fee must be ₦0 or more and not higher than the maximum fee.', 'error');
       return;
     }
 
     setSavingBookingFee(true);
     const res = await updateBookingFeeSettings({
-      amountNgn: numericFee,
+      feePercent: pct,
+      minFeeNgn: minNgn,
+      maxFeeNgn: maxNgn,
       label: bookingFeeLabel.trim() || DEFAULT_BOOKING_FEE.label,
       updatedBy: user?.id,
     });
     setSavingBookingFee(false);
 
     if (res.success && res.settings) {
-      setBookingFeeAmount(String(res.settings.amountNgn));
+      setBookingFeePercent(String(res.settings.feePercent));
+      setBookingFeeMin(String(res.settings.minFeeNgn));
+      setBookingFeeMax(String(res.settings.maxFeeNgn));
       setBookingFeeLabel(res.settings.label);
       showSnackbar(
-        res.settings.amountNgn === 0
-          ? `${res.settings.label} fee set to ₦0 (waived at checkout).`
-          : `${res.settings.label} updated to ₦${res.settings.amountNgn.toLocaleString()} live for all new checkouts.`,
+        res.settings.feePercent === 0
+          ? 'Checkout fee set to 0% (waived for all new bookings).'
+          : `Checkout fee updated to ${res.settings.feePercent}% (₦${res.settings.amountNgn.toLocaleString()} on ₦10,000) live for all new checkouts.`,
         'success'
       );
     } else {
-      showSnackbar(res.error || 'Could not update the booking fee right now.', 'error');
+      showSnackbar(res.error || 'Could not update the checkout fee right now.', 'error');
     }
   };
+
+  const openBanModal = (target: AdminManagedUser) => {
+    setUserPendingBan(target);
+    setBanReason('');
+    setBanModalError(null);
+  };
+
+  const handleConfirmBanToggle = async () => {
+    if (!userPendingBan) return;
+    const isUnban = userPendingBan.isBanned;
+    const trimmed = banReason.trim();
+    if (!isUnban && trimmed.length < 8) {
+      setBanModalError('Select a compliance reason or write a short explanation before banning.');
+      return;
+    }
+    setBanModalError(null);
+    setProcessingBan(true);
+    const res = await adminToggleUserBan({
+      action: isUnban ? 'unban' : 'ban',
+      targetUserId: userPendingBan.id,
+      reason: trimmed || undefined,
+    });
+    setProcessingBan(false);
+    if (!res.success) {
+      setBanModalError(res.error || 'Could not update account status right now.');
+      return;
+    }
+    const affected = userPendingBan;
+    setManagedUsers((prev) =>
+      prev.map((u) =>
+        u.id === affected.id
+          ? { ...u, isBanned: !isUnban, bannedReason: isUnban ? null : trimmed, bannedAt: isUnban ? null : new Date().toISOString() }
+          : u
+      )
+    );
+    setUserPendingBan(null);
+    setBanReason('');
+    showSnackbar(
+      isUnban
+        ? `${affected.name} has been restored and notified by email.`
+        : `${affected.name} has been banned and notified by email.`,
+      isUnban ? 'success' : 'info'
+    );
+    void loadAdminData(false);
+  };
+
+  const openTransferModal = (target: AdminManagedUser) => {
+    setTransferRecipient(target);
+    setTransferType(target.userType === 'agent' ? 'payout' : 'refund');
+    setTransferAmount('');
+    setTransferBank('OPay Digital Services');
+    setTransferAccountNumber('');
+    setTransferAccountName('');
+    setTransferReason('');
+    setTransferModalError(null);
+  };
+
+  const handleResolveTransferAccount = async () => {
+    const digits = transferAccountNumber.replace(/\D/g, '');
+    if (digits.length !== 10) {
+      setTransferModalError('Enter a 10-digit Nigerian account number first.');
+      return;
+    }
+    setTransferModalError(null);
+    setResolvingTransferAcct(true);
+    const res = await adminResolveBankAccount(transferBank, digits);
+    setResolvingTransferAcct(false);
+    if (!res.success || !res.accountName) {
+      setTransferModalError(res.error || 'Could not verify that account number.');
+      return;
+    }
+    setTransferAccountName(res.accountName);
+  };
+
+  const handleConfirmSendMoney = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferRecipient) return;
+    const amt = Math.round(Number(transferAmount));
+    const digits = transferAccountNumber.replace(/\D/g, '');
+    if (!Number.isInteger(amt) || amt < 100 || amt > 2_000_000) {
+      setTransferModalError('Enter a valid amount between ₦100 and ₦2,000,000.');
+      return;
+    }
+    if (digits.length !== 10) {
+      setTransferModalError('Enter a valid 10-digit bank account number.');
+      return;
+    }
+    if (transferAccountName.trim().length < 2) {
+      setTransferModalError('Tap Verify Account Name (or enter the verified recipient name) before sending.');
+      return;
+    }
+    if (transferReason.trim().length < 6) {
+      setTransferModalError('Enter a brief reason for this transfer (saved to the permanent ledger).');
+      return;
+    }
+
+    setTransferModalError(null);
+    setSendingTransfer(true);
+    const res = await adminSendMoney({
+      recipientUserId: transferRecipient.id,
+      transferType,
+      amountNgn: amt,
+      bankName: transferBank,
+      accountNumber: digits,
+      accountName: transferAccountName.trim(),
+      reason: transferReason.trim(),
+    });
+    setSendingTransfer(false);
+
+    if (!res.success) {
+      setTransferModalError(res.error || 'Transfer failed right now. Check Paystack balance and retry.');
+      return;
+    }
+
+    const name = transferRecipient.name;
+    setTransferRecipient(null);
+    showSnackbar(`₦${amt.toLocaleString()} transfer initiated to ${name} (Ref: ${res.reference}).`, 'success');
+    void loadAdminData(false);
+  };
+
+  const filteredManagedUsers = useMemo(() => {
+    const q = userQuery.trim().toLowerCase();
+    return managedUsers.filter((u) => {
+      if (userFilter === 'agent' && u.userType !== 'agent') return false;
+      if (userFilter === 'customer' && u.userType !== 'customer') return false;
+      if (userFilter === 'banned' && !u.isBanned) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.phone.toLowerCase().includes(q) ||
+        u.location.toLowerCase().includes(q) ||
+        u.specialty.toLowerCase().includes(q)
+      );
+    });
+  }, [managedUsers, userFilter, userQuery]);
+
+  const sampleFeePreview = useMemo(
+    () =>
+      calculateDynamicBookingFee(10_000, {
+        ...DEFAULT_BOOKING_FEE,
+        feePercent: Number(bookingFeePercent) || 0,
+        minFeeNgn: Number(bookingFeeMin) || 0,
+        maxFeeNgn: Number(bookingFeeMax) || 12573,
+      }),
+    [bookingFeePercent, bookingFeeMin, bookingFeeMax]
+  );
 
   const navItems: Array<{
     id: AdminTab;
@@ -472,7 +788,7 @@ const AdminDashboard: React.FC = () => {
       },
       {
         id: 'users',
-        label: 'Specialists',
+        label: 'Beauty Agents',
         mobileLabel: 'Pros',
         icon: <Users className="w-[18px] h-[18px]" />,
       },
@@ -658,12 +974,12 @@ const AdminDashboard: React.FC = () => {
                     : activeTab === 'support'
                       ? 'Support Desk'
                       : activeTab === 'verification'
-                        ? 'Specialist Verification'
+                        ? 'Beauty Agent Verification'
                         : activeTab === 'users'
-                          ? 'All Specialists'
+                          ? 'All Beauty Agents'
                           : activeTab === 'broadcast'
                             ? 'Email Broadcast'
-                            : 'Client & Specialist Chats'}
+                            : 'Customer & Beauty Agent Chats'}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
                   Real-time bookings, Paystack escrow, refunds, signups, and customer support.
@@ -823,7 +1139,7 @@ const AdminDashboard: React.FC = () => {
                     <div className="text-lg font-bold tabular-nums">
                       {stats?.totalCustomers || 0} / {stats?.verifiedSpecialists || 0}
                     </div>
-                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Customers / Verified Pros</div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Customers / Verified Beauty Agents</div>
                   </div>
                   <div>
                     <div className="text-lg font-bold tabular-nums">
@@ -833,83 +1149,125 @@ const AdminDashboard: React.FC = () => {
                   </div>
                 </section>
 
-                {/* Live Adjustable Checkout Fee ("Booking Protection") */}
+                {/* Live Adjustable Dynamic Percentage Fee (Travel + Sanitation + Service Breakdown) */}
                 <section
-                  aria-label="Booking protection fee settings"
+                  aria-label="Dynamic checkout fee settings"
                   className="pb-6 border-b border-[#E5DCF2] dark:border-white/[0.08] space-y-4"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                     <div>
                       <h2 className="text-base font-bold text-[#191521] dark:text-white">
-                        Checkout Fee — {bookingFeeLabel || 'Booking Protection'}
+                        Dynamic Checkout Fee — {bookingFeeLabel || 'Service & Doorstep Cover'}
                       </h2>
                       <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                        Added automatically at checkout and charged server-side via Paystack. Set to ₦0 to waive it during promos.
+                        Calculated automatically as a percentage of the service price and broken down transparently into Travel &amp; Logistics (46%), Hygiene &amp; Sanitation (22%), and Service &amp; Escrow Protection (32%).
                       </p>
                     </div>
                     <span className="text-sm font-extrabold tabular-nums text-brand-interactive shrink-0">
-                      Current: ₦{Number(bookingFeeAmount || 0).toLocaleString()}
+                      {Number(bookingFeePercent || 0)}% (₦{sampleFeePreview.totalFeeNgn.toLocaleString()} on ₦10k)
                     </span>
                   </div>
 
+                  {/* Live 3-part breakdown preview for a ₦10,000 service */}
+                  <div className="grid grid-cols-3 gap-3 py-3 border-y border-[#E5DCF2] dark:border-white/[0.08] text-xs">
+                    <div>
+                      <p className="text-[#6E677D] dark:text-[#9690A6]">Travel &amp; Logistics</p>
+                      <p className="font-bold text-sm tabular-nums text-[#191521] dark:text-white mt-0.5">
+                        ₦{sampleFeePreview.travelFeeNgn.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#6E677D] dark:text-[#9690A6]">Hygiene &amp; Sanitation</p>
+                      <p className="font-bold text-sm tabular-nums text-[#191521] dark:text-white mt-0.5">
+                        ₦{sampleFeePreview.sanitationFeeNgn.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#6E677D] dark:text-[#9690A6]">Service &amp; Escrow</p>
+                      <p className="font-bold text-sm tabular-nums text-[#191521] dark:text-white mt-0.5">
+                        ₦{sampleFeePreview.serviceFeeNgn.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {[0, 500, 1000, 1500, 2000, 2500, 3500].map((preset) => {
-                      const active = Number(bookingFeeAmount) === preset;
+                    {[0, 15.5, 20.45, 25.73, 30.25].map((preset) => {
+                      const active = Math.abs(Number(bookingFeePercent) - preset) < 0.01;
                       return (
                         <button
                           key={preset}
                           type="button"
-                          onClick={() => setBookingFeeAmount(String(preset))}
+                          onClick={() => setBookingFeePercent(String(preset))}
                           className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold tabular-nums transition-colors cursor-pointer ${active
                               ? 'bg-brand-interactive text-white'
                               : 'bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 text-[#4F485C] dark:text-[#C4BED2] hover:border-brand-interactive/50'
                             }`}
                         >
-                          {preset === 0 ? '₦0 (Free)' : `₦${preset.toLocaleString()}`}
+                          {preset === 0 ? '0% (Free)' : `${preset}%`}
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                    <div className="sm:col-span-4 space-y-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-3 items-end">
+                    <div className="sm:col-span-3 space-y-1">
                       <label
-                        htmlFor="admin-booking-fee-amount"
+                        htmlFor="admin-booking-fee-pct"
                         className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
                       >
-                        Amount (NGN)
+                        Rate (%)
                       </label>
                       <input
-                        id="admin-booking-fee-amount"
+                        id="admin-booking-fee-pct"
                         type="number"
                         min={0}
-                        max={100000}
-                        step={100}
-                        value={bookingFeeAmount}
-                        onChange={(e) => setBookingFeeAmount(e.target.value)}
+                        max={60}
+                        step={0.01}
+                        value={bookingFeePercent}
+                        onChange={(e) => setBookingFeePercent(e.target.value)}
                         className="w-full min-h-[44px] px-4 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-sm font-bold tabular-nums focus:outline-none focus:border-brand-interactive"
                       />
                     </div>
 
-                    <div className="sm:col-span-5 space-y-1">
+                    <div className="sm:col-span-3 space-y-1">
                       <label
-                        htmlFor="admin-booking-fee-label"
+                        htmlFor="admin-booking-fee-min"
                         className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
                       >
-                        Customer-facing name
+                        Min fee (₦)
                       </label>
                       <input
-                        id="admin-booking-fee-label"
-                        type="text"
-                        maxLength={48}
-                        value={bookingFeeLabel}
-                        onChange={(e) => setBookingFeeLabel(e.target.value)}
-                        placeholder="Booking Protection"
-                        className="w-full min-h-[44px] px-4 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-sm font-semibold focus:outline-none focus:border-brand-interactive"
+                        id="admin-booking-fee-min"
+                        type="number"
+                        min={0}
+                        max={50000}
+                        step={10}
+                        value={bookingFeeMin}
+                        onChange={(e) => setBookingFeeMin(e.target.value)}
+                        className="w-full min-h-[44px] px-4 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-sm font-bold tabular-nums focus:outline-none focus:border-brand-interactive"
                       />
                     </div>
 
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-3 space-y-1">
+                      <label
+                        htmlFor="admin-booking-fee-max"
+                        className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
+                      >
+                        Max cap (₦)
+                      </label>
+                      <input
+                        id="admin-booking-fee-max"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        step={50}
+                        value={bookingFeeMax}
+                        onChange={(e) => setBookingFeeMax(e.target.value)}
+                        className="w-full min-h-[44px] px-4 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-sm font-bold tabular-nums focus:outline-none focus:border-brand-interactive"
+                      />
+                    </div>
+
+                    <div className="col-span-2 sm:col-span-3">
                       <button
                         type="button"
                         disabled={savingBookingFee}
@@ -1288,7 +1646,7 @@ const AdminDashboard: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-sm truncate">{st.userName}</span>
                             <span className="text-[11px] font-semibold text-brand-interactive">
-                              · {st.userRole === 'AGENT' ? 'Specialist' : 'Customer'}
+                              · {st.userRole === 'AGENT' ? 'Beauty Agent' : 'Customer'}
                             </span>
                             {st.unreadForAdmin > 0 && (
                               <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">
@@ -1383,7 +1741,7 @@ const AdminDashboard: React.FC = () => {
                             <button
                               type="button"
                               disabled={processingId === agent.id}
-                              onClick={() => setAgentPendingReject(agent)}
+                              onClick={() => openDeclineModal(agent)}
                               className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
                             >
                               <XCircle className="w-4 h-4" />
@@ -1393,19 +1751,30 @@ const AdminDashboard: React.FC = () => {
                         </div>
 
                         <div className="sm:pl-16">
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleKycInspect(agent.id)}
-                            className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>
-                              {isExpanded ? 'Hide Private ID & Guarantor' : 'Inspect Private ID, Selfie & Guarantor'}
-                            </span>
-                            <ChevronDown
-                              className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                            />
-                          </button>
+                          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleKycInspect(agent.id)}
+                              className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>
+                                {isExpanded ? 'Hide Private ID & Guarantor' : 'Inspect Private ID, Selfie & Guarantor'}
+                              </span>
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openDirectEmailModal(agent)}
+                              className="text-xs font-bold text-[#5E586B] dark:text-[#B0A9BE] hover:text-brand-interactive inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                              <span>Email Beauty Agent</span>
+                            </button>
+                          </div>
 
                           <AnimatePresence initial={false}>
                             {isExpanded && (
@@ -1466,53 +1835,91 @@ const AdminDashboard: React.FC = () => {
                                   {/* Private Signed ID & Selfie Previews */}
                                   {kyc ? (
                                     media?.loading ? (
-                                      <div className="inline-flex items-center gap-2 text-[#5E586B]">
+                                      <div className="inline-flex items-center gap-2 text-[#5E586B] dark:text-[#A09BAE]">
                                         <Loader2 className="w-4 h-4 animate-spin" />
-                                        <span>Decrypting temporary 5-minute ID preview...</span>
+                                        <span>Loading private ID &amp; selfie preview...</span>
                                       </div>
                                     ) : (
-                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div className="space-y-1.5">
-                                          <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
-                                            Government ID ({kyc.idType.replace(/_/g, ' ')})
-                                          </p>
-                                          {media?.idUrl ? (
-                                            <a href={media.idUrl} target="_blank" rel="noopener noreferrer" className="block">
-                                              <img
-                                                src={media.idUrl}
-                                                alt={`${agent.name} Government ID`}
-                                                className="w-full aspect-[4/3] object-cover rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5"
-                                              />
-                                            </a>
-                                          ) : (
-                                            <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
-                                              ID file unavailable
-                                            </div>
-                                          )}
-                                        </div>
-                                        <div className="space-y-1.5">
-                                          <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
-                                            Live Verification Selfie
-                                          </p>
-                                          {media?.selfieUrl ? (
-                                            <a href={media.selfieUrl} target="_blank" rel="noopener noreferrer" className="block">
-                                              <img
-                                                src={media.selfieUrl}
-                                                alt={`${agent.name} Live Selfie`}
-                                                className="w-full aspect-[4/3] object-cover rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5"
-                                              />
-                                            </a>
-                                          ) : (
-                                            <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
-                                              Selfie file unavailable
-                                            </div>
-                                          )}
+                                      <div className="space-y-3">
+                                        {kyc.adminNotes && (
+                                          <div className="border-l-2 border-amber-500 pl-3 py-0.5 text-xs">
+                                            <p className="font-bold text-amber-700 dark:text-amber-300">
+                                              Previous review note
+                                            </p>
+                                            <p className="text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                                              {kyc.adminNotes}
+                                            </p>
+                                          </div>
+                                        )}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                          <div className="space-y-1.5">
+                                            <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                              Government ID ({kyc.idType.replace(/_/g, ' ')})
+                                            </p>
+                                            {media?.idUrl ? (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setLightboxMedia({
+                                                    title: `${agent.name} — Government ID (${kyc.idType.replace(/_/g, ' ')})`,
+                                                    url: media.idUrl as string,
+                                                  })
+                                                }
+                                                className="group relative block w-full overflow-hidden rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5 cursor-pointer text-left"
+                                              >
+                                                <img
+                                                  src={media.idUrl}
+                                                  alt={`${agent.name} Government ID`}
+                                                  className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                                                />
+                                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-black/70 text-white text-[11px] font-semibold inline-flex items-center gap-1">
+                                                  <ZoomIn className="w-3 h-3" />
+                                                  <span>Inspect Full Size</span>
+                                                </span>
+                                              </button>
+                                            ) : (
+                                              <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
+                                                ID file unavailable
+                                              </div>
+                                            )}
+                                          </div>
+                                          <div className="space-y-1.5">
+                                            <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                              Live Verification Selfie
+                                            </p>
+                                            {media?.selfieUrl ? (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setLightboxMedia({
+                                                    title: `${agent.name} — Live Verification Selfie`,
+                                                    url: media.selfieUrl as string,
+                                                  })
+                                                }
+                                                className="group relative block w-full overflow-hidden rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5 cursor-pointer text-left"
+                                              >
+                                                <img
+                                                  src={media.selfieUrl}
+                                                  alt={`${agent.name} Live Selfie`}
+                                                  className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                                                />
+                                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-black/70 text-white text-[11px] font-semibold inline-flex items-center gap-1">
+                                                  <ZoomIn className="w-3 h-3" />
+                                                  <span>Inspect Full Size</span>
+                                                </span>
+                                              </button>
+                                            ) : (
+                                              <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
+                                                Selfie file unavailable
+                                              </div>
+                                            )}
+                                          </div>
                                         </div>
                                       </div>
                                     )
                                   ) : (
                                     <p className="text-[#6E677D] dark:text-[#9690A6]">
-                                      This specialist has not uploaded their Government ID and live selfie yet. Ask them to complete Safety Verification from their dashboard before approving.
+                                      This beauty agent has not uploaded their Government ID and live selfie yet. Ask them to complete Safety Verification from their dashboard before approving.
                                     </p>
                                   )}
                                 </div>
@@ -1525,51 +1932,190 @@ const AdminDashboard: React.FC = () => {
                   })
                 ) : (
                   <div className="py-12 text-center text-sm text-[#5E586B]">
-                    All specialist applications have been reviewed.
+                    All beauty agent applications have been reviewed.
                   </div>
                 )}
               </div>
             )}
 
-            {/* TAB 4: ALL SPECIALISTS */}
+            {/* TAB 4: ALL USERS (BEAUTY AGENTS & CUSTOMERS — BAN / UNBAN / SEND MONEY / EMAIL) */}
             {activeTab === 'users' && (
-              <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
-                {agents.map((agent) => (
-                  <div
-                    key={agent.id}
-                    className="py-4 flex items-center justify-between gap-3 text-sm"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0 overflow-hidden">
-                        {agent.image ? (
-                          <img
-                            src={agent.image}
-                            alt={agent.name}
-                            className="w-full h-full rounded-full aspect-square object-cover"
-                          />
-                        ) : (
-                          <User className="w-4 h-4" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-bold truncate">{agent.name}</p>
-                        <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate">
-                          {agent.specialty} · {agent.location}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`text-xs font-bold shrink-0 ${agent.verificationStatus === VerificationStatus.VERIFIED
-                          ? 'text-emerald-600'
-                          : agent.verificationStatus === VerificationStatus.PENDING
-                            ? 'text-amber-600'
-                            : 'text-rose-600'
+              <div className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `All (${managedUsers.length})` },
+                        { id: 'agent', label: `Beauty Agents (${managedUsers.filter((u) => u.userType === 'agent').length})` },
+                        { id: 'customer', label: `Customers (${managedUsers.filter((u) => u.userType === 'customer').length})` },
+                        { id: 'banned', label: `Banned (${managedUsers.filter((u) => u.isBanned).length})` },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setUserFilter(f.id)}
+                        className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                          userFilter === f.id
+                            ? 'bg-brand-interactive text-white'
+                            : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
                         }`}
-                    >
-                      {agent.verificationStatus}
-                    </span>
+                      >
+                        {f.label}
+                      </button>
+                    ))}
                   </div>
-                ))}
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-[#8C859B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={userQuery}
+                      onChange={(e) => setUserQuery(e.target.value)}
+                      placeholder="Search name, email, phone..."
+                      className="w-full min-h-[40px] pl-9 pr-3 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-xs sm:text-sm focus:outline-none focus:border-brand-interactive"
+                    />
+                  </div>
+                </div>
+
+                <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                  {filteredManagedUsers.length > 0 ? (
+                    filteredManagedUsers.map((member) => (
+                      <div
+                        key={member.id}
+                        className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center shrink-0 overflow-hidden mt-0.5">
+                            {member.avatar ? (
+                              <img
+                                src={member.avatar}
+                                alt={member.name}
+                                className="w-full h-full rounded-full aspect-square object-cover"
+                              />
+                            ) : (
+                              <User className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <p className="font-bold truncate">{member.name}</p>
+                              <span className="text-[11px] font-semibold text-brand-interactive">
+                                {member.userType === 'agent' ? 'Beauty Agent' : 'Customer'}
+                              </span>
+                              {member.isBanned && (
+                                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                                  · Banned
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate">
+                              {[member.email, member.phone, member.location || member.specialty]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                            {member.isBanned && member.bannedReason && (
+                              <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 border-l-2 border-rose-500 pl-2">
+                                {member.bannedReason}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Max 2 buttons on primary row + quiet Email link */}
+                        <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openTransferModal(member)}
+                              className="min-h-[36px] px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                            >
+                              <Banknote className="w-3.5 h-3.5" />
+                              <span>Send Money</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openBanModal(member)}
+                              className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
+                                member.isBanned
+                                  ? 'bg-brand-interactive/12 hover:bg-brand-interactive hover:text-white text-brand-interactive'
+                                  : 'bg-rose-500/12 hover:bg-rose-600 hover:text-white text-rose-600'
+                              }`}
+                            >
+                              {member.isBanned ? (
+                                <>
+                                  <ShieldOff className="w-3.5 h-3.5" />
+                                  <span>Restore</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="w-3.5 h-3.5" />
+                                  <span>Ban</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDirectEmailModal({
+                                id: member.id,
+                                name: member.name,
+                                specialty: member.specialty,
+                                location: member.location,
+                                image: member.avatar,
+                                banner: '',
+                                rating: 0,
+                                reviews: 0,
+                                bio: '',
+                                experience: 0,
+                                verificationStatus: VerificationStatus.PENDING,
+                                services: [],
+                                gallery: [],
+                              })
+                            }
+                            className="text-[11px] font-bold text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <Mail className="w-3 h-3" />
+                            <span>Email {member.userType === 'agent' ? 'Beauty Agent' : 'Customer'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="py-12 text-center text-sm text-[#5E586B]">
+                      No accounts match that filter.
+                    </div>
+                  )}
+                </div>
+
+                {/* Recent Admin Manual Transfers Audit Trail */}
+                {manualTransfers.length > 0 && (
+                  <section className="space-y-3 pt-2">
+                    <h3 className="text-sm font-bold text-[#191521] dark:text-white">
+                      Recent Admin Transfers
+                    </h3>
+                    <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                      {manualTransfers.slice(0, 10).map((t) => (
+                        <div key={t.id} className="py-3 flex items-start justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#191521] dark:text-white">
+                              ₦{t.amountNgn.toLocaleString()} to {t.recipientName}{' '}
+                              <span className="font-semibold text-brand-interactive capitalize">
+                                ({t.transferType})
+                              </span>
+                            </p>
+                            <p className="text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                              {t.bankName} ({t.accountNumberMasked}) · {t.reason}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0 tabular-nums">
+                            {t.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </div>
             )}
 
@@ -1634,7 +2180,7 @@ const AdminDashboard: React.FC = () => {
                       },
                       {
                         id: 'agent' as BroadcastAudience,
-                        label: `Specialists Only (${broadcastRecipients.filter((r) => r.userType === 'agent').length})`,
+                        label: `Beauty Agents Only (${broadcastRecipients.filter((r) => r.userType === 'agent').length})`,
                       },
                     ].map((opt) => {
                       const active = broadcastAudience === opt.id;
@@ -1718,9 +2264,9 @@ const AdminDashboard: React.FC = () => {
                         className="w-full px-4 py-3 rounded-2xl bg-white dark:bg-[#141414] border border-[#E5DCF2] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-brand-interactive/40"
                       >
                         <option value="/services?all=true">Services Catalog (/services?all=true)</option>
-                        <option value="/agents">Verified Specialists (/agents)</option>
+                        <option value="/agents">Verified Beauty Agents (/agents)</option>
                         <option value="/dashboard">Customer Dashboard (/dashboard)</option>
-                        <option value="/agent/dashboard">Specialist Studio (/agent/dashboard)</option>
+                        <option value="/agent/dashboard">Beauty Agent Studio (/agent/dashboard)</option>
                         <option value="/">Home Page (/)</option>
                       </select>
                     </div>
@@ -1778,22 +2324,324 @@ const AdminDashboard: React.FC = () => {
           onAdminThreadUpdated={() => void loadAdminData(false)}
         />
 
-        {/* Custom Confirmation: Decline Specialist */}
-        <ConfirmActionModal
+        {/* Custom Decline Specialist Modal with Reason Picker + Email Notification */}
+        <OriginMorphModal
           isOpen={Boolean(agentPendingReject)}
-          question="Are you sure you want to decline this specialist?"
-          description={
-            agentPendingReject
-              ? `We will notify ${agentPendingReject.name} that their application was not approved.`
-              : undefined
-          }
-          cancelLabel="Go Back"
-          confirmLabel="Yes, Decline"
-          tone="danger"
-          isLoading={Boolean(processingId)}
-          onClose={() => setAgentPendingReject(null)}
-          onConfirm={() => void handleConfirmReject()}
-        />
+          onClose={() => {
+            if (!processingId) {
+              setAgentPendingReject(null);
+              setRejectFormError(null);
+            }
+          }}
+          placement="bottom-sheet"
+          estimatedWidth={520}
+          estimatedHeight={500}
+          targetRadius={28}
+          zIndexClass="z-[120]"
+          disableBackdropClose={Boolean(processingId)}
+          ariaLabelledBy="decline-specialist-heading"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        >
+          {agentPendingReject && (
+            <div className="p-6 space-y-5 overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3
+                    id="decline-specialist-heading"
+                    className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
+                  >
+                    Are you sure you want to decline {agentPendingReject.name}?
+                  </h3>
+                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                    Pick a reason or write your own. We save this note to their dashboard and email it directly to them so they know what to fix.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(processingId)}
+                  onClick={() => setAgentPendingReject(null)}
+                  aria-label="Close decline dialog"
+                  className="w-8 h-8 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#5E586B] dark:text-[#A09BAE] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                  Quick reasons
+                </span>
+                <div className="space-y-2">
+                  {DECLINE_REASON_PRESETS.map((preset) => {
+                    const selected = rejectReason.trim() === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setRejectReason(preset);
+                          setRejectFormError(null);
+                        }}
+                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs leading-relaxed transition-all cursor-pointer border ${
+                          selected
+                            ? 'border-rose-500 bg-rose-500/10 text-[#191521] dark:text-white font-semibold'
+                            : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0] hover:border-black/10 dark:hover:border-white/15'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-decline-reason-input"
+                  className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
+                >
+                  Message emailed to {agentPendingReject.name}
+                  <span className="text-rose-500 ml-0.5">*</span>
+                </label>
+                <textarea
+                  id="admin-decline-reason-input"
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => {
+                    setRejectReason(e.target.value);
+                    setRejectFormError(null);
+                  }}
+                  placeholder="Explain clearly what needs to be updated (e.g. blurry ID photo or mismatched selfie)..."
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
+                />
+                {rejectFormError && (
+                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{rejectFormError}</span>
+                  </p>
+                )}
+              </div>
+
+              {/* Go Back left, colored Yes right */}
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={Boolean(processingId)}
+                  onClick={() => setAgentPendingReject(null)}
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-[#191521] dark:text-white text-sm font-bold active:scale-95 transition-all cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(processingId)}
+                  onClick={() => void handleConfirmReject()}
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {processingId ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Declining...</span>
+                    </>
+                  ) : (
+                    <span>Yes, Decline &amp; Email</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </OriginMorphModal>
+
+        {/* Direct Email Specialist Modal */}
+        <OriginMorphModal
+          isOpen={Boolean(agentToEmail)}
+          onClose={() => {
+            if (!sendingDirectEmail) {
+              setAgentToEmail(null);
+              setDirectEmailError(null);
+            }
+          }}
+          placement="bottom-sheet"
+          estimatedWidth={520}
+          estimatedHeight={480}
+          targetRadius={28}
+          zIndexClass="z-[120]"
+          disableBackdropClose={sendingDirectEmail}
+          ariaLabelledBy="email-specialist-heading"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        >
+          {agentToEmail && (
+            <form onSubmit={(e) => void handleSendDirectEmail(e)} className="p-6 space-y-4 overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3
+                    id="email-specialist-heading"
+                    className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
+                  >
+                    Email {agentToEmail.name}
+                  </h3>
+                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                    Send a direct note about their verification or profile. Replies go straight to ebeautyuniversal@gmail.com.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={sendingDirectEmail}
+                  onClick={() => setAgentToEmail(null)}
+                  aria-label="Close email dialog"
+                  className="w-8 h-8 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#5E586B] dark:text-[#A09BAE] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                  Quick templates
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {DIRECT_EMAIL_PRESETS.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => {
+                        setDirectEmailSubject(tpl.subject);
+                        setDirectEmailMessage(tpl.message);
+                        setDirectEmailError(null);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] hover:bg-brand-interactive/12 text-xs font-semibold text-[#191521] dark:text-white transition-colors cursor-pointer"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-direct-email-subject"
+                  className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
+                >
+                  Subject<span className="text-rose-500 ml-0.5">*</span>
+                </label>
+                <input
+                  id="admin-direct-email-subject"
+                  type="text"
+                  required
+                  value={directEmailSubject}
+                  onChange={(e) => {
+                    setDirectEmailSubject(e.target.value);
+                    setDirectEmailError(null);
+                  }}
+                  placeholder="Quick update on your beauty agent verification"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-direct-email-message"
+                  className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block"
+                >
+                  Message<span className="text-rose-500 ml-0.5">*</span>
+                </label>
+                <textarea
+                  id="admin-direct-email-message"
+                  rows={4}
+                  required
+                  value={directEmailMessage}
+                  onChange={(e) => {
+                    setDirectEmailMessage(e.target.value);
+                    setDirectEmailError(null);
+                  }}
+                  placeholder="Write your note clearly so the beauty agent knows the exact next step..."
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive resize-none"
+                />
+                {directEmailError && (
+                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{directEmailError}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={sendingDirectEmail}
+                  onClick={() => setAgentToEmail(null)}
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-[#191521] dark:text-white text-sm font-bold active:scale-95 transition-all cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingDirectEmail}
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-brand-interactive hover:bg-[#5B2A90] text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {sendingDirectEmail ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Sending...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-4 h-4" />
+                      <span>Send Email</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+        </OriginMorphModal>
+
+        {/* Full-Resolution Private ID / Selfie Inspection Lightbox */}
+        <OriginMorphModal
+          isOpen={Boolean(lightboxMedia)}
+          onClose={() => setLightboxMedia(null)}
+          placement="center"
+          estimatedWidth={720}
+          estimatedHeight={560}
+          targetRadius={24}
+          zIndexClass="z-[135]"
+          ariaLabel={lightboxMedia?.title || 'Inspect verification photo'}
+          surfaceClassName="w-full max-w-2xl bg-[#111015] text-white rounded-3xl border border-white/10 shadow-2xl overflow-hidden"
+        >
+          {lightboxMedia && (
+            <div className="p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm font-bold truncate">{lightboxMedia.title}</p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={lightboxMedia.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Original</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxMedia(null)}
+                    aria-label="Close photo inspection"
+                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="rounded-2xl overflow-hidden bg-black flex items-center justify-center max-h-[75vh]">
+                <img
+                  src={lightboxMedia.url}
+                  alt={lightboxMedia.title}
+                  className="max-h-[75vh] w-auto object-contain"
+                />
+              </div>
+            </div>
+          )}
+        </OriginMorphModal>
 
         {/* Custom Confirmation: Send Broadcast Email */}
         <ConfirmActionModal
@@ -1801,7 +2649,7 @@ const AdminDashboard: React.FC = () => {
           question={`Are you sure you want to send this email to ${targetRecipients.length} ${broadcastAudience === 'all'
               ? 'users'
               : broadcastAudience === 'agent'
-                ? 'specialists'
+                ? 'beauty agents'
                 : 'customers'
             }?`}
           description={`Subject: "${broadcastSubject.trim()}"`}
@@ -1812,6 +2660,308 @@ const AdminDashboard: React.FC = () => {
           onClose={() => setIsBroadcastConfirmOpen(false)}
           onConfirm={() => void handleConfirmSendBroadcast()}
         />
+
+        {/* Custom Confirmation: Ban / Restore User Account */}
+        <OriginMorphModal
+          isOpen={Boolean(userPendingBan)}
+          onClose={() => {
+            if (!processingBan) {
+              setUserPendingBan(null);
+              setBanModalError(null);
+            }
+          }}
+          placement="bottom-sheet"
+          estimatedWidth={500}
+          estimatedHeight={420}
+          targetRadius={28}
+          zIndexClass="z-[125]"
+          disableBackdropClose={processingBan}
+          ariaLabelledBy="admin-ban-modal-heading"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        >
+          {userPendingBan && (
+            <div className="p-6 space-y-5 overflow-y-auto">
+              <div>
+                <h3
+                  id="admin-ban-modal-heading"
+                  className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
+                >
+                  {userPendingBan.isBanned
+                    ? `Are you sure you want to restore ${userPendingBan.name}?`
+                    : `Are you sure you want to ban ${userPendingBan.name}?`}
+                </h3>
+                <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                  {userPendingBan.isBanned
+                    ? 'They will be able to sign back in and use Everything Beauty again.'
+                    : 'They will be signed out immediately, blocked from logging back in, hidden from bookings, and shown a ban notice directing them to Customer Service.'}
+                </p>
+              </div>
+
+              {!userPendingBan.isBanned && (
+                <div className="space-y-2">
+                  <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                    Compliance reasons
+                  </span>
+                  <div className="space-y-1.5">
+                    {[
+                      'Violation of Everything Beauty safety and compliance policy.',
+                      'Uploaded fake, stolen, or AI-generated portfolio photos or identity documents.',
+                      'Repeated no-shows, harassment, or attempting to bypass escrow payments.',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setBanReason(preset);
+                          setBanModalError(null);
+                        }}
+                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${
+                          banReason.trim() === preset
+                            ? 'border-rose-500 bg-rose-500/10 font-semibold text-[#191521] dark:text-white'
+                            : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                  {userPendingBan.isBanned ? 'Optional note' : 'Reason shown to user & saved for compliance *'}
+                </label>
+                <textarea
+                  rows={3}
+                  value={banReason}
+                  onChange={(e) => {
+                    setBanReason(e.target.value);
+                    setBanModalError(null);
+                  }}
+                  placeholder={
+                    userPendingBan.isBanned
+                      ? 'Optional note about restoring this account...'
+                      : 'Explain clearly why this account is being banned...'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
+                />
+                {banModalError && (
+                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                    {banModalError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={processingBan}
+                  onClick={() => setUserPendingBan(null)}
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="button"
+                  disabled={processingBan}
+                  onClick={() => void handleConfirmBanToggle()}
+                  className={`flex-1 min-h-[46px] rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 ${
+                    userPendingBan.isBanned
+                      ? 'bg-brand-interactive hover:bg-[#5B2A90]'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  {processingBan ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span>{userPendingBan.isBanned ? 'Yes, Restore Account' : 'Yes, Ban Account'}</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </OriginMorphModal>
+
+        {/* Admin Manual Money Transfer Modal (Paystack NUBAN Payout / Refund / Goodwill) */}
+        <OriginMorphModal
+          isOpen={Boolean(transferRecipient)}
+          onClose={() => {
+            if (!sendingTransfer) {
+              setTransferRecipient(null);
+              setTransferModalError(null);
+            }
+          }}
+          placement="bottom-sheet"
+          estimatedWidth={520}
+          estimatedHeight={560}
+          targetRadius={28}
+          zIndexClass="z-[125]"
+          disableBackdropClose={sendingTransfer}
+          ariaLabelledBy="admin-send-money-heading"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        >
+          {transferRecipient && (
+            <form onSubmit={(e) => void handleConfirmSendMoney(e)} className="p-6 space-y-4 overflow-y-auto">
+              <div>
+                <h3
+                  id="admin-send-money-heading"
+                  className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
+                >
+                  Send Money to {transferRecipient.name}
+                </h3>
+                <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                  Initiates a real Paystack Naira transfer from your Paystack balance and records a permanent compliance audit entry.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'refund', label: 'Refund' },
+                    { id: 'payout', label: 'Payout' },
+                    { id: 'goodwill', label: 'Credit' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTransferType(opt.id)}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      transferType === opt.id
+                        ? 'bg-brand-interactive text-white'
+                        : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                    Amount (₦) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={100}
+                    max={2000000}
+                    value={transferAmount}
+                    onChange={(e) => {
+                      setTransferAmount(e.target.value);
+                      setTransferModalError(null);
+                    }}
+                    placeholder="e.g. 12500"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                    Nigerian Bank *
+                  </label>
+                  <select
+                    value={transferBank}
+                    onChange={(e) => {
+                      setTransferBank(e.target.value);
+                      setTransferAccountName('');
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                  >
+                    {NIGERIAN_ADMIN_TRANSFER_BANKS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                  10-Digit Account Number *
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={transferAccountNumber}
+                    onChange={(e) => {
+                      setTransferAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 10));
+                      setTransferAccountName('');
+                      setTransferModalError(null);
+                    }}
+                    placeholder="0123456789"
+                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                  />
+                  <button
+                    type="button"
+                    disabled={resolvingTransferAcct || transferAccountNumber.length !== 10}
+                    onClick={() => void handleResolveTransferAccount()}
+                    className="min-h-[44px] px-4 rounded-xl bg-[#191521] dark:bg-white text-white dark:text-[#111] text-xs font-bold disabled:opacity-45 cursor-pointer shrink-0"
+                  >
+                    {resolvingTransferAcct ? 'Checking...' : 'Verify Name'}
+                  </button>
+                </div>
+                {transferAccountName && (
+                  <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                    Verified account: {transferAccountName}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                  Compliance / Transfer Reason *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={transferReason}
+                  onChange={(e) => {
+                    setTransferReason(e.target.value);
+                    setTransferModalError(null);
+                  }}
+                  placeholder="e.g. Manual dispute refund for booking EB-8B4F78AF"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                />
+              </div>
+
+              {transferModalError && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {transferModalError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={sendingTransfer}
+                  onClick={() => setTransferRecipient(null)}
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingTransfer}
+                  className="flex-1 min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {sendingTransfer ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span>
+                      Yes, Send {Number(transferAmount) > 0 ? `₦${Number(transferAmount).toLocaleString()}` : 'Money'}
+                    </span>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+        </OriginMorphModal>
 
         {/* Custom Confirmation: Sign Out */}
         <ConfirmActionModal

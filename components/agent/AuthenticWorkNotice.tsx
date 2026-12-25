@@ -45,13 +45,13 @@ export const AuthenticWorkNotice: React.FC<AuthenticWorkNoticeProps> = ({
             {compact ? (
               <>
                 AI-generated videos or photos bring the wrong leads and can get your account banned.
-                Clients book faster when they see your genuine results.
+                Customers book faster when they see your genuine results.
               </>
             ) : (
               <>
-                Clients book you for the finish you deliver in person. Uploading AI-generated videos
+                Customers book you for the finish you deliver in person. Uploading AI-generated videos
                 or photos, stock shots, or someone else&apos;s work attracts bad leads, disappoints
-                clients, and can lead to your account being banned. Clear, real shots of your own
+                customers, and can lead to your account being banned. Clear, real shots of your own
                 craft always bring better bookings.
               </>
             )}

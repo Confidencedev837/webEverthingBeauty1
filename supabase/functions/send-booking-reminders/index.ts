@@ -3,7 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-monitor-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -58,9 +58,23 @@ serve(async (req: Request) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const cronSecret = (Deno.env.get("MONITOR_CRON_SECRET") || "").trim();
     if (!supabaseUrl || !serviceRoleKey) {
       return new Response(JSON.stringify({ success: false, error: "Missing Supabase service credentials" }), {
         status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const reqSecret = (req.headers.get("x-monitor-secret") || "").trim();
+    const authHeader = (req.headers.get("Authorization") || "").trim();
+    const isAuthorized =
+      (cronSecret && reqSecret === cronSecret) ||
+      authHeader === `Bearer ${serviceRoleKey}`;
+
+    if (!isAuthorized) {
+      return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), {
+        status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -80,12 +94,14 @@ serve(async (req: Request) => {
         time,
         address,
         status,
+        payment_status,
         reminder_24h_sent_at,
         reminder_2h_sent_at,
         services:service_id ( name, image_url, category ),
         customer:customer_id ( full_name, email ),
         agent:agent_id ( full_name, avatar_url )
       `)
+      .eq("payment_status", "paid")
       .in("status", ["confirmed", "pending"]);
 
     if (error) {
@@ -112,8 +128,8 @@ serve(async (req: Request) => {
       const serviceName = serviceRow?.name || "Beauty Service";
       const serviceCategory = serviceRow?.category || undefined;
       const serviceImage = pickStaticServiceImage(serviceRow?.image_url);
-      const customerName = customerRow?.full_name || "Client";
-      const agentName = agentRow?.full_name || "Specialist";
+      const customerName = customerRow?.full_name || "Customer";
+      const agentName = agentRow?.full_name || "Beauty Agent";
       const agentAvatar =
         typeof agentRow?.avatar_url === "string" && /^https?:\/\//i.test(agentRow.avatar_url.trim())
           ? agentRow.avatar_url.trim()

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import {
   Pencil,
@@ -26,8 +26,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useSnackbar } from '../Snackbar';
 import ConfirmActionModal from '../ConfirmActionModal';
 import AuthenticWorkNotice from './AuthenticWorkNotice';
-import { updateAgentProfile, isVideoUrl, uploadMedia } from '../../services/supabaseService';
+import { updateAgentProfile, isVideoUrl, uploadMedia, deleteMediaFromStorage } from '../../services/supabaseService';
 import { compressImageForUpload } from '../../services/imageOptimizer';
+import { isValidNigerianPhone11 } from '../../services/safetyService';
 
 export function getInitialsSvg(name: string) {
   const initials = name ? name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'A';
@@ -43,6 +44,21 @@ interface AgentProfileEditorProps {
 
 const NIGERIAN_STATES = ['Lagos', 'Ibadan'];
 
+function normalizeAgentServiceType(raw?: string | null): 'mobile' | 'studio' | 'hybrid' {
+  const val = (raw || '').toLowerCase();
+  if (val === 'studio' || val === 'salon') return 'studio';
+  if (val === 'mobile' || val === 'home') return 'mobile';
+  return 'hybrid';
+}
+
+function sanitizeNgPhone11(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('234') && digits.length >= 13) {
+    digits = `0${digits.slice(3)}`;
+  }
+  return digits.slice(0, 11);
+}
+
 const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   services,
   onOpenCreateService,
@@ -51,20 +67,26 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   const { user, currentUser, profile, refreshProfile } = useAuth();
   const { showSnackbar } = useSnackbar();
 
-  // Profile Form States
-  const [fullName, setFullName] = useState(profile?.full_name || currentUser?.name || '');
-  const [specialization, setSpecialization] = useState(profile?.specialization || 'Beauty Specialist');
-  const [location, setLocation] = useState(() => {
-    const raw = (profile?.location || '').trim();
+  const normalizeCity = (rawCity?: string | null) => {
+    const raw = (rawCity || '').trim();
     if (!raw || raw.toLowerCase() === 'lagos, nigeria' || raw.toLowerCase() === 'nigeria') {
       return 'Lagos';
     }
-    return raw;
-  });
-  const [yearsExp, setYearsExp] = useState(profile?.years_exp?.toString() || '3');
-  const [serviceType, setServiceType] = useState(profile?.service_type || 'hybrid');
-  const [bio, setBio] = useState(profile?.bio || 'Passionate beauty specialist committed to luxury treatments and flawless aesthetics.');
-  const [phone, setPhone] = useState(profile?.phone || '');
+    return NIGERIAN_STATES.includes(raw) ? raw : 'Lagos';
+  };
+
+  // Profile Form States (no fabricated defaults)
+  const [fullName, setFullName] = useState(profile?.full_name || currentUser?.name || '');
+  const [specialization, setSpecialization] = useState(profile?.specialization || '');
+  const [location, setLocation] = useState(() => normalizeCity(profile?.location));
+  const [yearsExp, setYearsExp] = useState(
+    profile?.years_exp !== undefined && profile?.years_exp !== null ? String(profile.years_exp) : ''
+  );
+  const [serviceType, setServiceType] = useState<'mobile' | 'studio' | 'hybrid'>(() =>
+    normalizeAgentServiceType(profile?.service_type)
+  );
+  const [bio, setBio] = useState(profile?.bio || '');
+  const [phone, setPhone] = useState(profile?.phone ? sanitizeNgPhone11(profile.phone) : '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url || currentUser?.avatar || '');
   const [bannerUrl, setBannerUrl] = useState(profile?.banner_url || '');
   const [gallery, setGallery] = useState<Array<{ type: 'image' | 'video'; url: string; thumbnail?: string }>>(
@@ -73,59 +95,109 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   const [galleryIndexPendingDelete, setGalleryIndexPendingDelete] = useState<number | null>(null);
   const [bannerFailed, setBannerFailed] = useState(false);
 
+  // Keep form synced when profile refreshes from Supabase
+  useEffect(() => {
+    if (!profile) return;
+    setFullName(profile.full_name || currentUser?.name || '');
+    setSpecialization(profile.specialization || '');
+    setLocation(normalizeCity(profile.location));
+    setYearsExp(
+      profile.years_exp !== undefined && profile.years_exp !== null ? String(profile.years_exp) : ''
+    );
+    setServiceType(normalizeAgentServiceType(profile.service_type));
+    setBio(profile.bio || '');
+    setPhone(profile.phone ? sanitizeNgPhone11(profile.phone) : '');
+    setAvatarUrl(profile.avatar_url || currentUser?.avatar || '');
+    setBannerUrl(profile.banner_url || '');
+    setGallery(Array.isArray(profile.gallery) ? profile.gallery : []);
+  }, [profile, currentUser?.name, currentUser?.avatar]);
+
+  const verificationStatus = currentUser?.verificationStatus;
+  const isVerified =
+    verificationStatus === VerificationStatus.VERIFIED || profile?.verification_status === 'verified';
+  const isRejected =
+    verificationStatus === VerificationStatus.REJECTED || profile?.verification_status === 'rejected';
+
   // Modal / Inline Edit Dialog State
   const [activeEditModal, setActiveEditModal] = useState<
     'avatar' | 'banner' | 'basicInfo' | 'bio' | 'galleryAdd' | null
   >(null);
-  const [tempUrl, setTempUrl] = useState('');
-  const [tempType, setTempType] = useState<'image' | 'video'>('image');
+  const [uploadingTarget, setUploadingTarget] = useState<'avatar' | 'banner' | 'gallery' | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Upload helper: compress images and store in Supabase Storage instead of base64 in DB
+  // Upload helper: compress images, upload to Supabase Storage, and delete replaced files
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'banner' | 'gallery') => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !user?.id) return;
 
-    const isVideo = file.type.startsWith('video/');
-    const maxWidth = target === 'avatar' ? 512 : 1400;
-    const fileToUpload = isVideo ? file : await compressImageForUpload(file, maxWidth, 0.82);
-    const folder = target === 'avatar' ? 'avatars' : target === 'banner' ? 'banners' : 'gallery';
+    setUploadingTarget(target);
+    try {
+      const isVideo = file.type.startsWith('video/');
+      const maxWidth = target === 'avatar' ? 512 : 1400;
+      const fileToUpload = isVideo ? file : await compressImageForUpload(file, maxWidth, 0.82);
+      const folder = target === 'avatar' ? 'avatars' : target === 'banner' ? 'banners' : 'gallery';
 
-    const res = await uploadMedia(user.id, fileToUpload, folder);
-    if (!res.url) {
-      showSnackbar(res.error || 'Failed to upload media. Please try again.', 'error');
-      return;
-    }
+      const res = await uploadMedia(user.id, fileToUpload, folder);
+      if (!res.url) {
+        showSnackbar(res.error || 'Could not upload that file right now. Please try again.', 'error');
+        return;
+      }
 
-    if (target === 'avatar') {
-      setAvatarUrl(res.url);
-      setActiveEditModal(null);
-    } else if (target === 'banner') {
-      setBannerUrl(res.url);
-      setActiveEditModal(null);
-    } else if (target === 'gallery') {
-      setGallery(prev => [...prev, { type: isVideo ? 'video' : 'image', url: res.url! }]);
-      setActiveEditModal(null);
+      if (target === 'avatar') {
+        const previous = avatarUrl;
+        setAvatarUrl(res.url);
+        setActiveEditModal(null);
+        if (previous && previous !== res.url) {
+          void deleteMediaFromStorage([previous]);
+        }
+      } else if (target === 'banner') {
+        const previous = bannerUrl;
+        setBannerUrl(res.url);
+        setBannerFailed(false);
+        setActiveEditModal(null);
+        if (previous && previous !== res.url) {
+          void deleteMediaFromStorage([previous]);
+        }
+      } else if (target === 'gallery') {
+        setGallery(prev => [...prev, { type: isVideo ? 'video' : 'image', url: res.url! }]);
+        setActiveEditModal(null);
+      }
+      showSnackbar('Uploaded and ready. Tap Save Changes to publish your profile.', 'success');
+    } finally {
+      setUploadingTarget(null);
     }
-    showSnackbar('Media uploaded successfully!', 'success');
   };
 
   // Save all profile changes to Supabase
   const handleSaveProfile = async () => {
     if (!user?.id) return;
+    const trimmedName = fullName.trim();
+    if (trimmedName.length < 2) {
+      showSnackbar('Please enter your full name before saving.', 'error');
+      return;
+    }
+
+    const cleanedPhone = sanitizeNgPhone11(phone);
+    if (cleanedPhone.length > 0 && !isValidNigerianPhone11(cleanedPhone)) {
+      showSnackbar('Enter a valid 11-digit Nigerian phone number starting with 0 (e.g. 08012345678).', 'error');
+      return;
+    }
+
     setIsSaving(true);
 
     try {
+      const parsedYears = yearsExp.trim() === '' ? 0 : Math.max(0, Math.min(60, parseInt(yearsExp, 10) || 0));
       const res = await updateAgentProfile(user.id, {
-        fullName: fullName.trim(),
+        fullName: trimmedName,
         avatarUrl,
         bannerUrl,
         specialization: specialization.trim(),
         location: location.trim(),
-        yearsExp: parseInt(yearsExp) || 0,
+        yearsExp: parsedYears,
         serviceType,
         bio: bio.trim(),
-        phone: phone.trim(),
+        phone: cleanedPhone,
         gallery
       });
 
@@ -134,17 +206,21 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
         if (refreshProfile) await refreshProfile();
         if (onProfileUpdated) onProfileUpdated();
       } else {
-        showSnackbar(res.error || 'Failed to update profile.', 'error');
+        showSnackbar(res.error || 'Could not update your profile right now.', 'error');
       }
-    } catch (err: any) {
-      showSnackbar(err.message || 'An unexpected error occurred.', 'error');
+    } catch {
+      showSnackbar('Something went wrong while saving your profile. Please try again.', 'error');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleRemoveGalleryItem = (indexToRemove: number) => {
+    const removed = gallery[indexToRemove];
     setGallery(prev => prev.filter((_, idx) => idx !== indexToRemove));
+    if (removed?.url) {
+      void deleteMediaFromStorage([removed.url]);
+    }
   };
 
   return (
@@ -170,7 +246,6 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
           whileTap={{ scale: 0.94 }}
           transition={{ type: 'spring', stiffness: 520, damping: 24 }}
           onClick={() => {
-            setTempUrl(bannerUrl);
             setBannerFailed(false);
             setActiveEditModal('banner');
           }}
@@ -204,7 +279,6 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                     whileTap={{ scale: 0.9 }}
                     transition={{ type: 'spring', stiffness: 520, damping: 24 }}
                     onClick={() => {
-                      setTempUrl(avatarUrl);
                       setActiveEditModal('avatar');
                     }}
                     title="Change profile photo"
@@ -231,19 +305,37 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                 </div>
 
                 <p className="text-sm font-semibold text-brand-interactive mt-0.5">
-                  {specialization}
+                  {specialization || 'Add your specialty'}
                 </p>
 
-                <div className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Verified Specialist</span>
+                <div
+                  className={`mt-2 inline-flex items-center gap-1.5 text-xs font-semibold ${
+                    isVerified
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : isRejected
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {isVerified ? (
+                    <ShieldCheck className="w-4 h-4" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isVerified
+                      ? 'Verified Beauty Agent'
+                      : isRejected
+                        ? 'Verification Declined'
+                        : 'Pending Verification'}
+                  </span>
                 </div>
 
                 {/* Open Hairline Summary Stats */}
                 <div className="w-full grid grid-cols-3 gap-3 py-4 my-5 border-y border-[#EFEAF6] dark:border-white/[0.08]">
                   <div>
                     <div className="text-lg font-bold tabular-nums text-[#191521] dark:text-white">
-                      {yearsExp} yrs
+                      {yearsExp !== '' ? `${yearsExp} yrs` : 'Add'}
                     </div>
                     <div className="text-[11px] text-[#6E657A] dark:text-[#9892A8]">Experience</div>
                   </div>
@@ -275,7 +367,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                     {(
                       [
                         { id: 'mobile', label: 'Doorstep' },
-                        { id: 'salon', label: 'Studio' },
+                        { id: 'studio', label: 'Studio' },
                         { id: 'hybrid', label: 'Both' },
                       ] as const
                     ).map(opt => {
@@ -351,7 +443,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                 </div>
 
                 <p className="text-sm sm:text-base leading-relaxed text-[#4B4457] dark:text-[#CFC9DB]">
-                  {bio || 'Tell clients a bit about your craft and experience.'}
+                  {bio || 'Tell customers a bit about your craft and experience.'}
                 </p>
               </section>
 
@@ -363,7 +455,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                       Your Services ({services.length})
                     </h3>
                     <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5">
-                      What clients can browse and book from you
+                      What customers can browse and book from you
                     </p>
                   </div>
 
@@ -444,7 +536,6 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                     whileTap={{ scale: 0.94 }}
                     transition={{ type: 'spring', stiffness: 520, damping: 24 }}
                     onClick={() => {
-                      setTempUrl('');
                       setActiveEditModal('galleryAdd');
                     }}
                     className="min-h-[40px] px-4 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
@@ -535,43 +626,30 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
               </div>
 
               <div className="space-y-4">
-                <label className="block p-4 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
+                <label className="block p-5 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
                   <Upload className="w-6 h-6 text-brand-interactive mx-auto mb-2" />
-                  <span className="text-xs font-bold text-brand-interactive">Upload from Computer / Phone</span>
+                  <span className="text-xs font-bold text-brand-interactive block">
+                    {uploadingTarget === 'avatar' ? 'Uploading photo...' : 'Upload Photo from Your Device'}
+                  </span>
+                  <span className="text-[11px] text-[#6E657A] dark:text-[#9892A8] mt-1 block">
+                    Clear, real headshot — JPG, PNG, or WebP
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={e => handleFileUpload(e, 'avatar')}
+                    disabled={uploadingTarget === 'avatar'}
+                    onChange={e => void handleFileUpload(e, 'avatar')}
                     className="hidden"
                   />
                 </label>
 
-                <div className="relative">
-                  <span className="block text-[11px] font-bold text-[#6C757D] uppercase mb-1">Or paste image URL</span>
-                  <input
-                    type="url"
-                    placeholder="https://example.com/photo.jpg"
-                    value={tempUrl}
-                    onChange={e => setTempUrl(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2">
+                <div className="flex justify-end pt-1">
                   <button
+                    type="button"
                     onClick={() => setActiveEditModal(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D]"
+                    className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D] cursor-pointer"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (tempUrl.trim()) setAvatarUrl(tempUrl.trim());
-                      setActiveEditModal(null);
-                    }}
-                    className="px-5 py-2 bg-brand-interactive text-white rounded-xl text-xs font-black shadow-md"
-                  >
-                    Set Photo
+                    Close
                   </button>
                 </div>
               </div>
@@ -598,43 +676,30 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
               <div className="space-y-4">
                 <AuthenticWorkNotice compact />
 
-                <label className="block p-4 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
+                <label className="block p-5 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
                   <Upload className="w-6 h-6 text-brand-interactive mx-auto mb-2" />
-                  <span className="text-xs font-bold text-brand-interactive">Upload Banner from Device</span>
+                  <span className="text-xs font-bold text-brand-interactive block">
+                    {uploadingTarget === 'banner' ? 'Uploading cover photo...' : 'Upload Banner from Your Device'}
+                  </span>
+                  <span className="text-[11px] text-[#6E657A] dark:text-[#9892A8] mt-1 block">
+                    Wide photo of your work or setup — JPG, PNG, or WebP
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={e => handleFileUpload(e, 'banner')}
+                    disabled={uploadingTarget === 'banner'}
+                    onChange={e => void handleFileUpload(e, 'banner')}
                     className="hidden"
                   />
                 </label>
 
-                <div>
-                  <span className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-1">Or paste image link</span>
-                  <input
-                    type="url"
-                    placeholder="https://example.com/banner.jpg"
-                    value={tempUrl}
-                    onChange={e => setTempUrl(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2">
+                <div className="flex justify-end pt-1">
                   <button
+                    type="button"
                     onClick={() => setActiveEditModal(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D]"
+                    className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D] cursor-pointer"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (tempUrl.trim()) setBannerUrl(tempUrl.trim());
-                      setActiveEditModal(null);
-                    }}
-                    className="px-5 py-2 bg-brand-interactive text-white rounded-xl text-xs font-black shadow-md"
-                  >
-                    Set Banner
+                    Close
                   </button>
                 </div>
               </div>
@@ -707,13 +772,15 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">WhatsApp / Phone</label>
+                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">WhatsApp / Phone (11 digits)</label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
                     value={phone}
-                    onChange={e => setPhone(e.target.value)}
-                    placeholder="e.g. +234 800 000 0000"
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
+                    onChange={e => setPhone(sanitizeNgPhone11(e.target.value))}
+                    placeholder="08012345678"
+                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs tabular-nums border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
                   />
                 </div>
 
@@ -748,7 +815,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
               className="relative w-full max-w-lg bg-white dark:bg-[#1A1A1A] rounded-3xl p-6 shadow-2xl border border-[#E9ECEF] dark:border-[#2D2D2D]"
             >
               <div className="flex justify-between items-center mb-4">
-                <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">Edit Specialist Bio</h3>
+                <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">Edit Beauty Agent Bio</h3>
                 <button onClick={() => setActiveEditModal(null)}><X className="w-5 h-5 text-[#6C757D]" /></button>
               </div>
 
@@ -758,7 +825,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                   value={bio}
                   onChange={e => setBio(e.target.value)}
                   className="w-full p-4 bg-brand-surface dark:bg-[#121212] rounded-2xl text-xs sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white resize-none"
-                  placeholder="Tell clients about your background, training, favorite beauty styles, and passion..."
+                  placeholder="Tell customers about your background, training, favorite beauty styles, and passion..."
                 />
 
                 <div className="flex justify-end space-x-2">
@@ -799,48 +866,31 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
               <div className="space-y-4">
                 <AuthenticWorkNotice compact />
 
-                {/* Upload File */}
-                <label className="block p-4 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
+                {/* Upload File Only (No external URL pasting for security) */}
+                <label className="block p-5 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
                   <Upload className="w-6 h-6 text-brand-interactive mx-auto mb-2" />
-                  <span className="text-xs font-bold text-brand-interactive">Upload Photo or Video</span>
+                  <span className="text-xs font-bold text-brand-interactive block">
+                    {uploadingTarget === 'gallery' ? 'Uploading media...' : 'Upload Photo or Video from Device'}
+                  </span>
+                  <span className="text-[11px] text-[#6E657A] dark:text-[#9892A8] mt-1 block">
+                    Real photos or short clips of your own work
+                  </span>
                   <input
                     type="file"
                     accept="image/*,video/*"
-                    onChange={e => handleFileUpload(e, 'gallery')}
+                    disabled={uploadingTarget === 'gallery'}
+                    onChange={e => void handleFileUpload(e, 'gallery')}
                     className="hidden"
                   />
                 </label>
 
-                {/* Direct URL */}
-                <div>
-                  <span className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-1">Or paste media link</span>
-                  <input
-                    type="url"
-                    placeholder="https://example.com/video.mp4 or photo.jpg"
-                    value={tempUrl}
-                    onChange={e => setTempUrl(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2">
+                <div className="flex justify-end pt-1">
                   <button
+                    type="button"
                     onClick={() => setActiveEditModal(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D]"
+                    className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D] cursor-pointer"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (tempUrl.trim()) {
-                        const isVid = isVideoUrl(tempUrl.trim());
-                        setGallery(prev => [...prev, { type: isVid ? 'video' : 'image', url: tempUrl.trim() }]);
-                      }
-                      setActiveEditModal(null);
-                    }}
-                    className="px-5 py-2 bg-brand-interactive text-white rounded-xl text-xs font-black shadow-md"
-                  >
-                    Add to Gallery
+                    Close
                   </button>
                 </div>
               </div>

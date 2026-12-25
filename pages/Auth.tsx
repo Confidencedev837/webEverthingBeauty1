@@ -22,7 +22,7 @@ import {
   ShieldCheck,
   FileText
 } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getPublicAppOrigin } from '../constants';
 import { sendWelcomeEmail } from '../services/emailService';
 import { useAuth } from '../context/AuthContext';
@@ -68,7 +68,18 @@ const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' })
 );
 
 const Auth: React.FC = () => {
-  const { user, profile, loading: authLoading, signIn, signInWithGoogle, signInWithGoogleIdToken, signUp, completeProfile } = useAuth();
+  const {
+    user,
+    profile,
+    loading: authLoading,
+    bannedNotice,
+    clearBannedNotice,
+    signIn,
+    signInWithGoogle,
+    signInWithGoogleIdToken,
+    signUp,
+    completeProfile,
+  } = useAuth();
   const googleBtnOverlayRef = useRef<HTMLDivElement | null>(null);
   const userTypeRef = useRef<'customer' | 'agent'>('customer');
   const acceptedTermsRef = useRef(false);
@@ -567,13 +578,13 @@ const Auth: React.FC = () => {
               <span className="font-editorial font-semibold opacity-90">Beauty.</span>
             </h1>
             <p className="text-xl font-medium leading-relaxed mb-10 opacity-90">
-              The premier on-demand beauty marketplace in Nigeria. Connecting verified specialists directly with doorstep clients.
+              The premier on-demand beauty marketplace in Nigeria. Connecting verified beauty agents directly with doorstep customers.
             </p>
             <div className="space-y-6">
               {[
-                'Vetted, verified beauty specialists only',
+                'Vetted, verified Beauty Agents only',
                 'Transparent, upfront pricing in Nigerian Naira (₦)',
-                'Escrow-secured cashless client bookings',
+                'Escrow-secured cashless customer bookings',
                 'Real-time WhatsApp appointment updates'
               ].map((benefit, i) => (
                 <motion.div
@@ -746,22 +757,56 @@ const Auth: React.FC = () => {
                       ? 'Welcome Back'
                       : userType === 'agent'
                         ? agentStep === 1
-                          ? 'Join Nigeria’s Elite Specialists'
-                          : 'Your Specialist Profile'
+                          ? 'Join Our Verified Beauty Agents'
+                          : 'Your Beauty Agent Profile'
                         : 'Experience Doorstep Beauty'}
                   </h2>
                   <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] font-medium max-w-sm mx-auto leading-relaxed">
                     {isLogin
-                      ? 'Continue to your appointments, favorite artists, and saved looks.'
+                      ? 'Continue to your appointments, favorite Beauty Agents, and saved looks.'
                       : userType === 'agent'
                         ? agentStep === 1
-                          ? 'Step 1 of 2: Create your specialist login and WhatsApp contact.'
-                          : 'Step 2 of 2: Tell clients about your craft, location, and coverage.'
-                        : 'Book verified beauty specialists delivered straight to your home or studio across Nigeria.'}
+                          ? 'Step 1 of 2: Create your Beauty Agent login and WhatsApp contact.'
+                          : 'Step 2 of 2: Tell customers about your craft, location, and coverage.'
+                        : 'Book verified Beauty Agents delivered straight to your home or studio in Lagos and Ibadan.'}
                   </p>
                 </div>
 
-                {errorMsg && (
+                {bannedNotice && (
+                  <div
+                    role="alert"
+                    className="mb-6 p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-900/60 space-y-3 text-left"
+                  >
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+                          Your account has been banned
+                        </p>
+                        <p className="text-xs text-[#4C4252] dark:text-[#D1C9DA] leading-relaxed">
+                          {bannedNotice.reason}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 pl-8">
+                      <Link
+                        to="/contact"
+                        onClick={() => clearBannedNotice()}
+                        className="min-h-[38px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <span>Contact Customer Service</span>
+                      </Link>
+                      <a
+                        href="mailto:ebeautyuniversal@gmail.com?subject=Everything%20Beauty%20Account%20Appeal"
+                        className="text-xs font-semibold text-rose-700 dark:text-rose-300 hover:underline"
+                      >
+                        Email Support
+                      </a>
+                    </div>
+                  </div>
+                )}
+
+                {errorMsg && !bannedNotice && (
                   <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-2xl flex items-center space-x-3 text-red-600 dark:text-red-400 text-sm">
                     <AlertCircle className="w-5 h-5 shrink-0" />
                     <span>{errorMsg}</span>
@@ -1147,7 +1192,7 @@ const Auth: React.FC = () => {
                                 onChange={(e) => setServiceDelivery(e.target.value as 'doorstep' | 'in_shop')}
                                 className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
                               >
-                                <option value="doorstep">Doorstep (Travel to Client)</option>
+                                <option value="doorstep">Doorstep (Travel to Customer)</option>
                                 <option value="in_shop">Studio / Salon Visit</option>
                               </select>
                             </div>
@@ -1156,13 +1201,13 @@ const Auth: React.FC = () => {
                           <div className="space-y-2">
                             <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
                               <span className="text-brand-interactive"><FileText className="w-4 h-4" /></span>
-                              <span>Short Bio / Client Pitch</span>
+                              <span>Short Bio / Customer Pitch</span>
                             </label>
                             <textarea
                               rows={2}
                               value={bio}
                               onChange={(e) => setBio(e.target.value)}
-                              placeholder="Tell clients about your technique, hygiene standards, and style..."
+                              placeholder="Tell customers about your technique, hygiene standards, and style..."
                               className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-xs sm:text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
                             />
                           </div>
@@ -1217,7 +1262,7 @@ const Auth: React.FC = () => {
                       onClick={handleAgentStep1Continue}
                       className="tactile-3d w-full py-4 bg-brand-interactive text-white rounded-2xl font-black text-sm sm:text-base hover:bg-brand-interactive/90 transition-all shadow-lg shadow-brand-interactive/30 flex items-center justify-center space-x-2.5 cursor-pointer"
                     >
-                      <span>Continue to Specialist Profile</span>
+                      <span>Continue to Beauty Agent Profile</span>
                       <ArrowRight className="w-5 h-5" />
                     </button>
                   ) : (
@@ -1283,7 +1328,7 @@ const Auth: React.FC = () => {
                               {isLogin
                                 ? 'Sign In Now'
                                 : userType === 'agent'
-                                  ? 'Complete Specialist Registration'
+                                  ? 'Complete Beauty Agent Registration'
                                   : 'Create My Account'}
                             </span>
                             <ArrowRight className="w-5 h-5" />

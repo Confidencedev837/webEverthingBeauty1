@@ -374,12 +374,12 @@ export const LottieEmptyState: React.FC<LottieEmptyStateProps> = ({
 
       <p className="text-xs sm:text-sm text-[#6C757D] dark:text-[#9E9E9E] mt-1.5 max-w-sm mx-auto leading-relaxed">
         {description || (
-          type === 'services' ? 'This specialist has not published service items yet.' :
+          type === 'services' ? 'This beauty agent has not published service items yet.' :
           type === 'reels' ? 'Video transformations and styling clips will appear here.' :
           type === 'community' ? (
             subType === 'followers' 
-              ? 'Be the first to follow this specialist to stay updated with new treatments.' 
-              : "This specialist hasn't followed any accounts yet."
+              ? 'Be the first to follow this beauty agent to stay updated with new treatments.' 
+              : "This beauty agent hasn't followed any accounts yet."
           ) :
           'Services you like with the heart icon will appear in this collection.'
         )}

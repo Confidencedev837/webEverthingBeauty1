@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -54,7 +54,7 @@ async function dispatchEmail(
 }
 
 async function buildAndSendDailyDigest(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   supabaseUrl: string,
   serviceRoleKey: string,
   supabaseAnonKey: string,
@@ -322,8 +322,8 @@ serve(async (req: Request) => {
 
       const serviceName = String(serviceObj?.name || "your appointment");
       const durationMins = Number(serviceObj?.duration_mins || 60);
-      const customerName = String(customerObj?.full_name || "your client");
-      const agentName = String(agentObj?.full_name || "your specialist");
+      const customerName = String(customerObj?.full_name || "your customer");
+      const agentName = String(agentObj?.full_name || "your beauty agent");
       const shortCode = `EB-${b.id.slice(0, 8).toUpperCase()}`;
 
       // STAGE 1: Start-time check-in ping to Specialist (T - 5m through T + 30m)

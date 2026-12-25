@@ -10,6 +10,8 @@ const BOOKING_DRAFT_PREFIX = 'eb_booking_draft_';
 const AGENTS_FILTER_KEY = 'eb_nav_agents_filter';
 const SERVICES_FILTER_KEY = 'eb_nav_services_filter';
 const POST_AUTH_REDIRECT_KEY = 'eb_post_auth_redirect';
+const RECENTLY_VIEWED_SERVICES_KEY = 'eb_recently_viewed_services';
+const MAX_RECENTLY_VIEWED_SERVICES = 14;
 
 export type BookingLocationMode = 'choose' | 'gps_confirm' | 'manual';
 
@@ -379,4 +381,68 @@ export function consumePendingScrollRestore(currentPathname: string): boolean {
   } catch {
     return false;
   }
+}
+
+interface RecentlyViewedServiceEntry {
+  id: string;
+  viewedAt: number;
+}
+
+function readRecentlyViewedEntries(): RecentlyViewedServiceEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENTLY_VIEWED_SERVICES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is RecentlyViewedServiceEntry =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as RecentlyViewedServiceEntry).id === 'string' &&
+        (item as RecentlyViewedServiceEntry).id.trim().length > 0 &&
+        typeof (item as RecentlyViewedServiceEntry).viewedAt === 'number'
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Record a viewed service in localStorage (deduplicated, most-recent-first)
+ * so ServiceDetail can render a live "Recently viewed" discovery rail.
+ */
+export function recordRecentlyViewedService(serviceId: string): void {
+  const cleanId = serviceId?.trim();
+  if (!cleanId) return;
+  try {
+    const existing = readRecentlyViewedEntries().filter((entry) => entry.id !== cleanId);
+    const next: RecentlyViewedServiceEntry[] = [
+      { id: cleanId, viewedAt: Date.now() },
+      ...existing,
+    ].slice(0, MAX_RECENTLY_VIEWED_SERVICES);
+    localStorage.setItem(RECENTLY_VIEWED_SERVICES_KEY, JSON.stringify(next));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eb:recently-viewed-updated', { detail: { serviceId: cleanId } }));
+    }
+  } catch {
+    // Ignore storage quota or private-mode access errors
+  }
+}
+
+/**
+ * Return recently viewed service IDs ordered most-recent-first,
+ * optionally excluding the currently open service.
+ */
+export function getRecentlyViewedServiceIds(excludeServiceId?: string, limit = 10): string[] {
+  const entries = readRecentlyViewedEntries();
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of entries) {
+    if (excludeServiceId && entry.id === excludeServiceId) continue;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    result.push(entry.id);
+    if (result.length >= limit) break;
+  }
+  return result;
 }

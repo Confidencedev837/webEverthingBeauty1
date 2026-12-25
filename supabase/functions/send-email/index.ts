@@ -24,6 +24,10 @@ export type EmailTemplateType =
   | "SAFETY_SOS"
   | "ADMIN_DAILY_DIGEST"
   | "ADMIN_ALERT"
+  | "ADMIN_DIRECT_NOTE"
+  | "ACCOUNT_BANNED"
+  | "ACCOUNT_RESTORED"
+  | "ADMIN_TRANSFER_SENT"
   | "AGENT_VERIFIED"
   | "AGENT_REJECTED"
   | "WELCOME_CLIENT"
@@ -32,6 +36,7 @@ export type EmailTemplateType =
   | "SOCIAL_PROFILE_VIEW"
   | "SOCIAL_SERVICE_LIKE"
   | "SOCIAL_SERVICE_MILESTONE"
+  | "SOCIAL_ENGAGEMENT_DIGEST"
   | "CHAT_UNREAD_ALERT"
   | "PROMO_CAMPAIGN"
   | "CONTACT_MESSAGE";
@@ -306,14 +311,14 @@ function renderBookingReminderEmail(opts: {
       { label: "Service", value: safeImage ? "" : opts.serviceName },
       { label: "Date", value: opts.date },
       { label: "Time", value: opts.time },
-      { label: "Specialist", value: opts.agentName },
+      { label: "Beauty Agent", value: opts.agentName },
       { label: "Address", value: opts.address },
       { label: "Reference", value: opts.refCode },
     ])}
     `,
     ctaLabel: "View Appointment",
     ctaUrl: opts.ctaUrl,
-    footerNote: "Need to reschedule or message your specialist? Open your appointment anytime.",
+    footerNote: "Need to reschedule or message your beauty agent? Open your appointment anytime.",
   });
 }
 
@@ -403,23 +408,23 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
         : "";
       return {
         subject: isPaidClient
-          ? `Payment secured (${priceText}) — waiting for ${data.agentName || "your specialist"} to confirm`
+          ? `Payment secured (${priceText}) — waiting for ${data.agentName || "your beauty agent"} to confirm`
           : `Booking request sent ${ref} — ${data.serviceName || "Everything Beauty"}`,
         html: renderEmailShell({
           preheader: isPaidClient
-            ? `Your ${priceText} payment is safely held in escrow while ${data.agentName || "your specialist"} confirms.`
-            : `Your request with ${data.agentName || "your specialist"} is waiting for confirmation.`,
+            ? `Your ${priceText} payment is safely held in escrow while ${data.agentName || "your beauty agent"} confirms.`
+            : `Your request with ${data.agentName || "your beauty agent"} is waiting for confirmation.`,
           heading: isPaidClient ? "Your booking is paid and protected" : "Your booking request is in",
           mediaHtml: clientMediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
             <p style="margin:0 0 14px;">${isPaidClient
-              ? `Your payment of <strong>${escapeHtml(priceText)}</strong> is safely held in Everything Beauty Escrow. We've notified <strong>${escapeHtml(data.agentName || "your specialist")}</strong> to confirm your time slot.`
-              : `We've sent your request to <strong>${escapeHtml(data.agentName || "your specialist")}</strong>. We'll let you know the moment they confirm your time slot.`
+              ? `Your payment of <strong>${escapeHtml(priceText)}</strong> is safely held in Everything Beauty Escrow. We've notified <strong>${escapeHtml(data.agentName || "your beauty agent")}</strong> to confirm your time slot.`
+              : `We've sent your request to <strong>${escapeHtml(data.agentName || "your beauty agent")}</strong>. We'll let you know the moment they confirm your time slot.`
             }</p>
             ${isPaidClient
               ? `<div style="border-left:3px solid #10B981;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
-                     If your specialist cannot make it and declines, your full <strong>${escapeHtml(priceText)}</strong> unlocks immediately for a fast bank refund.
+                     If your beauty agent cannot make it and declines, your full <strong>${escapeHtml(priceText)}</strong> unlocks immediately for a fast bank refund.
                    </div>`
               : ""
             }
@@ -459,17 +464,17 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           : `New booking request ${ref} — ${data.serviceName || "Action needed"}`,
         html: renderEmailShell({
           preheader: isPaidBooking
-            ? `${data.customerName || "A client"} already paid ${priceText} for ${data.serviceName || "your service"}. Accept to confirm.`
-            : `${data.customerName || "A client"} requested ${data.serviceName || "your service"}.`,
+            ? `${data.customerName || "A customer"} already paid ${priceText} for ${data.serviceName || "your service"}. Accept to confirm.`
+            : `${data.customerName || "A customer"} requested ${data.serviceName || "your service"}.`,
           heading: isPaidBooking
             ? `New paid booking — ${priceText} is held for you`
             : "You have a new booking request",
           mediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0 0 14px;"><strong>${escapeHtml(data.customerName || "A client")}</strong> just booked and paid for <strong>${escapeHtml(data.serviceName || "your service")}</strong>. Your ${priceText ? `<strong>${escapeHtml(priceText)}</strong>` : "payment"} is already secured in Everything Beauty Escrow.</p>
+            <p style="margin:0 0 14px;"><strong>${escapeHtml(data.customerName || "A customer")}</strong> booked <strong>${escapeHtml(data.serviceName || "your service")}</strong> and has already paid ${priceText ? `<strong>${escapeHtml(priceText)}</strong>` : "in full"} (safely held for you in Everything Beauty Escrow).</p>
             <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
-              Tap <strong>Review &amp; Accept</strong> to lock in this slot and unlock the client's exact doorstep address. When you finish the service, request their 4-digit completion code to start your 2-hour payout release.
+              <strong>Are you available for this slot?</strong> Tap <strong>Review &amp; Accept</strong> below to confirm this booking and unlock the customer's exact doorstep address. If you cannot make it, decline right away so their payment releases back to them immediately.
             </div>
             ${renderDetailRows([
             { label: "Service", value: data.serviceName },
@@ -504,12 +509,12 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       return {
         subject: `Your 4-digit completion code (${codeStr}) — ${data.serviceName || "Everything Beauty"}`,
         html: renderEmailShell({
-          preheader: `Only share code ${codeStr} with ${data.agentName || "your specialist"} once your service is completely finished.`,
+          preheader: `Only share code ${codeStr} with ${data.agentName || "your beauty agent"} once your service is completely finished.`,
           heading: "Your service completion code is ready",
           mediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
-            <p style="margin:0 0 18px;"><strong>${escapeHtml(data.agentName || "Your specialist")}</strong> let us know your session for <strong>${escapeHtml(data.serviceName || "your service")}</strong> is done. If everything is finished to your satisfaction, share this 4-digit code with them:</p>
+            <p style="margin:0 0 18px;"><strong>${escapeHtml(data.agentName || "Your beauty agent")}</strong> let us know your session for <strong>${escapeHtml(data.serviceName || "your service")}</strong> is done. If everything is finished to your satisfaction, share this 4-digit code with them:</p>
             <div style="border-top:1px solid #EAE2F3;border-bottom:1px solid #EAE2F3;padding:22px 0;margin:16px 0 20px;text-align:center;">
               <div style="font-size:13px;color:#6E657A;margin-bottom:8px;">4-digit completion code</div>
               <div style="font-size:38px;line-height:1.1;font-weight:800;letter-spacing:14px;color:#32104D;font-family:'Plus Jakarta Sans',Arial,sans-serif;padding-left:14px;">
@@ -517,11 +522,11 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               </div>
             </div>
             <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.65;color:#191421;margin:8px 0 10px;">
-              <strong>Please protect your payment:</strong> Only share this code after your specialist has completely finished your service. Never share it before work starts — confirming this code closes the booking and begins releasing your payment.
+              <strong>Please protect your payment:</strong> Only share this code after your beauty agent has completely finished your service. Never share it before work starts — confirming this code closes the booking and begins releasing your payment.
             </div>
             ${renderDetailRows([
             { label: "Service", value: data.serviceName },
-            { label: "Specialist", value: data.agentName },
+            { label: "Beauty Agent", value: data.agentName },
             { label: "Paid", value: priceText },
             { label: "Reference", value: ref },
           ])}
@@ -538,17 +543,17 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       return {
         subject: `Have you arrived for ${data.serviceName || "your appointment"}? — Everything Beauty`,
         html: renderEmailShell({
-          preheader: `Tap to confirm you have arrived and started with ${data.customerName || "your client"}.`,
+          preheader: `Tap to confirm you have arrived and started with ${data.customerName || "your customer"}.`,
           heading: "Time for your appointment — have you arrived?",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0 0 14px;">Your session for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.customerName || "your client")}</strong> is scheduled to start now. Once you arrive safely and begin, tap the button below so we can keep your safety check-in active.</p>
+            <p style="margin:0 0 14px;">Your session for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.customerName || "your customer")}</strong> is scheduled to start now. Once you arrive safely and begin, tap the button below so we can keep your safety check-in active.</p>
             <div style="border-left:3px solid #10B981;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
-              Confirming arrival records your live safety timestamp, notifies your client, and unlocks your 1-tap Safety Card to share with your Emergency Contact.
+              Confirming arrival records your live safety timestamp, notifies your customer, and unlocks your 1-tap Safety Card to share with your Emergency Contact.
             </div>
             ${renderDetailRows([
               { label: "Service", value: data.serviceName },
-              { label: "Client", value: data.customerName },
+              { label: "Customer", value: data.customerName },
               { label: "Scheduled", value: data.time },
               { label: "Address", value: data.address },
               { label: "Reference", value: ref },
@@ -567,18 +572,18 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       return {
         subject: isAgentRecip
           ? `Quick check-in: did you arrive for ${data.serviceName || "your appointment"}?`
-          : `Quick check-in: has ${data.otherName || "your specialist"} arrived yet?`,
+          : `Quick check-in: has ${data.otherName || "your beauty agent"} arrived yet?`,
         html: renderEmailShell({
           preheader: isAgentRecip
             ? `We haven't seen your arrival check-in yet for ${data.time || "today's session"}.`
             : `Checking in on your ${data.time || ""} appointment for ${data.serviceName || "your service"}.`,
-          heading: isAgentRecip ? "Just checking in on your arrival" : "Has your specialist arrived yet?",
+          heading: isAgentRecip ? "Just checking in on your arrival" : "Has your beauty agent arrived yet?",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.recipientName || "there")},</p>
             <p style="margin:0 0 14px;">${
               isAgentRecip
-                ? `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your client")}</strong> passed 35 minutes without an arrival check-in. If you have arrived, tap below to confirm; if you are delayed or need help, message your client or Support right away.`
-                : `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your specialist")}</strong> hasn't been marked as started yet. Open your dashboard to let us know if they are with you, or tap Support if you need help.`
+                ? `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your customer")}</strong> passed 35 minutes without an arrival check-in. If you have arrived, tap below to confirm; if you are delayed or need help, message your customer or Support right away.`
+                : `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your beauty agent")}</strong> hasn't been marked as started yet. Open your dashboard to let us know if they are with you, or tap Support if you need help.`
             }</p>
           `,
           ctaLabel: isAgentRecip ? "Confirm Arrival & Start" : "Open Your Dashboard",
@@ -617,11 +622,11 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       return {
         subject: `Reminder: share your 4-digit code if ${data.serviceName || "your session"} is done`,
         html: renderEmailShell({
-          preheader: `${data.agentName || "Your specialist"} requested your completion code over 30 minutes ago.`,
+          preheader: `${data.agentName || "Your beauty agent"} requested your completion code over 30 minutes ago.`,
           heading: "Ready to wrap up your appointment?",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.customerName || "there")},</p>
-            <p style="margin:0 0 14px;"><strong>${escapeHtml(data.agentName || "Your specialist")}</strong> marked <strong>${escapeHtml(data.serviceName || "your service")}</strong> finished a little while ago and sent your 4-digit completion code.</p>
+            <p style="margin:0 0 14px;"><strong>${escapeHtml(data.agentName || "Your beauty agent")}</strong> marked <strong>${escapeHtml(data.serviceName || "your service")}</strong> finished a little while ago and sent your 4-digit completion code.</p>
             <p style="margin:0;">If everything looks great and your service is complete, please share the 4-digit code on your dashboard with them to close out the booking. If something isn't right yet, keep your code private and tap Support in your dashboard.</p>
           `,
           ctaLabel: "View Code on Dashboard",
@@ -651,7 +656,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               { label: "Service", value: data.serviceName },
               { label: "Venue type", value: data.venueLabel },
               { label: "Exact address", value: data.address },
-              { label: "Specialist guarantor", value: data.specialistGuarantor },
+              { label: "Beauty Agent guarantor", value: data.specialistGuarantor },
               { label: "Paystack reference", value: data.paymentReference },
               { label: "Live GPS link", value: safeMapsUrl || "Not available" },
               { label: "Additional note", value: data.notes },
@@ -698,7 +703,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               { label: "Total refunded", value: formatNaira(data.refundsTotalNgn) || "₦0" },
               { label: "Unread dashboard alerts", value: String(data.unreadAlertsCount ?? 0) },
               { label: "Open safety incidents", value: String(data.openIncidentsCount ?? 0) },
-              { label: "Pending specialist verifications", value: String(data.pendingVerificationsCount ?? 0) },
+              { label: "Pending beauty agent verifications", value: String(data.pendingVerificationsCount ?? 0) },
             ])}
             ${alertsHtml}
           `,
@@ -730,8 +735,8 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             { label: "Alert type", value: data.categoryLabel || data.category },
             { label: "Booking ref", value: data.shortCode || ref },
             { label: "Service", value: data.serviceName },
-            { label: "Client", value: data.customerName },
-            { label: "Specialist", value: data.agentName },
+            { label: "Customer", value: data.customerName },
+            { label: "Beauty Agent", value: data.agentName },
             { label: "Amount", value: priceText },
             { label: "Method / Note", value: data.extraNote },
           ])}
@@ -748,10 +753,10 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       const statusLower = statusUpper.toLowerCase();
       const statusCopy =
         statusUpper === "COMPLETED"
-          ? `Your session for ${data.serviceName || "your service"} is complete. If you have a moment, leave a quick rating for ${data.agentName || "your specialist"}.`
+          ? `Your session for ${data.serviceName || "your service"} is complete. If you have a moment, leave a quick rating for ${data.agentName || "your beauty agent"}.`
           : statusUpper === "CANCELLED"
-            ? `Your appointment for ${data.serviceName || "your service"} on ${data.date || "that date"} was cancelled. You can pick another verified specialist anytime.`
-            : `Good news — ${data.agentName || "your specialist"} confirmed your ${data.serviceName || "beauty"} appointment for ${data.date || ""} at ${data.time || ""}.`;
+            ? `Your appointment for ${data.serviceName || "your service"} on ${data.date || "that date"} was cancelled. You can pick another verified beauty agent anytime.`
+            : `Good news — ${data.agentName || "your beauty agent"} confirmed your ${data.serviceName || "beauty"} appointment for ${data.date || ""} at ${data.time || ""}.`;
 
       return {
         subject: `Booking ${statusLower} ${ref} — Everything Beauty`,
@@ -768,11 +773,11 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             <p style="margin:0;">${escapeHtml(statusCopy)}</p>
             ${renderDetailRows([
             { label: "Service", value: data.serviceName },
-            { label: "Specialist", value: data.agentName },
+            { label: "Beauty Agent", value: data.agentName },
             { label: "When", value: data.date && data.time ? `${data.date} at ${data.time}` : data.date || data.time },
           ])}
           `,
-          ctaLabel: statusUpper === "CANCELLED" ? "Browse Specialists" : "Open Your Dashboard",
+          ctaLabel: statusUpper === "CANCELLED" ? "Browse Beauty Agents" : "Open Your Dashboard",
           ctaUrl: statusUpper === "CANCELLED" ? `${APP_URL}/agents` : `${APP_URL}/dashboard`,
         }),
       };
@@ -783,7 +788,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
         subject: `Reminder: ${data.serviceName || "Your appointment"} ${data.timeframe ? `in ${data.timeframe}` : "is coming up"}`,
         html: renderBookingReminderEmail({
           customerName: String(data.customerName || "there"),
-          agentName: String(data.agentName || "your specialist"),
+          agentName: String(data.agentName || "your beauty agent"),
           agentAvatar: typeof data.agentAvatar === "string" ? data.agentAvatar : undefined,
           serviceName: String(data.serviceName || "Beauty appointment"),
           serviceCategory: typeof data.serviceCategory === "string" ? data.serviceCategory : undefined,
@@ -797,37 +802,147 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
         }),
       };
 
+    case "ACCOUNT_BANNED": {
+      const banReason =
+        typeof data.reason === "string" && data.reason.trim()
+          ? data.reason.trim()
+          : "Your account did not meet Everything Beauty safety and compliance guidelines.";
+      return {
+        subject: "Important notice: your Everything Beauty account has been suspended",
+        html: renderEmailShell({
+          preheader: "Your Everything Beauty account has been suspended. Reply to reach Customer Service.",
+          heading: "Your account has been suspended",
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
+            <p style="margin:0 0 14px;">Your Everything Beauty account has been banned by our safety and compliance team and can no longer be used to sign in or book appointments.</p>
+            <div style="margin:14px 0;padding:12px 14px;border-left:3px solid #E11D48;background:#FFF1F2;border-radius:0 12px 12px 0;">
+              <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#9F1239;">Reason</p>
+              <p style="margin:0;font-size:14px;color:#3B2F4A;white-space:pre-line;">${escapeHtml(banReason)}</p>
+            </div>
+            <p style="margin:0;">If you believe this was a mistake or would like to appeal, please reply directly to this email or contact our Customer Service team below.</p>
+          `,
+          ctaLabel: "Contact Customer Service",
+          ctaUrl: `${APP_URL}/contact`,
+        }),
+      };
+    }
+
+    case "ACCOUNT_RESTORED":
+      return {
+        subject: "Your Everything Beauty account has been restored",
+        html: renderEmailShell({
+          preheader: "You can now sign back into your Everything Beauty account.",
+          heading: "Your account is active again",
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
+            <p style="margin:0 0 12px;">Our compliance team has lifted the suspension on your Everything Beauty account. You can sign back in anytime.</p>
+            ${data.note ? `<p style="margin:0;color:#5E586B;">Note from our team: ${escapeHtml(data.note)}</p>` : ""}
+          `,
+          ctaLabel: "Sign In",
+          ctaUrl: `${APP_URL}/auth`,
+        }),
+      };
+
+    case "ADMIN_TRANSFER_SENT": {
+      const amountLabel = formatNaira(data.amountNgn) || "₦0";
+      const kindLabel =
+        data.transferType === "payout"
+          ? "payout"
+          : data.transferType === "goodwill"
+            ? "credit transfer"
+            : "refund transfer";
+      return {
+        subject: `Transfer of ${amountLabel} sent to your bank — Everything Beauty`,
+        html: renderEmailShell({
+          preheader: `Everything Beauty sent ${amountLabel} to ${data.bankName || "your bank"}.`,
+          heading: `${amountLabel} is on its way to your bank`,
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
+            <p style="margin:0 0 14px;">Our operations team just sent a ${escapeHtml(kindLabel)} of <strong>${escapeHtml(amountLabel)}</strong> directly to your bank account.</p>
+            ${renderDetailRows([
+              { label: "Amount", value: amountLabel },
+              { label: "Bank", value: data.bankName },
+              { label: "Account", value: data.maskedAccount },
+              { label: "Note", value: data.reason },
+              { label: "Reference", value: data.reference },
+            ])}
+            <p style="margin:12px 0 0;color:#5E586B;">Nigerian bank transfers typically arrive within minutes. Reply to this email if you need any assistance.</p>
+          `,
+          ctaLabel: "Open Everything Beauty",
+          ctaUrl: `${APP_URL}/dashboard`,
+        }),
+      };
+    }
+
     case "AGENT_VERIFIED":
       return {
         subject: "You're verified on Everything Beauty",
         html: renderEmailShell({
-          preheader: "Your specialist profile is now live and visible to clients.",
-          heading: "Welcome — your studio is live",
+          preheader: "Your beauty agent profile is now verified and open for bookings.",
+          heading: "Welcome — your studio is verified",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0 0 12px;">Your Everything Beauty specialist profile has been approved. Clients can now find you, browse your services, and book you directly.</p>
-            <p style="margin:0;color:#6E657A;">Tip: Specialists with at least three clear photos of their real work get booked much faster.</p>
+            <p style="margin:0 0 12px;">Your Everything Beauty agent profile has been approved. Customers can now find you, browse your services, and book you directly.</p>
+            <p style="margin:0;color:#6E657A;">Tip: Beauty Agents with at least three clear photos of their real work get booked much faster.</p>
           `,
           ctaLabel: "Open Studio Dashboard",
           ctaUrl: `${APP_URL}/agent/dashboard`,
         }),
       };
 
-    case "AGENT_REJECTED":
+    case "AGENT_REJECTED": {
+      const reasonText = typeof data.reason === "string" ? data.reason.trim() : "";
+      const reasonBlock = reasonText
+        ? `
+          <div style="margin:16px 0;padding:12px 14px;border-left:3px solid #D97706;background:#FFFBEB;border-radius:0 12px 12px 0;">
+            <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#92400E;">What needs to be updated</p>
+            <p style="margin:0;font-size:14px;color:#3B2F4A;white-space:pre-line;">${escapeHtml(reasonText)}</p>
+          </div>
+        `
+        : "";
+
       return {
-        subject: "A quick update on your specialist profile",
+        subject: "A quick update on your beauty agent verification",
         html: renderEmailShell({
-          preheader: "Please update a few profile details so we can verify your account.",
-          heading: "Your profile needs a quick update",
+          preheader: reasonText || "Please update a few profile details so we can verify your account.",
+          heading: "Your verification needs a quick update",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0 0 12px;">We checked your specialist profile and couldn't verify it just yet. Please make sure your full name, bio, location, and portfolio photos clearly show your work, then save your updates.</p>
-            <p style="margin:0;">If you're unsure what to fix, simply reply to this email and our team will help.</p>
+            <p style="margin:0 0 12px;">Our team reviewed your beauty agent profile and couldn't approve it just yet.</p>
+            ${reasonBlock || `<p style="margin:0 0 12px;">Please make sure your Government ID photo, live selfie, guarantor details, and portfolio photos are clear and accurate, then resubmit from your dashboard.</p>`}
+            <p style="margin:0;">Once you update those details, we will re-check your account right away. If anything is unclear, just reply to this email and we'll help.</p>
           `,
-          ctaLabel: "Update Your Profile",
+          ctaLabel: "Update Verification Details",
           ctaUrl: `${APP_URL}/agent/dashboard`,
         }),
       };
+    }
+
+    case "ADMIN_DIRECT_NOTE": {
+      const noteSubject =
+        typeof data.subject === "string" && data.subject.trim()
+          ? data.subject.trim()
+          : "A quick message about your beauty agent profile";
+      const noteMessage =
+        typeof data.message === "string" && data.message.trim()
+          ? data.message.trim()
+          : "Our team has a quick update regarding your Everything Beauty agent profile. Please open your dashboard to review.";
+
+      return {
+        subject: noteSubject,
+        html: renderEmailShell({
+          preheader: noteMessage.slice(0, 120),
+          heading: noteSubject,
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
+            <p style="margin:0 0 16px;white-space:pre-line;">${escapeHtml(noteMessage)}</p>
+            <p style="margin:0;color:#6E657A;">You can reply directly to this email if you have any questions, or open your studio dashboard below.</p>
+          `,
+          ctaLabel: "Open Studio Dashboard",
+          ctaUrl: `${APP_URL}/agent/dashboard`,
+        }),
+      };
+    }
 
     case "WELCOME_AGENT":
       return {
@@ -837,7 +952,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           heading: "Let's set up your studio",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
-            <p style="margin:0;">Glad to have you with us. Add your services, upload clear photos of your real work, and set your weekly hours so we can verify your profile and start sending clients your way.</p>
+            <p style="margin:0;">Glad to have you with us. Add your services, upload clear photos of your real work, and set your weekly hours so we can verify your profile and start sending customers your way.</p>
           `,
           ctaLabel: "Complete Studio Setup",
           ctaUrl: `${APP_URL}/agent/dashboard`,
@@ -852,9 +967,9 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           heading: "Beauty that comes to you",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
-            <p style="margin:0;">Your account is ready. Browse verified specialists near you, look through real portfolios, and book trusted professionals straight to your doorstep or at their studio.</p>
+            <p style="margin:0;">Your account is ready. Browse verified beauty agents near you, look through real portfolios, and book trusted beauty agents straight to your doorstep or at their studio.</p>
           `,
-          ctaLabel: "Explore Specialists",
+          ctaLabel: "Explore Beauty Agents",
           ctaUrl: `${APP_URL}/agents`,
         }),
       };
@@ -863,13 +978,13 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       const isAgent = data.role === "agent";
       return {
         subject: isAgent
-          ? "Finish your specialist profile to go live"
+          ? "Finish your beauty agent profile to start getting booked"
           : "Finish setting up your profile for faster bookings",
         html: renderEmailShell({
           preheader: isAgent
-            ? "Add your specialty, area, and photos so clients can book you."
+            ? "Add your specialty, area, and photos so customers can book you."
             : "Save your location and phone number so booking takes seconds.",
-          heading: isAgent ? "You're one step from going live" : "Finish setting up your profile",
+          heading: isAgent ? "You're one step from getting verified" : "Finish setting up your profile",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
             <p style="margin:0;">${isAgent
@@ -877,7 +992,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               : "Save your preferred area and phone number once so you never have to re-type them when booking."
             }</p>
           `,
-          ctaLabel: isAgent ? "Complete Specialist Profile" : "Finish Your Profile",
+          ctaLabel: isAgent ? "Complete Beauty Agent Profile" : "Finish Your Profile",
           ctaUrl: isAgent ? `${APP_URL}/agent/dashboard` : `${APP_URL}/customer/profile`,
         }),
       };
@@ -886,7 +1001,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
     case "SOCIAL_PROFILE_VIEW": {
       const viewerLabel = data.viewerLocation
         ? `Someone in ${data.viewerLocation}`
-        : "A potential client";
+        : "A potential customer";
       return {
         subject: `${viewerLabel} checked out your studio`,
         html: renderEmailShell({
@@ -931,9 +1046,9 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           mediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0 0 14px;">A client in <strong>${escapeHtml(locationText)}</strong> just liked ${serviceTitle ? `<strong>${escapeHtml(serviceTitle)}</strong>` : "your service"}.</p>
+            <p style="margin:0 0 14px;">A customer in <strong>${escapeHtml(locationText)}</strong> just liked ${serviceTitle ? `<strong>${escapeHtml(serviceTitle)}</strong>` : "your service"}.</p>
             <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
-              You are building real momentum — specialists who stay active and keep 3 to 5 hashtags on their listings turn likes into bookings fastest.
+              You are building real momentum — beauty agents who stay active and keep 3 to 5 hashtags on their listings turn likes into bookings fastest.
             </div>
             ${renderDetailRows([
             { label: "Service", value: serviceTitle },
@@ -973,6 +1088,87 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       };
     }
 
+    case "SOCIAL_ENGAGEMENT_DIGEST": {
+      const safeImg = sanitizeHttpUrl(data.serviceImage);
+      const serviceTitle = String(data.serviceName || "your service");
+      const primaryLoc = String(data.primaryLocation || "Lagos").trim();
+      const rawLocs = Array.isArray(data.locations)
+        ? data.locations.filter((l): l is string => typeof l === "string" && l.trim().length > 0)
+        : [primaryLoc];
+      const uniqueLocs = Array.from(new Set(rawLocs)).slice(0, 4);
+      const viewsN = Number(data.viewsCount || 0);
+      const likesN = Number(data.likesCount || 0);
+      const savesN = Number(data.savesCount || 0);
+
+      const statParts: string[] = [];
+      if (viewsN > 0) statParts.push(`${viewsN} ${viewsN === 1 ? "view" : "views"}`);
+      if (likesN > 0) statParts.push(`${likesN} ${likesN === 1 ? "like" : "likes"}`);
+      if (savesN > 0) statParts.push(`${savesN} ${savesN === 1 ? "save" : "saves"}`);
+      const summaryLine = statParts.length > 0 ? statParts.join(" · ") : "Fresh activity";
+
+      const leadSubject =
+        savesN > 0
+          ? `${savesN} ${savesN === 1 ? "person" : "people"} in ${primaryLoc} saved your ${serviceTitle}`
+          : likesN > 0
+            ? `Your ${serviceTitle} got liked in ${primaryLoc}`
+            : `People in ${primaryLoc} are checking out your ${serviceTitle}`;
+
+      const mediaHtml = safeImg
+        ? `
+          <tr>
+            <td style="padding:6px 0 18px;">
+              <img src="${escapeHtml(safeImg)}"
+                   alt="${escapeHtml(serviceTitle)}"
+                   width="560"
+                   style="display:block;width:100%;max-height:280px;object-fit:cover;border-radius:16px;border:0;" />
+            </td>
+          </tr>
+        `
+        : "";
+
+      const otherPosts = Array.isArray(data.otherPosts)
+        ? (data.otherPosts as Array<{ name?: string; views?: number; likes?: number; saves?: number }>).filter(
+            (p) => p && typeof p.name === "string"
+          )
+        : [];
+      const otherPostsHtml =
+        otherPosts.length > 0
+          ? `<div style="margin:16px 0 0;padding-top:14px;border-top:1px solid #EAE2F3;">
+               <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Also getting attention</div>
+               ${otherPosts
+                 .map((p) => {
+                   const bits: string[] = [];
+                   if (p.views) bits.push(`${p.views} views`);
+                   if (p.likes) bits.push(`${p.likes} likes`);
+                   if (p.saves) bits.push(`${p.saves} saves`);
+                   return `<p style="margin:0 0 6px;font-size:13px;color:#5E586B;"><strong style="color:#191421;">${escapeHtml(p.name || "")}</strong> — ${escapeHtml(bits.join(" · ") || "Active")}</p>`;
+                 })
+                 .join("")}
+             </div>`
+          : "";
+
+      return {
+        subject: leadSubject,
+        html: renderEmailShell({
+          preheader: `${summaryLine} from ${uniqueLocs.join(", ")} on Everything Beauty.`,
+          heading: `Customers in ${primaryLoc} are eyeing your work`,
+          mediaHtml,
+          bodyHtml: `
+            <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
+            <p style="margin:0 0 14px;">Your post <strong>${escapeHtml(serviceTitle)}</strong> picked up fresh interest from customers in <strong>${escapeHtml(uniqueLocs.join(" · "))}</strong>.</p>
+            <div style="border-left:3px solid #F59E0B;padding:6px 0 6px 16px;margin:10px 0 16px;">
+              <div style="font-size:15px;font-weight:700;color:#191421;">${escapeHtml(summaryLine)}</div>
+              <div style="font-size:13px;color:#5E586B;margin-top:2px;">Viewer locations: ${escapeHtml(uniqueLocs.join(", "))}</div>
+            </div>
+            <p style="margin:0;color:#4C4659;">Saves and views from nearby areas are the strongest sign that customers are comparing options to book. Sharing this link on WhatsApp status or keeping your hours open helps turn these views into paid bookings.</p>
+            ${otherPostsHtml}
+          `,
+          ctaLabel: "View Your Post Insights",
+          ctaUrl: `${APP_URL}/agent/dashboard?tab=insights`,
+        }),
+      };
+    }
+
     case "SOCIAL_SERVICE_MILESTONE": {
       const count = Number(data.count || 1);
       const metric =
@@ -1003,8 +1199,8 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
         metric === "saves"
           ? "People save posts they plan to come back and book — you are moving in the right direction."
           : metric === "likes"
-            ? "Clients love your work. Keeping your weekly hours fresh makes it easy for them to book you."
-            : "Clients nearby are discovering your work. Adding 3 to 5 hashtags or one fresh photo helps turn views into bookings.";
+            ? "Customers love your work. Keeping your weekly hours fresh makes it easy for them to book you."
+            : "Customers nearby are discovering your work. Adding 3 to 5 hashtags or one fresh photo helps turn views into bookings.";
 
       return {
         subject:
@@ -1015,7 +1211,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           preheader: `${serviceTitle} just reached ${count} ${metricLabel} on Everything Beauty.`,
           heading:
             metric === "saves"
-              ? `${count} ${metricLabel} — clients want to come back`
+              ? `${count} ${metricLabel} — customers want to come back`
               : `${count} ${metricLabel} and growing`,
           mediaHtml,
           bodyHtml: `
@@ -1078,7 +1274,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       return {
         subject: data.subject || "Fresh beauty picks this week — Everything Beauty",
         html: renderEmailShell({
-          preheader: data.preheader || data.message || "Verified specialists ready to come to you.",
+          preheader: data.preheader || data.message || "Verified beauty agents ready to come to you.",
           heading: data.heading || "Book your next session at home",
           mediaHtml,
           bodyHtml: data.bodyHtml || `

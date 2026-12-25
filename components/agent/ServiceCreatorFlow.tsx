@@ -234,11 +234,11 @@ const STEP_META: Record<CreatorStep, { title: string; subtitle: string }> = {
   },
   2: {
     title: 'Name & details',
-    subtitle: 'Use simple words clients actually search for',
+    subtitle: 'Use simple words customers actually search for',
   },
   3: {
     title: 'Price & time',
-    subtitle: 'Clear pricing helps clients book with confidence',
+    subtitle: 'Clear pricing helps customers book with confidence',
   },
   4: {
     title: 'Photos & publish',
@@ -512,7 +512,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
   const handleNext = () => {
     if (step === 1) {
       if (!category) {
-        showSnackbar('Tap a category first so clients can find your service.', 'error');
+        showSnackbar('Tap a category first so customers can find your service.', 'error');
         return;
       }
       goToStep(2);
@@ -525,7 +525,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
         return;
       }
       if (trimmedDescLen < 30) {
-        showSnackbar('Add a little more detail about what the client gets (at least 30 characters).', 'error');
+        showSnackbar('Add a little more detail about what the customer gets (at least 30 characters).', 'error');
         return;
       }
       goToStep(3);
@@ -755,11 +755,10 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
 
   return (
     <div
-      className={`flex flex-col ${
-        mode === 'modal'
-          ? 'h-full max-h-[92dvh] sm:max-h-[88vh]'
-          : 'min-h-[calc(100dvh-5rem)] max-w-2xl mx-auto'
-      }`}
+      className={`flex flex-col ${mode === 'modal'
+        ? 'h-full max-h-[92dvh] sm:max-h-[88vh]'
+        : 'min-h-[calc(100dvh-5rem)] max-w-2xl mx-auto'
+        }`}
     >
       {/* Top Progress Header — Ring starts at 30% */}
       <div className="shrink-0 px-5 sm:px-7 pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
@@ -779,7 +778,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                 </h2>
                 <p className="text-xs text-[#6E657A] dark:text-[#9892A8] truncate mt-0.5">
                   {publishDone
-                    ? 'Your new service is now live for clients'
+                    ? 'Your new service is now live for customers'
                     : headerMeta.subtitle}
                 </p>
               </motion.div>
@@ -881,7 +880,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     </span>
                   </h3>
                   <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] leading-relaxed">
-                    Clients around you can now see your work, message you directly, and book.
+                    Customers around you can now see your work, message you directly, and book.
                   </p>
                 </motion.div>
 
@@ -965,7 +964,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     are you offering?
                   </h3>
                   <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#9892A8] mt-1.5">
-                    Tap the category that fits best. Clients browse by these visual shelves first.
+                    Tap the category that fits best. Customers browse by these visual shelves first.
                   </p>
                 </div>
 
@@ -981,11 +980,10 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                         transition={{ type: 'spring', stiffness: 480, damping: 26 }}
                         onClick={() => setCategory(card.id)}
                         aria-pressed={isSelected}
-                        className={`group relative text-left overflow-hidden rounded-[1.5rem] cursor-pointer transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive ${
-                          card.wide
-                            ? 'col-span-2 h-[116px] sm:h-[130px]'
-                            : 'h-[118px] sm:h-[136px]'
-                        } ${card.lightBg} ${card.darkBg}`}
+                        className={`group relative text-left overflow-hidden rounded-[1.5rem] cursor-pointer transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive ${card.wide
+                          ? 'col-span-2 h-[116px] sm:h-[130px]'
+                          : 'h-[118px] sm:h-[136px]'
+                          } ${card.lightBg} ${card.darkBg}`}
                       >
                         {/* Shared-element morphing selection ring */}
                         {isSelected && (
@@ -1040,9 +1038,8 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                             y: isSelected ? -2 : 0,
                           }}
                           transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-                          className={`absolute w-auto object-contain object-bottom pointer-events-none select-none ${
-                            card.imageClass.includes('bottom-') ? '' : 'bottom-0'
-                          } ${card.imageClass.includes('max-w-') ? '' : 'max-w-[62%]'} ${card.imageClass}`}
+                          className={`absolute w-auto object-contain object-bottom pointer-events-none select-none ${card.imageClass.includes('bottom-') ? '' : 'bottom-0'
+                            } ${card.imageClass.includes('max-w-') ? '' : 'max-w-[62%]'} ${card.imageClass}`}
                         />
                       </motion.button>
                     );
@@ -1050,7 +1047,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                 </div>
 
                 <FriendlyAdvice>
-                  Post one clear look per service instead of bundling everything together — clients
+                  Post one clear look per service instead of bundling everything together — customers
                   book faster when they instantly recognize the exact style they want.
                 </FriendlyAdvice>
               </motion.div>
@@ -1086,7 +1083,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     htmlFor="creator-service-name"
                     className="block text-sm font-bold text-[#191521] dark:text-white"
                   >
-                    What should clients call this service? <span className="text-rose-500">*</span>
+                    What should customers call this service? <span className="text-rose-500">*</span>
                   </label>
                   <input
                     id="creator-service-name"
@@ -1113,11 +1110,10 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                             type="button"
                             whileTap={{ scale: 0.95 }}
                             onClick={() => setName(idea)}
-                            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                              isPicked
-                                ? 'bg-brand-interactive text-white'
-                                : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4E465C] dark:text-[#C5BED1] hover:bg-brand-interactive/10 hover:text-brand-interactive'
-                            }`}
+                            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${isPicked
+                              ? 'bg-brand-interactive text-white'
+                              : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4E465C] dark:text-[#C5BED1] hover:bg-brand-interactive/10 hover:text-brand-interactive'
+                              }`}
                           >
                             {idea}
                           </motion.button>
@@ -1134,18 +1130,17 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                       htmlFor="creator-service-desc"
                       className="text-sm font-bold text-[#191521] dark:text-white"
                     >
-                      Tell clients what they&apos;ll get{' '}
+                      Tell customers what they&apos;ll get{' '}
                       <span className="font-normal text-xs text-[#6E657A] dark:text-[#9892A8]">
                         (service description)
                       </span>{' '}
                       <span className="text-rose-500">*</span>
                     </label>
                     <span
-                      className={`text-xs font-bold tabular-nums transition-colors ${
-                        trimmedDescLen >= 30
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-amber-600 dark:text-amber-400'
-                      }`}
+                      className={`text-xs font-bold tabular-nums transition-colors ${trimmedDescLen >= 30
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                        }`}
                     >
                       {trimmedDescLen >= 30
                         ? 'Looks great'
@@ -1158,7 +1153,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     rows={4}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Explain what is included, if the client needs to provide anything (like hair or extensions), and add 2–3 hashtags so nearby clients find you..."
+                    placeholder="Explain what is included, if the customer needs to provide anything (like hair or extensions), and add 2–3 hashtags so nearby customers find you..."
                     className="w-full px-4 py-3.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-transparent focus:border-brand-interactive focus:bg-white dark:focus:bg-[#161616] text-sm text-[#191521] dark:text-white placeholder-[#9B94A6] outline-none resize-none leading-relaxed transition-all"
                   />
 
@@ -1169,9 +1164,8 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                         width: `${Math.min(100, (trimmedDescLen / 30) * 100)}%`,
                       }}
                       transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-                      className={`h-full rounded-full ${
-                        trimmedDescLen >= 30 ? 'bg-emerald-500' : 'bg-amber-400'
-                      }`}
+                      className={`h-full rounded-full ${trimmedDescLen >= 30 ? 'bg-emerald-500' : 'bg-amber-400'
+                        }`}
                     />
                   </div>
 
@@ -1190,11 +1184,10 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                             type="button"
                             whileTap={{ scale: 0.94 }}
                             onClick={() => handleAppendHashtag(tag)}
-                            className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                              used
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-amber-400/15 dark:bg-amber-400/12 text-amber-800 dark:text-amber-300 hover:bg-amber-400/25'
-                            }`}
+                            className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${used
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-400/15 dark:bg-amber-400/12 text-amber-800 dark:text-amber-300 hover:bg-amber-400/25'
+                              }`}
                           >
                             {used ? `Added ${tag}` : tag}
                           </motion.button>
@@ -1205,7 +1198,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
 
                   <FriendlyAdvice className="mt-2">
                     Adding 2–4 real hashtags helps our discovery feed place your work in front of
-                    clients searching for this exact look near you.
+                    customers searching for this exact look near you.
                   </FriendlyAdvice>
                 </div>
               </motion.div>
@@ -1247,7 +1240,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     />
                   </div>
                   <FriendlyAdvice>
-                    Clients book twice as fast when the full price is clear upfront. Your earnings
+                    Customers book twice as fast when the full price is clear upfront. Your earnings
                     unlock in your dashboard 2 hours after the appointment finishes.
                   </FriendlyAdvice>
                 </div>
@@ -1267,11 +1260,10 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                           type="button"
                           whileTap={{ scale: 0.94 }}
                           onClick={() => setDurationMins(opt.value)}
-                          className={`relative min-h-[42px] px-4 rounded-full text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
-                            active
-                              ? 'text-white'
-                              : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4E465C] dark:text-[#C5BED1] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]'
-                          }`}
+                          className={`relative min-h-[42px] px-4 rounded-full text-xs sm:text-sm font-bold cursor-pointer transition-colors ${active
+                            ? 'text-white'
+                            : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4E465C] dark:text-[#C5BED1] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]'
+                            }`}
                         >
                           {active && (
                             <motion.span
@@ -1297,7 +1289,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                       </span>
                     </span>
                     <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5">
-                      Small extras like sanitized tools or lashes help clients trust your price.
+                      Small extras like sanitized tools or lashes help customers trust your price.
                     </p>
                   </div>
 
@@ -1310,11 +1302,10 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                           type="button"
                           whileTap={{ scale: 0.95 }}
                           onClick={() => toggleFeature(item)}
-                          className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                            picked
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/35'
-                              : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4E465C] dark:text-[#C5BED1] hover:bg-black/[0.07]'
-                          }`}
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${picked
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/35'
+                            : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#4E465C] dark:text-[#C5BED1] hover:bg-black/[0.07]'
+                            }`}
                         >
                           {picked ? (
                             <Check className="w-3.5 h-3.5 stroke-[2.6]" />
@@ -1356,27 +1347,27 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                   {/* Display custom features that aren't in presets */}
                   {features.filter((f) => !activeCategoryMeta.presetInclusions.includes(f)).length >
                     0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {features
-                        .filter((f) => !activeCategoryMeta.presetInclusions.includes(f))
-                        .map((feat) => (
-                          <span
-                            key={feat}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-interactive/12 text-brand-interactive text-xs font-bold"
-                          >
-                            <span>{feat}</span>
-                            <button
-                              type="button"
-                              onClick={() => toggleFeature(feat)}
-                              aria-label={`Remove ${feat}`}
-                              className="hover:text-rose-500 cursor-pointer"
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {features
+                          .filter((f) => !activeCategoryMeta.presetInclusions.includes(f))
+                          .map((feat) => (
+                            <span
+                              key={feat}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-interactive/12 text-brand-interactive text-xs font-bold"
                             >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
-                    </div>
-                  )}
+                              <span>{feat}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleFeature(feat)}
+                                aria-label={`Remove ${feat}`}
+                                className="hover:text-rose-500 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                      </div>
+                    )}
                 </div>
               </motion.div>
             )}
@@ -1515,7 +1506,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                 {/* Live Client Preview Strip (no nested cards, crisp hairline separation) */}
                 <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
                   <span className="block text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0]">
-                    How clients will see this post
+                    How customers will see this post
                   </span>
                   <div className="flex items-center gap-3.5">
                     <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-brand-surface dark:bg-white/[0.06] shrink-0 flex items-center justify-center">
@@ -1566,7 +1557,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                   />
                   <span className="text-xs font-semibold text-[#191521] dark:text-white leading-snug">
                     I confirm these are real photos or videos of my own work — not AI-generated,
-                    stock, or taken from another specialist.
+                    stock, or taken from another beauty agent.
                   </span>
                 </label>
               </motion.div>
@@ -1577,62 +1568,61 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
 
       {/* Sticky Bottom Action Bar — Strictly Max 2 Buttons Per Row */}
       {!publishDone && (
-      <div className="shrink-0 px-5 sm:px-7 py-4 border-t border-black/[0.06] dark:border-white/[0.08] bg-brand-background/95 dark:bg-[#111111]/95 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          {step > 1 && (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              disabled={isPublishing}
-              onClick={() => goToStep((step - 1) as CreatorStep)}
-              className="min-h-[48px] px-5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-[#191521] dark:text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Go Back</span>
-            </motion.button>
-          )}
+        <div className="shrink-0 px-5 sm:px-7 py-4 border-t border-black/[0.06] dark:border-white/[0.08] bg-brand-background/95 dark:bg-[#111111]/95 backdrop-blur-md">
+          <div className="flex items-center gap-3">
+            {step > 1 && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                disabled={isPublishing}
+                onClick={() => goToStep((step - 1) as CreatorStep)}
+                className="min-h-[48px] px-5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-[#191521] dark:text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Go Back</span>
+              </motion.button>
+            )}
 
-          {step < 4 ? (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-              onClick={handleNext}
-              className="flex-1 min-h-[48px] px-6 rounded-full bg-brand-interactive hover:bg-brand-interactive/92 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
-            >
-              <span>Continue</span>
-              <ArrowRight className="w-4 h-4" />
-            </motion.button>
-          ) : (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-              disabled={isPublishing || isUploading || publishDone}
-              onClick={handlePublish}
-              className={`flex-1 min-h-[48px] px-6 rounded-full text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-75 cursor-pointer ${
-                publishDone
+            {step < 4 ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                onClick={handleNext}
+                className="flex-1 min-h-[48px] px-6 rounded-full bg-brand-interactive hover:bg-brand-interactive/92 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-4 h-4" />
+              </motion.button>
+            ) : (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                disabled={isPublishing || isUploading || publishDone}
+                onClick={handlePublish}
+                className={`flex-1 min-h-[48px] px-6 rounded-full text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-75 cursor-pointer ${publishDone
                   ? 'bg-emerald-600'
                   : 'bg-brand-interactive hover:bg-brand-interactive/92'
-              }`}
-            >
-              {publishDone ? (
-                <>
-                  <Check className="w-4 h-4 stroke-[3]" />
-                  <span>Published</span>
-                </>
-              ) : isPublishing ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Publishing...</span>
-                </>
-              ) : (
-                <span>Publish Service</span>
-              )}
-            </motion.button>
-          )}
+                  }`}
+              >
+                {publishDone ? (
+                  <>
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>Published</span>
+                  </>
+                ) : isPublishing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Publishing...</span>
+                  </>
+                ) : (
+                  <span>Publish Service</span>
+                )}
+              </motion.button>
+            )}
+          </div>
         </div>
-      </div>
       )}
 
       {/* Custom Confirmation Modal if closing with unsaved progress */}

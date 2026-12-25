@@ -19,6 +19,7 @@ import {
   UserCheck,
   Sun,
 } from 'lucide-react';
+import { ParallaxLayer } from '../components/motion/MotionPrimitives';
 
 const INITIAL_AUDIO_VOLUME = 0.15;
 
@@ -38,7 +39,7 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Discover',
     title: 'Find a look you love, with',
     accentWord: 'real work and upfront prices.',
-    body: 'Browse verified Lagos and Ibadan specialists by hair, makeup, wigs, nails, or barbing. Every listing shows real photos and videos of their actual work, how long it takes, and the exact Naira price before you tap a button.',
+    body: 'Browse verified Lagos and Ibadan beauty agents by hair, makeup, wigs, nails, or barbing. Every listing shows real photos and videos of their actual work, how long it takes, and the exact Naira price before you tap a button.',
     detail: 'No "DM for price" runaround. What you see is what you book.',
     screenId: 'browse',
   },
@@ -47,8 +48,8 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Schedule',
     title: 'Pick your slot and doorstep',
     accentWord: 'in under a minute.',
-    body: 'Choose your date, pick a safe daylight slot between 8:00 AM and 6:00 PM, and tag where your specialist is coming — home, gated estate, or hotel. Everything stays tidy in one place.',
-    detail: 'Your exact street address and phone stay private until your specialist accepts.',
+    body: 'Choose your date, pick a safe daylight slot between 8:00 AM and 6:00 PM, and tag where your beauty agent is coming — home, gated estate, or hotel. Everything stays tidy in one place.',
+    detail: 'Your exact street address and phone stay private until your beauty agent accepts.',
     screenId: 'schedule',
   },
   {
@@ -56,16 +57,16 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Escrow',
     title: 'Pay safely — your money stays',
     accentWord: 'held in third-party escrow.',
-    body: 'When you tap Book and pay via Paystack, your money does not go straight into a stranger’s pocket. It sits safely inside protected third-party escrow so both you and your specialist are covered from minute one.',
-    detail: 'If your specialist declines or cannot make it, your refund unlocks right away.',
+    body: 'When you tap Book and pay via Paystack, your money does not go straight into a stranger’s pocket. It sits safely inside protected third-party escrow so both you and your beauty agent are covered from minute one.',
+    detail: 'If your beauty agent declines or cannot make it, your refund unlocks right away.',
     screenId: 'escrow',
   },
   {
     num: '04',
     phase: 'Confirm & Arrive',
-    title: 'Your specialist accepts and',
+    title: 'Your beauty agent accepts and',
     accentWord: 'checks in at your door.',
-    body: 'The moment payment clears, your specialist receives a clear paid-booking alert showing their fee is held for them. Once they confirm, they head over and tap "I Have Arrived" at your doorstep so we know your visit has started.',
+    body: 'The moment payment clears, your beauty agent receives a clear paid-booking alert showing their fee is held for them. Once they confirm, they head over and tap "I Have Arrived" at your doorstep so we know your visit has started.',
     detail: 'No guessing if someone is actually on the way — every milestone is time-stamped.',
     screenId: 'arrival',
   },
@@ -74,7 +75,7 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'The Session',
     title: 'Sit back and get glammed',
     accentWord: 'with quiet peace of mind.',
-    body: 'Enjoy salon-grade beauty right where you feel most comfortable. In-app chat keeps communication clean, and our discreet 24/7 Safety SOS is always one tap away for both clients and specialists.',
+    body: 'Enjoy salon-grade beauty right where you feel most comfortable. In-app chat keeps communication clean, and our discreet 24/7 Safety SOS is always one tap away for both customers and beauty agents.',
     detail: 'Every live visit is monitored until safely closed.',
     screenId: 'glam',
   },
@@ -83,7 +84,7 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Complete',
     title: 'Love your look? Share your',
     accentWord: '4-digit completion code.',
-    body: 'Only after your hair, makeup, nails, or cut is finished and you are genuinely happy do you give your specialist your 4-digit code. Entering that code closes the session and starts their payout countdown from escrow.',
+    body: 'Only after your hair, makeup, nails, or cut is finished and you are genuinely happy do you give your beauty agent your 4-digit code. Entering that code closes the session and starts their payout countdown from escrow.',
     detail: 'Never share your code before your appointment is finished.',
     screenId: 'code',
   },
@@ -205,11 +206,10 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                   ].map((d) => (
                     <div
                       key={d.num}
-                      className={`py-2 rounded-xl text-[10px] ${
-                        d.active
-                          ? 'bg-brand-interactive text-white font-bold'
-                          : 'bg-black/[0.04] dark:bg-white/[0.05] text-[#6C757D] dark:text-[#A0A0A0]'
-                      }`}
+                      className={`py-2 rounded-xl text-[10px] ${d.active
+                        ? 'bg-brand-interactive text-white font-bold'
+                        : 'bg-black/[0.04] dark:bg-white/[0.05] text-[#6C757D] dark:text-[#A0A0A0]'
+                        }`}
                     >
                       <span className="block opacity-80">{d.day}</span>
                       <span className="text-xs font-bold">{d.num}</span>
@@ -281,7 +281,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                     Held safely by Paystack Escrow
                   </p>
                   <p className="text-[10px] text-[#6C757D] dark:text-[#A0A0A0] leading-relaxed">
-                    Your specialist never gets paid upfront. Funds release only when you share your 4-digit completion code.
+                    Your beauty agent never gets paid upfront. Funds release only when you share your 4-digit completion code.
                   </p>
                 </div>
 
@@ -297,14 +297,14 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                   <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
                     Live visit update
                   </p>
-                  <p className="text-sm font-bold leading-snug mt-0.5">Your specialist has arrived</p>
+                  <p className="text-sm font-bold leading-snug mt-0.5">Your beauty agent has arrived</p>
                 </div>
 
                 {/* Arrival image */}
                 <div className="relative rounded-2xl overflow-hidden aspect-[16/10] bg-black/5">
                   <img
                     src="/images/about-doorstep-arrival.jpg"
-                    alt="Specialist arriving at client doorstep"
+                    alt="Beauty Agent arriving at customer doorstep"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -319,11 +319,10 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                     <div key={row.label} className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                            row.current
-                              ? 'bg-emerald-500 text-white'
-                              : 'bg-brand-interactive/15 text-brand-interactive dark:text-brand-accent'
-                          }`}
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${row.current
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-brand-interactive/15 text-brand-interactive dark:text-brand-accent'
+                            }`}
                         >
                           <Check className="w-2.5 h-2.5 stroke-[3]" />
                         </span>
@@ -406,7 +405,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                     <Check className="w-3.5 h-3.5 stroke-[3]" /> Session closed smoothly
                   </p>
                   <p className="text-[10px] text-[#6C757D] dark:text-[#A0A0A0]">
-                    Escrow payout starts its 2-hour release window to your specialist.
+                    Escrow payout starts its 2-hour release window to your beauty agent.
                   </p>
                 </div>
               </div>
@@ -680,7 +679,7 @@ const HowItWorks: React.FC = () => {
                 Blind bank transfers and unverified DM bookings.
               </h2>
               <p className="text-sm sm:text-base text-[#5E566B] dark:text-[#A8A3B5] leading-relaxed">
-                Informal bookings hurt everyone. Clients lose deposits when stylists cancel, while serious professionals waste hours chasing flaky leads or walking into unverified addresses with no safety net.
+                Informal bookings hurt everyone. Customers lose deposits when stylists cancel, while serious beauty agents waste hours chasing flaky leads or walking into unverified addresses with no safety net.
               </p>
             </motion.div>
           </div>
@@ -700,7 +699,7 @@ const HowItWorks: React.FC = () => {
               One calm flow that protects both your money and your peace of mind.
             </h2>
             <p className="text-sm sm:text-base text-[#5E566B] dark:text-[#B0AABF] leading-relaxed">
-              Every specialist is checked with ID and a guarantor, every Naira is held safely in third-party escrow until the work is done, and every visit is tracked from arrival to your 4-digit sign-off code.
+              Every beauty agent is checked with ID and a guarantor, every Naira is held safely in third-party escrow until the work is done, and every visit is tracked from arrival to your 4-digit sign-off code.
             </p>
           </motion.div>
         </div>
@@ -768,9 +767,8 @@ const HowItWorks: React.FC = () => {
                   {/* Delicate Horizontal Branch Line on Desktop Only */}
                   <div
                     aria-hidden="true"
-                    className={`hidden lg:block absolute top-1/2 -translate-y-1/2 h-px w-8 bg-black/[0.12] dark:bg-white/[0.14] ${
-                      isReversedOnDesktop ? 'left-[calc(50%+16px)]' : 'right-[calc(50%+16px)]'
-                    }`}
+                    className={`hidden lg:block absolute top-1/2 -translate-y-1/2 h-px w-8 bg-black/[0.12] dark:bg-white/[0.14] ${isReversedOnDesktop ? 'left-[calc(50%+16px)]' : 'right-[calc(50%+16px)]'
+                      }`}
                   />
 
                   {/* Story Column */}
@@ -779,9 +777,8 @@ const HowItWorks: React.FC = () => {
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.3 }}
                     transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                    className={`space-y-4 mb-10 lg:mb-0 ${
-                      isReversedOnDesktop ? 'lg:order-2 lg:pl-6' : 'lg:order-1 lg:pr-6'
-                    }`}
+                    className={`space-y-4 mb-10 lg:mb-0 ${isReversedOnDesktop ? 'lg:order-2 lg:pl-6' : 'lg:order-1 lg:pr-6'
+                      }`}
                   >
                     <div className="flex items-baseline gap-3">
                       <span className="font-display-tall text-4xl sm:text-5xl font-medium text-brand-interactive/35 dark:text-brand-accent/40 leading-none select-none">
@@ -808,7 +805,7 @@ const HowItWorks: React.FC = () => {
                     </p>
                   </motion.div>
 
-                  {/* iPhone Mockup Column */}
+                  {/* iPhone Mockup Column with subtle depth parallax */}
                   <motion.div
                     initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 28, scale: 0.96 }}
                     whileInView={{ opacity: 1, y: 0, scale: 1 }}
@@ -816,7 +813,9 @@ const HowItWorks: React.FC = () => {
                     transition={{ type: 'spring', stiffness: 220, damping: 26 }}
                     className={isReversedOnDesktop ? 'lg:order-1 lg:pr-6' : 'lg:order-2 lg:pl-6'}
                   >
-                    <IPhoneShowcaseFrame screenId={step.screenId} />
+                    <ParallaxLayer distance={14}>
+                      <IPhoneShowcaseFrame screenId={step.screenId} />
+                    </ParallaxLayer>
                   </motion.div>
                 </div>
               );
@@ -836,14 +835,14 @@ const HowItWorks: React.FC = () => {
               <ShieldCheck className="w-5 h-5 text-brand-interactive dark:text-brand-accent" />
               <h3 className="text-base font-bold">Automatic refund if declined</h3>
               <p className="text-sm text-[#5E566B] dark:text-[#A8A3B5] leading-relaxed">
-                If a specialist cannot honour your booking, your funds unlock right back to you with our operations team notified immediately.
+                If a beauty agent cannot honour your booking, your funds unlock right back to you with our operations team notified immediately.
               </p>
             </div>
             <div className="space-y-2.5">
               <UserCheck className="w-5 h-5 text-amber-500" />
               <h3 className="text-base font-bold">ID & guarantor verified</h3>
               <p className="text-sm text-[#5E566B] dark:text-[#A8A3B5] leading-relaxed">
-                Every verified specialist in Lagos and Ibadan completes government ID, live selfie, and guarantor review before appearing in the app.
+                Every verified beauty agent in Lagos and Ibadan completes government ID, live selfie, and guarantor review before appearing in the app.
               </p>
             </div>
             <div className="space-y-2.5">
@@ -877,7 +876,7 @@ const HowItWorks: React.FC = () => {
             to="/services?all=true"
             className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-brand-interactive text-white font-bold text-base shadow-lg shadow-brand-interactive/25 hover:bg-brand-interactive/90 active:scale-95 transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap"
           >
-            <span>Book a Professional</span>
+            <span>Book a Beauty Agent</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
 
@@ -885,7 +884,7 @@ const HowItWorks: React.FC = () => {
             to="/agents"
             className="w-full sm:w-auto px-7 py-4 rounded-2xl border border-black/12 dark:border-white/15 text-[#1A1A1A] dark:text-white font-bold text-base hover:border-brand-interactive active:scale-95 transition-all inline-flex items-center justify-center whitespace-nowrap"
           >
-            Meet Verified Specialists
+            Meet Verified Beauty Agents
           </Link>
         </div>
       </section>

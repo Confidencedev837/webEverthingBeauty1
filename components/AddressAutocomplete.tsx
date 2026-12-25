@@ -79,7 +79,7 @@ const INPUT_CLASS =
   "w-full px-4 py-3.5 rounded-2xl border border-[#E9ECEF] dark:border-white/10 bg-white dark:bg-white/5 text-[#1A1A1A] dark:text-white text-sm font-medium outline-none focus:border-[#6C35A6] focus:ring-4 focus:ring-[#6C35A6]/10 transition-all placeholder-[#9CA3AF]";
 
 const ERROR_MSG =
-  "Please provide a complete address including a street name and area so your specialist can locate you.";
+  "Please provide a complete address including a street name and area so your beauty agent can locate you.";
 
 // ─── Plain-text fallback ───────────────────────────────────────────────────────
 
@@ -150,6 +150,7 @@ function GoogleAutocomplete({
 
   // Load script once
   useEffect(() => {
+    if (!apiKey) return;
     loadGoogleMapsScript(apiKey).then(() => setReady(true));
   }, [apiKey]);
 

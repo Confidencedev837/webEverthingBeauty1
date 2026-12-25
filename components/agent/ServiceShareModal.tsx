@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import React, { useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { X, Copy, Check, Play } from 'lucide-react';
 import { Service } from '../../types';
 import { buildPublicShareUrl } from '../../constants';
 import { isVideoUrl } from '../../services/supabaseService';
+import OriginMorphModal from '../motion/OriginMorphModal';
 
 interface ServiceShareModalProps {
   service: Partial<Service> | null;
@@ -33,19 +34,25 @@ const ServiceShareModal: React.FC<ServiceShareModalProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const prefersReducedMotion = useReducedMotion();
 
-  const serviceId = service?.id || '';
-  const serviceKey = service?.slug || serviceId;
+  const lastServiceRef = useRef<Partial<Service> | null>(service);
+  if (service) {
+    lastServiceRef.current = service;
+  }
+  const activeService = service || lastServiceRef.current;
+
+  const serviceId = activeService?.id || '';
+  const serviceKey = activeService?.slug || serviceId;
   const shareUrl = buildPublicShareUrl(`/services/${serviceKey}`);
-  const serviceTitle = service?.name || 'Beauty Service';
-  const priceStr = service?.price ? `₦${Number(service.price).toLocaleString()}` : '';
-  const specialistPart = service?.agentName ? ` by ${service.agentName}` : '';
+  const serviceTitle = activeService?.name || 'Beauty Service';
+  const priceStr = activeService?.price ? `₦${Number(activeService.price).toLocaleString()}` : '';
+  const specialistPart = activeService?.agentName ? ` by ${activeService.agentName}` : '';
   const pricePart = priceStr ? ` (${priceStr})` : '';
   const shareText = `Take a look at ${serviceTitle}${specialistPart}${pricePart} on Everything Beauty: ${shareUrl}`;
 
   const previewUrl =
-    service?.image ||
-    service?.gallery?.[0]?.thumbnail ||
-    service?.gallery?.[0]?.url ||
+    activeService?.image ||
+    activeService?.gallery?.[0]?.thumbnail ||
+    activeService?.gallery?.[0]?.url ||
     '';
   const previewIsVideo = isVideoUrl(previewUrl);
 
@@ -85,43 +92,19 @@ const ServiceShareModal: React.FC<ServiceShareModalProps> = ({
   };
 
   return (
-    <AnimatePresence>
-      {isOpen && service && (
-        <div
-          className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Share ${serviceTitle}`}
-        >
-          {/* Soft backdrop fade */}
-          <motion.div
-            key="share-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
-          />
-
-          {/* Compact iOS-style Spring Bottom Sheet (slides up smoothly on phone, gentle spring on desktop) */}
-          <motion.div
-            key="share-sheet"
-            initial={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { y: '100%', opacity: 0.65, scale: 0.98 }
-            }
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { y: '100%', opacity: 0, scale: 0.98 }
-            }
-            transition={SPRING_SHEET}
-            data-lenis-prevent
-            className="relative z-10 w-full sm:max-w-sm bg-white dark:bg-[#141414] rounded-t-[2rem] sm:rounded-[2rem] overflow-hidden shadow-2xl border-t sm:border border-[#EFEAF6] dark:border-white/10"
-          >
+    <OriginMorphModal
+      isOpen={Boolean(isOpen && service)}
+      onClose={onClose}
+      placement="bottom-sheet"
+      estimatedWidth={384}
+      estimatedHeight={430}
+      targetRadius={32}
+      zIndexClass="z-[120]"
+      enableSwipeDown
+      ariaLabel={`Share ${serviceTitle}`}
+      surfaceClassName="w-full sm:max-w-sm bg-white dark:bg-[#141414] rounded-t-[2rem] sm:rounded-[2rem] overflow-hidden shadow-2xl border-t sm:border border-[#EFEAF6] dark:border-white/10"
+    >
+      <div data-lenis-prevent>
             {/* Bright Full-Bleed Service Media Preview */}
             <div className="relative h-44 sm:h-48 w-full bg-[#F5F1FA] dark:bg-[#1E1E1E] overflow-hidden">
               {previewUrl && !imgFailed ? (
@@ -147,7 +130,7 @@ const ServiceShareModal: React.FC<ServiceShareModalProps> = ({
                 )
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-sm font-semibold text-brand-interactive/60">
-                  {service.category || 'Your Service'}
+                  {activeService?.category || 'Your Service'}
                 </div>
               )}
 
@@ -174,7 +157,7 @@ const ServiceShareModal: React.FC<ServiceShareModalProps> = ({
             <div className="px-5 pt-4 pb-6 space-y-4">
               <div>
                 <p className="text-xs font-semibold text-[#6E657A] dark:text-[#9892A8]">
-                  {[service.category, priceStr].filter(Boolean).join(' · ')}
+                  {[activeService?.category, priceStr].filter(Boolean).join(' · ')}
                 </p>
                 <h3 className="text-lg font-bold tracking-tight text-[#191521] dark:text-white leading-snug line-clamp-2 mt-0.5">
                   {serviceTitle}
@@ -252,10 +235,8 @@ const ServiceShareModal: React.FC<ServiceShareModalProps> = ({
                 </motion.button>
               </div>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+      </div>
+    </OriginMorphModal>
   );
 };
 

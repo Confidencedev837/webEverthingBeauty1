@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import OriginMorphModal from './motion/OriginMorphModal';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -123,10 +124,10 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
       const customerName =
         target.customerName ||
         b?.customerName ||
-        (currentUserRole === 'CUSTOMER' ? currentUserName : 'Client');
+        (currentUserRole === 'CUSTOMER' ? currentUserName : 'Customer');
       const customerAvatar = target.customerAvatar || b?.customerAvatar || '';
       const agentId = target.agentId || b?.agentId || '';
-      const agentName = target.agentName || b?.agentName || 'Specialist';
+      const agentName = target.agentName || b?.agentName || 'Beauty Agent';
       const agentAvatar = target.agentAvatar || b?.agentAvatar || '';
 
       return {
@@ -469,372 +470,359 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     await dispatchMessageItem({ ...found, failed: false });
   };
 
+  const lastContextRef = useRef<typeof resolvedContext>(resolvedContext);
+  if (resolvedContext) {
+    lastContextRef.current = resolvedContext;
+  }
+  const activeContext = resolvedContext || lastContextRef.current;
+
   const isAdminAudit = readOnly || currentUserRole === 'ADMIN';
-  const counterpartName = resolvedContext
+  const counterpartName = activeContext
     ? isAdminAudit
-      ? `${resolvedContext.customerName} & ${resolvedContext.agentName}`
+      ? `${activeContext.customerName} & ${activeContext.agentName}`
       : currentUserRole === 'AGENT'
-        ? resolvedContext.customerName
-        : resolvedContext.agentName
+        ? activeContext.customerName
+        : activeContext.agentName
     : 'Messages';
-  const counterpartAvatar = resolvedContext
+  const counterpartAvatar = activeContext
     ? currentUserRole === 'AGENT'
-      ? resolvedContext.customerAvatar
-      : resolvedContext.agentAvatar
+      ? activeContext.customerAvatar
+      : activeContext.agentAvatar
     : '';
 
-  const isPreBookingInquiry = Boolean(resolvedContext && !resolvedContext.bookingId);
+  const isPreBookingInquiry = Boolean(activeContext && !activeContext.bookingId);
   const showOffPlatformHint = containsOffPlatformPaymentHint(inputText);
 
   return (
-    <AnimatePresence>
-      {isOpen && resolvedContext && (
-        <div
-          key="whatsapp-chat-drawer"
-          className="fixed inset-0 z-[80] flex justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Chat with ${counterpartName}`}
-        >
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
-          />
+    <OriginMorphModal
+      isOpen={Boolean(isOpen && resolvedContext)}
+      onClose={onClose}
+      placement="right-drawer"
+      estimatedWidth={460}
+      estimatedHeight={760}
+      targetRadius={0}
+      zIndexClass="z-[80]"
+      ariaLabel={`Chat with ${counterpartName}`}
+      surfaceClassName="w-full sm:max-w-md md:max-w-[460px] h-[100dvh] sm:h-full bg-[#EFEAE2] dark:bg-[#0B141A] sm:border-l border-black/10 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden"
+    >
+      {activeContext && (
+        <>
+          {/* 1. WhatsApp-Style Top Header */}
+          <header className="px-3 sm:px-4 py-2.5 sm:py-3 bg-white dark:bg-[#202C33] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(8);
+                  onClose();
+                }}
+                aria-label="Back"
+                className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#3B4A54] dark:text-[#D1D7DB] flex items-center justify-center shrink-0 transition-colors active:scale-90 cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
 
-          {/* Responsive WhatsApp-style Panel (Full-screen on phone, sleek side pane on desktop) */}
-          <motion.aside
-            initial={prefersReducedMotion ? { opacity: 1 } : { x: '100%' }}
-            animate={{ x: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { x: '100%' }}
-            transition={{ type: 'spring', stiffness: 400, damping: 34 }}
-            className="relative w-full sm:max-w-md md:max-w-[460px] h-[100dvh] sm:h-full bg-[#EFEAE2] dark:bg-[#0B141A] sm:border-l border-black/10 dark:border-white/10 shadow-2xl flex flex-col z-10 overflow-hidden"
-          >
-            {/* 1. WhatsApp-Style Top Header */}
-            <header className="px-3 sm:px-4 py-2.5 sm:py-3 bg-white dark:bg-[#202C33] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <button
-                  type="button"
+              {/* Strictly circular avatar */}
+              <div className="relative w-10 h-10 rounded-full aspect-square shrink-0">
+                {counterpartAvatar ? (
+                  <img
+                    src={counterpartAvatar}
+                    alt={counterpartName}
+                    className="w-full h-full rounded-full aspect-square object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full rounded-full aspect-square bg-brand-interactive text-white font-bold text-sm flex items-center justify-center">
+                    {counterpartName ? counterpartName.charAt(0).toUpperCase() : 'S'}
+                  </div>
+                )}
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202C33]"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <h3 className="font-bold text-[15px] sm:text-base text-[#111B21] dark:text-[#E9EDEF] leading-tight truncate">
+                  {counterpartName}
+                </h3>
+                <p className="text-[11.5px] text-[#667781] dark:text-[#8696A0] truncate mt-0.5">
+                  {activeContext.serviceName
+                    ? activeContext.serviceName
+                    : activeContext.bookingId
+                      ? formatHumanDateTime(activeContext.date, activeContext.time)
+                      : 'Verified beauty agent'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(8);
+                  void loadMessages(false);
+                }}
+                title="Refresh messages"
+                aria-label="Refresh messages"
+                className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#AEBAC1] flex items-center justify-center transition-colors active:scale-90 cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close chat"
+                className="hidden sm:flex w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#AEBAC1] items-center justify-center transition-colors active:scale-90 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </header>
+
+          {/* 2. Subtle Context Strip (Appointment Date OR Quick Book Action) */}
+          {activeContext.bookingId ? (
+            <div className="px-4 py-2 bg-white/80 dark:bg-[#182229]/90 backdrop-blur-sm border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs text-[#54656F] dark:text-[#AEBAC1] shrink-0">
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                <span className="truncate">
+                  {formatHumanDateTime(activeContext.date, activeContext.time)}
+                </span>
+              </span>
+              {typeof activeContext.price === 'number' && activeContext.price > 0 && (
+                <span className="font-bold text-[#111B21] dark:text-white tabular-nums shrink-0 ml-2">
+                  ₦{activeContext.price.toLocaleString()}
+                </span>
+              )}
+            </div>
+          ) : (
+            currentUserRole === 'CUSTOMER' &&
+            activeContext.serviceId && (
+              <div className="px-4 py-2 bg-white/85 dark:bg-[#182229]/95 backdrop-blur-sm border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#111B21] dark:text-white truncate">
+                    {activeContext.serviceName || 'Ready to book?'}
+                  </p>
+                  {typeof activeContext.price === 'number' && activeContext.price > 0 && (
+                    <p className="text-[11px] text-[#667781] dark:text-[#8696A0] tabular-nums">
+                      From ₦{activeContext.price.toLocaleString()}
+                    </p>
+                  )}
+                </div>
+                <Link
+                  to={`/book/${activeContext.serviceId}`}
                   onClick={() => {
-                    triggerHaptic(8);
+                    triggerHaptic(10);
                     onClose();
                   }}
-                  aria-label="Back"
-                  className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#3B4A54] dark:text-[#D1D7DB] flex items-center justify-center shrink-0 transition-colors active:scale-90 cursor-pointer"
+                  className="shrink-0 min-h-[36px] px-4 py-1.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center gap-1 transition-all active:scale-95"
                 >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-
-                {/* Strictly circular avatar */}
-                <div className="relative w-10 h-10 rounded-full aspect-square shrink-0">
-                  {counterpartAvatar ? (
-                    <img
-                      src={counterpartAvatar}
-                      alt={counterpartName}
-                      className="w-full h-full rounded-full aspect-square object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full rounded-full aspect-square bg-brand-interactive text-white font-bold text-sm flex items-center justify-center">
-                      {counterpartName ? counterpartName.charAt(0).toUpperCase() : 'S'}
-                    </div>
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202C33]"
-                  />
-                </div>
-
-                <div className="min-w-0">
-                  <h3 className="font-bold text-[15px] sm:text-base text-[#111B21] dark:text-[#E9EDEF] leading-tight truncate">
-                    {counterpartName}
-                  </h3>
-                  <p className="text-[11.5px] text-[#667781] dark:text-[#8696A0] truncate mt-0.5">
-                    {resolvedContext.serviceName
-                      ? resolvedContext.serviceName
-                      : resolvedContext.bookingId
-                        ? formatHumanDateTime(resolvedContext.date, resolvedContext.time)
-                        : 'Verified specialist'}
-                  </p>
-                </div>
+                  <span>Book Now</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
               </div>
+            )
+          )}
 
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(8);
-                    void loadMessages(false);
-                  }}
-                  title="Refresh messages"
-                  aria-label="Refresh messages"
-                  className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#AEBAC1] flex items-center justify-center transition-colors active:scale-90 cursor-pointer"
-                >
-                  <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close chat"
-                  className="hidden sm:flex w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656F] dark:text-[#AEBAC1] items-center justify-center transition-colors active:scale-90 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+          {/* 3. WhatsApp-Style Messages Stream */}
+          <div
+            data-lenis-prevent
+            className="flex-1 px-3 sm:px-4 py-4 overflow-y-auto overscroll-contain space-y-1.5 relative"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(108, 53, 166, 0.05) 1px, transparent 1px)',
+              backgroundSize: '20px 20px',
+            }}
+          >
+            {loading && combinedMessages.length === 0 ? (
+              <div className="h-full flex items-center justify-center">
+                <div className="w-7 h-7 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
               </div>
-            </header>
+            ) : combinedMessages.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-5">
+                <div className="w-12 h-12 rounded-full aspect-square bg-white dark:bg-[#202C33] text-brand-interactive shadow-sm flex items-center justify-center mb-3">
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <h4 className="font-bold text-[15px] text-[#111B21] dark:text-[#E9EDEF] mb-1">
+                  {isPreBookingInquiry
+                    ? `Say hello to ${activeContext.agentName}`
+                    : `Message ${counterpartName}`}
+                </h4>
+                <p className="text-xs text-[#667781] dark:text-[#8696A0] max-w-xs leading-relaxed">
+                  {isPreBookingInquiry
+                    ? 'Ask about styling details, hair or product prep, or open time slots before you book.'
+                    : 'Share arrival notes, gate access codes, or styling preferences directly here.'}
+                </p>
 
-            {/* 2. Subtle Context Strip (Appointment Date OR Quick Book Action) */}
-            {resolvedContext.bookingId ? (
-              <div className="px-4 py-2 bg-white/80 dark:bg-[#182229]/90 backdrop-blur-sm border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-xs text-[#54656F] dark:text-[#AEBAC1] shrink-0">
-                <span className="inline-flex items-center gap-1.5 truncate">
-                  <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                  <span className="truncate">
-                    {formatHumanDateTime(resolvedContext.date, resolvedContext.time)}
-                  </span>
-                </span>
-                {typeof resolvedContext.price === 'number' && resolvedContext.price > 0 && (
-                  <span className="font-bold text-[#111B21] dark:text-white tabular-nums shrink-0 ml-2">
-                    ₦{resolvedContext.price.toLocaleString()}
-                  </span>
+                {isPreBookingInquiry && currentUserRole === 'CUSTOMER' && !isAdminAudit && (
+                  <div className="mt-5 w-full max-w-xs space-y-2">
+                    {PRE_BOOKING_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => void handleSendText(prompt)}
+                        className="w-full text-left px-4 py-2.5 rounded-full bg-white dark:bg-[#202C33] hover:bg-brand-interactive/10 text-xs font-medium text-[#111B21] dark:text-[#E9EDEF] shadow-sm transition-all active:scale-[0.98] cursor-pointer"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             ) : (
-              currentUserRole === 'CUSTOMER' &&
-              resolvedContext.serviceId && (
-                <div className="px-4 py-2 bg-white/85 dark:bg-[#182229]/95 backdrop-blur-sm border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#111B21] dark:text-white truncate">
-                      {resolvedContext.serviceName || 'Ready to book?'}
-                    </p>
-                    {typeof resolvedContext.price === 'number' && resolvedContext.price > 0 && (
-                      <p className="text-[11px] text-[#667781] dark:text-[#8696A0] tabular-nums">
-                        From ₦{resolvedContext.price.toLocaleString()}
-                      </p>
-                    )}
+              combinedMessages.map((msg, idx) => {
+                const currentDayLabel = formatChatDayDivider(msg.createdAt);
+                const prevDayLabel =
+                  idx > 0 ? formatChatDayDivider(combinedMessages[idx - 1].createdAt) : '';
+                const showDayDivider = currentDayLabel && currentDayLabel !== prevDayLabel;
+
+                const dayPill = showDayDivider ? (
+                  <div className="flex justify-center my-3">
+                    <span className="px-3 py-1 rounded-full bg-white/90 dark:bg-[#182229] text-[11px] font-semibold text-[#54656F] dark:text-[#8696A0] shadow-sm">
+                      {currentDayLabel}
+                    </span>
                   </div>
-                  <Link
-                    to={`/book/${resolvedContext.serviceId}`}
-                    onClick={() => {
-                      triggerHaptic(10);
-                      onClose();
-                    }}
-                    className="shrink-0 min-h-[36px] px-4 py-1.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs font-semibold inline-flex items-center gap-1 transition-all active:scale-95"
-                  >
-                    <span>Book Now</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </Link>
-                </div>
-              )
-            )}
+                ) : null;
 
-            {/* 3. WhatsApp-Style Messages Stream */}
-            <div
-              data-lenis-prevent
-              className="flex-1 px-3 sm:px-4 py-4 overflow-y-auto overscroll-contain space-y-1.5 relative"
-              style={{
-                backgroundImage:
-                  'radial-gradient(rgba(108, 53, 166, 0.05) 1px, transparent 1px)',
-                backgroundSize: '20px 20px',
-              }}
-            >
-              {loading && combinedMessages.length === 0 ? (
-                <div className="h-full flex items-center justify-center">
-                  <div className="w-7 h-7 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
-                </div>
-              ) : combinedMessages.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center p-5">
-                  <div className="w-12 h-12 rounded-full aspect-square bg-white dark:bg-[#202C33] text-brand-interactive shadow-sm flex items-center justify-center mb-3">
-                    <MessageCircle className="w-5 h-5" />
-                  </div>
-                  <h4 className="font-bold text-[15px] text-[#111B21] dark:text-[#E9EDEF] mb-1">
-                    {isPreBookingInquiry
-                      ? `Say hello to ${resolvedContext.agentName}`
-                      : `Message ${counterpartName}`}
-                  </h4>
-                  <p className="text-xs text-[#667781] dark:text-[#8696A0] max-w-xs leading-relaxed">
-                    {isPreBookingInquiry
-                      ? 'Ask about styling details, hair or product prep, or open time slots before you book.'
-                      : 'Share arrival notes, gate access codes, or styling preferences directly here.'}
-                  </p>
-
-                  {isPreBookingInquiry && currentUserRole === 'CUSTOMER' && !isAdminAudit && (
-                    <div className="mt-5 w-full max-w-xs space-y-2">
-                      {PRE_BOOKING_PROMPTS.map((prompt) => (
-                        <button
-                          key={prompt}
-                          type="button"
-                          onClick={() => void handleSendText(prompt)}
-                          className="w-full text-left px-4 py-2.5 rounded-full bg-white dark:bg-[#202C33] hover:bg-brand-interactive/10 text-xs font-medium text-[#111B21] dark:text-[#E9EDEF] shadow-sm transition-all active:scale-[0.98] cursor-pointer"
-                        >
-                          {prompt}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                combinedMessages.map((msg, idx) => {
-                  const currentDayLabel = formatChatDayDivider(msg.createdAt);
-                  const prevDayLabel =
-                    idx > 0 ? formatChatDayDivider(combinedMessages[idx - 1].createdAt) : '';
-                  const showDayDivider = currentDayLabel && currentDayLabel !== prevDayLabel;
-
-                  const dayPill = showDayDivider ? (
-                    <div className="flex justify-center my-3">
-                      <span className="px-3 py-1 rounded-full bg-white/90 dark:bg-[#182229] text-[11px] font-semibold text-[#54656F] dark:text-[#8696A0] shadow-sm">
-                        {currentDayLabel}
-                      </span>
-                    </div>
-                  ) : null;
-
-                  if (msg.messageType === 'system') {
-                    return (
-                      <React.Fragment key={msg.id}>
-                        {dayPill}
-                        <div className="flex justify-center my-2">
-                          <div className="max-w-[88%] px-3.5 py-1.5 rounded-xl bg-white/90 dark:bg-[#182229] text-[11.5px] font-medium text-[#54656F] dark:text-[#AEBAC1] text-center shadow-sm leading-relaxed">
-                            {msg.message}
-                          </div>
-                        </div>
-                      </React.Fragment>
-                    );
-                  }
-
-                  const isMe = !isAdminAudit && msg.senderId === currentUserId;
-                  const prevMsg = idx > 0 ? combinedMessages[idx - 1] : null;
-                  const sameSenderAsPrev =
-                    Boolean(prevMsg) &&
-                    prevMsg?.messageType !== 'system' &&
-                    prevMsg?.senderId === msg.senderId &&
-                    !showDayDivider;
-
-                  const formattedTime = new Date(msg.createdAt).toLocaleTimeString([], {
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  });
-                  const isFailed = msg.deliveryState === 'failed';
-                  const isSending = msg.deliveryState === 'sending';
-
+                if (msg.messageType === 'system') {
                   return (
                     <React.Fragment key={msg.id}>
                       {dayPill}
-                      <motion.div
-                        initial={
-                          prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.98 }
-                        }
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                        className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} ${
-                          sameSenderAsPrev ? 'mt-0.5' : 'mt-2.5'
-                        }`}
-                      >
-                        <div
-                          className={`relative max-w-[82%] sm:max-w-[78%] px-3.5 pt-2 pb-2 text-[13.5px] sm:text-sm leading-relaxed break-words shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] ${
-                            isFailed
-                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-100 rounded-2xl rounded-tr-sm'
-                              : isMe
-                                ? `bg-[#EAE0FA] dark:bg-[#4B2675] text-[#111B21] dark:text-white rounded-2xl ${
-                                    sameSenderAsPrev ? '' : 'rounded-tr-sm'
-                                  }`
-                                : `bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl ${
-                                    sameSenderAsPrev ? '' : 'rounded-tl-sm'
-                                  }`
-                          }`}
-                        >
-                          {isAdminAudit && !sameSenderAsPrev && (
-                            <span className="block text-[10.5px] font-bold text-brand-interactive dark:text-brand-accent mb-0.5">
-                              {msg.senderName || msg.senderRole} ({msg.senderRole})
-                            </span>
-                          )}
-
-                          <span>{msg.message}</span>
-
-                          {/* WhatsApp-style inline timestamp + read ticks */}
-                          <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 translate-y-0.5 text-[10px] leading-none select-none text-[#667781] dark:text-white/60">
-                            <span className="tabular-nums">{formattedTime}</span>
-                            {isMe &&
-                              (isFailed ? (
-                                <AlertCircle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
-                              ) : isSending ? (
-                                <Clock className="w-3 h-3 opacity-70" />
-                              ) : msg.readAt ? (
-                                <CheckCheck className="w-3.5 h-3.5 text-[#34B7F1] dark:text-[#53BDEB]" />
-                              ) : (
-                                <Check className="w-3.5 h-3.5 opacity-75" />
-                              ))}
-                          </span>
+                      <div className="flex justify-center my-2">
+                        <div className="max-w-[88%] px-3.5 py-1.5 rounded-xl bg-white/90 dark:bg-[#182229] text-[11.5px] font-medium text-[#54656F] dark:text-[#AEBAC1] text-center shadow-sm leading-relaxed">
+                          {msg.message}
                         </div>
-
-                        {isMe && isFailed && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRetryItem(msg.clientMessageId)}
-                            className="mt-1 mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Tap to retry</span>
-                          </button>
-                        )}
-                      </motion.div>
+                      </div>
                     </React.Fragment>
                   );
-                })
-              )}
-              <div ref={messagesEndRef} />
+                }
+
+                const isMe = !isAdminAudit && msg.senderId === currentUserId;
+                const prevMsg = idx > 0 ? combinedMessages[idx - 1] : null;
+                const sameSenderAsPrev =
+                  Boolean(prevMsg) &&
+                  prevMsg?.messageType !== 'system' &&
+                  prevMsg?.senderId === msg.senderId &&
+                  !showDayDivider;
+
+                const formattedTime = new Date(msg.createdAt).toLocaleTimeString([], {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                });
+                const isFailed = msg.deliveryState === 'failed';
+                const isSending = msg.deliveryState === 'sending';
+
+                return (
+                  <React.Fragment key={msg.id}>
+                    {dayPill}
+                    <motion.div
+                      initial={
+                        prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.98 }
+                      }
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                      className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} ${sameSenderAsPrev ? 'mt-0.5' : 'mt-2.5'
+                        }`}
+                    >
+                      <div
+                        className={`relative max-w-[82%] sm:max-w-[78%] px-3.5 pt-2 pb-2 text-[13.5px] sm:text-sm leading-relaxed break-words shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] ${isFailed
+                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-100 rounded-2xl rounded-tr-sm'
+                          : isMe
+                            ? `bg-[#EAE0FA] dark:bg-[#4B2675] text-[#111B21] dark:text-white rounded-2xl ${sameSenderAsPrev ? '' : 'rounded-tr-sm'
+                            }`
+                            : `bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] rounded-2xl ${sameSenderAsPrev ? '' : 'rounded-tl-sm'
+                            }`
+                          }`}
+                      >
+                        {isAdminAudit && !sameSenderAsPrev && (
+                          <span className="block text-[10.5px] font-bold text-brand-interactive dark:text-brand-accent mb-0.5">
+                            {msg.senderName || msg.senderRole} ({msg.senderRole})
+                          </span>
+                        )}
+
+                        <span>{msg.message}</span>
+
+                        {/* WhatsApp-style inline timestamp + read ticks */}
+                        <span className="inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 translate-y-0.5 text-[10px] leading-none select-none text-[#667781] dark:text-white/60">
+                          <span className="tabular-nums">{formattedTime}</span>
+                          {isMe &&
+                            (isFailed ? (
+                              <AlertCircle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
+                            ) : isSending ? (
+                              <Clock className="w-3 h-3 opacity-70" />
+                            ) : msg.readAt ? (
+                              <CheckCheck className="w-3.5 h-3.5 text-[#34B7F1] dark:text-[#53BDEB]" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5 opacity-75" />
+                            ))}
+                        </span>
+                      </div>
+
+                      {isMe && isFailed && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryItem(msg.clientMessageId)}
+                          className="mt-1 mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Tap to retry</span>
+                        </button>
+                      )}
+                    </motion.div>
+                  </React.Fragment>
+                );
+              })
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Subtle inline hint only when user types off-platform bank info */}
+          {showOffPlatformHint && !isAdminAudit && (
+            <div className="mx-3 mb-2 px-3.5 py-2 rounded-2xl bg-amber-500/15 text-amber-900 dark:text-amber-200 text-[11px] leading-snug shrink-0">
+              Keep payments inside Everything Beauty so your booking stays protected.
             </div>
+          )}
 
-            {/* Subtle inline hint only when user types off-platform bank info */}
-            {showOffPlatformHint && !isAdminAudit && (
-              <div className="mx-3 mb-2 px-3.5 py-2 rounded-2xl bg-amber-500/15 text-amber-900 dark:text-amber-200 text-[11px] leading-snug shrink-0">
-                Keep payments inside Everything Beauty so your booking stays protected.
-              </div>
-            )}
+          {error && (
+            <div className="mx-3 mb-2 p-2.5 bg-rose-500/15 text-rose-700 dark:text-rose-200 rounded-2xl text-xs flex items-center gap-2 shrink-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
-            {error && (
-              <div className="mx-3 mb-2 p-2.5 bg-rose-500/15 text-rose-700 dark:text-rose-200 rounded-2xl text-xs flex items-center gap-2 shrink-0">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
+          {/* 4. WhatsApp-Style Floating Pill Composer */}
+          {isAdminAudit ? (
+            <div className="px-4 py-3 bg-[#F0F2F5] dark:bg-[#202C33] text-center text-xs font-semibold text-[#667781] dark:text-[#8696A0] shrink-0">
+              Read-only view
+            </div>
+          ) : (
+            <form
+              onSubmit={handleSend}
+              className="px-2.5 sm:px-3 py-2.5 bg-[#EFEAE2] dark:bg-[#0B141A] shrink-0"
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  maxLength={2000}
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder={`Message ${counterpartName}...`}
+                  className="flex-1 min-h-[46px] px-4 py-2.5 bg-white dark:bg-[#202C33] rounded-full text-sm text-[#111B21] dark:text-[#E9EDEF] placeholder:text-[#667781] dark:placeholder:text-[#8696A0] shadow-sm outline-none focus:ring-2 focus:ring-brand-interactive/30"
+                />
+                <motion.button
+                  type="submit"
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                  disabled={!inputText.trim()}
+                  aria-label="Send message"
+                  className="w-11 h-11 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white disabled:opacity-40 transition-all shadow-md flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <Send className="w-4 h-4 translate-x-[0.5px]" />
+                </motion.button>
               </div>
-            )}
-
-            {/* 4. WhatsApp-Style Floating Pill Composer */}
-            {isAdminAudit ? (
-              <div className="px-4 py-3 bg-[#F0F2F5] dark:bg-[#202C33] text-center text-xs font-semibold text-[#667781] dark:text-[#8696A0] shrink-0">
-                Read-only view
-              </div>
-            ) : (
-              <form
-                onSubmit={handleSend}
-                className="px-2.5 sm:px-3 py-2.5 bg-[#EFEAE2] dark:bg-[#0B141A] shrink-0"
-              >
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={2000}
-                    value={inputText}
-                    onChange={(e) => setInputText(e.target.value)}
-                    placeholder={`Message ${counterpartName}...`}
-                    className="flex-1 min-h-[46px] px-4 py-2.5 bg-white dark:bg-[#202C33] rounded-full text-sm text-[#111B21] dark:text-[#E9EDEF] placeholder:text-[#667781] dark:placeholder:text-[#8696A0] shadow-sm outline-none focus:ring-2 focus:ring-brand-interactive/30"
-                  />
-                  <motion.button
-                    type="submit"
-                    whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
-                    disabled={!inputText.trim()}
-                    aria-label="Send message"
-                    className="w-11 h-11 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white disabled:opacity-40 transition-all shadow-md flex items-center justify-center shrink-0 cursor-pointer"
-                  >
-                    <Send className="w-4 h-4 translate-x-[0.5px]" />
-                  </motion.button>
-                </div>
-              </form>
-            )}
-          </motion.aside>
-        </div>
+            </form>
+          )}
+        </>
       )}
-    </AnimatePresence>
+    </OriginMorphModal>
   );
 };
 

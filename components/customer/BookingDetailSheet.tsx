@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Link } from 'react-router-dom';
+import OriginMorphModal from '../motion/OriginMorphModal';
 import {
   X,
   Calendar,
@@ -25,9 +26,7 @@ import {
   sanitizeBookingNotesForDisplay,
 } from '../../services/dateFormatter';
 import {
-  DEFAULT_BOOKING_FEE,
-  getBookingFeeSettings,
-  BookingFeeSettings,
+  splitFeeIntoBreakdown,
 } from '../../services/platformSettingsService';
 
 interface BookingDetailSheetProps {
@@ -114,7 +113,16 @@ function downloadBookingCalendarInvite(booking: Booking): boolean {
   const startUtc = new Date(
     Date.UTC(Number(dateMatch[1]), Number(dateMatch[2]) - 1, Number(dateMatch[3]), hour - 1, minute)
   );
-  const endUtc = new Date(startUtc.getTime() + 90 * 60 * 1000);
+  let durationMins = 90;
+  if (booking.serviceStartedAt && booking.expectedEndAt) {
+    const startMs = new Date(booking.serviceStartedAt).getTime();
+    const endMs = new Date(booking.expectedEndAt).getTime();
+    const diffMins = Math.round((endMs - startMs) / 60000);
+    if (Number.isFinite(diffMins) && diffMins >= 15 && diffMins <= 480) {
+      durationMins = diffMins;
+    }
+  }
+  const endUtc = new Date(startUtc.getTime() + durationMins * 60 * 1000);
   const code = `#${booking.id.slice(0, 8).toUpperCase()}`;
 
   const icsLines = [
@@ -130,7 +138,7 @@ function downloadBookingCalendarInvite(booking: Booking): boolean {
     `DTEND:${formatIcsUtc(endUtc)}`,
     `SUMMARY:${escapeIcsText(`${booking.serviceName} with ${booking.agentName} — Everything Beauty`)}`,
     booking.address ? `LOCATION:${escapeIcsText(booking.address)}` : '',
-    `DESCRIPTION:${escapeIcsText(`Everything Beauty doorstep appointment (${code}). Specialist: ${booking.agentName}.`)}`,
+    `DESCRIPTION:${escapeIcsText(`Everything Beauty doorstep appointment (${code}). Beauty Agent: ${booking.agentName}.`)}`,
     'END:VEVENT',
     'END:VCALENDAR',
   ].filter(Boolean);
@@ -162,11 +170,6 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [feeConfig, setFeeConfig] = useState<BookingFeeSettings>(DEFAULT_BOOKING_FEE);
-
-  useEffect(() => {
-    void getBookingFeeSettings().then(setFeeConfig);
-  }, []);
   const [calendarSaved, setCalendarSaved] = useState<boolean>(false);
 
   useEffect(() => {
@@ -189,11 +192,16 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
 
   const journeySteps = useMemo(() => {
     if (!booking) return [];
-    const isConfirmed =
-      booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
+    // Strict monotonic Pay-First sequence: Requested -> Paid -> Confirmed -> Arrived -> Finished.
+    // A later stage can never display as checked while an earlier prerequisite (like Paid) is incomplete.
     const isPaid = booking.paymentStatus === 'paid' || booking.paymentStatus === 'refunded';
-    const isArrived = Boolean(booking.arrivedAt) || booking.status === BookingStatus.COMPLETED;
-    const isCompleted = booking.status === BookingStatus.COMPLETED;
+    const isConfirmed =
+      isPaid &&
+      (booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED);
+    const isArrived =
+      isConfirmed &&
+      (Boolean(booking.arrivedAt) || booking.status === BookingStatus.COMPLETED);
+    const isCompleted = isPaid && booking.status === BookingStatus.COMPLETED;
     return [
       { label: 'Requested', done: true },
       { label: 'Paid', done: isPaid },
@@ -203,14 +211,31 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
     ];
   }, [booking]);
 
+  const journeyCaption = useMemo(() => {
+    if (!booking || booking.status === BookingStatus.CANCELLED) return null;
+    const isPaid = booking.paymentStatus === 'paid' || booking.paymentStatus === 'refunded';
+    if (!isPaid) {
+      return `Complete payment below so we can email ${booking.agentName} to accept and confirm your slot.`;
+    }
+    if (booking.status === BookingStatus.PENDING) {
+      return `Paid & held in escrow — we've emailed ${booking.agentName} to accept and confirm your appointment.`;
+    }
+    if (booking.status === BookingStatus.CONFIRMED && !booking.arrivedAt) {
+      return `${booking.agentName} confirmed your slot. They will check in once they arrive.`;
+    }
+    if (booking.status === BookingStatus.CONFIRMED && booking.arrivedAt) {
+      return `${booking.agentName} has arrived and started your session. Share your 4-digit code only once finished.`;
+    }
+    return 'Session completed. Thank you for booking with Everything Beauty.';
+  }, [booking]);
+
   const isActive = booking
     ? booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED
     : false;
   const canPayNow = Boolean(booking && isActive && booking.paymentStatus !== 'paid');
-  const canClaimRefund = Boolean(
-    booking &&
-    (booking.paymentStatus === 'refund_pending' ||
-      (booking.status === BookingStatus.CANCELLED && booking.paymentStatus === 'paid'))
+  const canClaimRefund = Boolean(booking && booking.paymentStatus === 'refund_pending');
+  const isLateCancelledPaid = Boolean(
+    booking && booking.status === BookingStatus.CANCELLED && booking.paymentStatus === 'paid'
   );
   const countdown = booking && isActive ? getAppointmentCountdown(booking.date, booking.time) : null;
   const cleanNotes = booking ? getCleanNotes(booking.notes) : '';
@@ -220,9 +245,19 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       ? Math.round(booking.amountPaidKobo / 100)
       : booking.price || 0
     : 0;
-  const feeAmountNgn = feeConfig.amountNgn;
-  const serviceFeeNgn = feeAmountNgn > 0 && totalNgn > feeAmountNgn ? totalNgn - feeAmountNgn : totalNgn;
-  const hasProtectionBreakdown = feeAmountNgn > 0 && totalNgn > feeAmountNgn;
+  const historicalFeeNgn =
+    booking && typeof booking.platformFeeNgn === 'number' && booking.platformFeeNgn > 0
+      ? Math.round(booking.platformFeeNgn)
+      : 0;
+  const historicalServiceNgn =
+    booking && typeof booking.servicePriceNgn === 'number' && booking.servicePriceNgn > 0
+      ? Math.round(booking.servicePriceNgn)
+      : Math.max(0, totalNgn - historicalFeeNgn);
+  const hasProtectionBreakdown = historicalFeeNgn > 0 && totalNgn >= historicalFeeNgn;
+  const historicalFeeParts = useMemo(
+    () => (hasProtectionBreakdown ? splitFeeIntoBreakdown(historicalFeeNgn) : null),
+    [hasProtectionBreakdown, historicalFeeNgn]
+  );
   const bookingCode = booking ? `#${booking.id.slice(0, 8).toUpperCase()}` : '';
 
   const handleCopy = async (value: string, label: string) => {
@@ -238,148 +273,124 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
     }
   };
 
-  const completedStages = journeySteps.filter((s) => s.done).length;
+  // Contiguous completed step index (0..4) guarantees the progress line always aligns
+  // cleanly to the exact center of the current completed node with zero skipped gaps.
+  const highestContiguousIdx = useMemo(() => {
+    let idx = 0;
+    for (let i = 1; i < journeySteps.length; i++) {
+      if (journeySteps[i].done) idx = i;
+      else break;
+    }
+    return idx;
+  }, [journeySteps]);
   const progressPct =
-    journeySteps.length > 1
-      ? ((Math.max(1, completedStages) - 1) / (journeySteps.length - 1)) * 100
-      : 0;
-
-  const useSharedMorph = Boolean(layoutId && !prefersReducedMotion);
+    journeySteps.length > 1 ? (highestContiguousIdx / (journeySteps.length - 1)) * 100 : 0;
 
   return (
-    <AnimatePresence>
+    <OriginMorphModal
+      isOpen={Boolean(booking)}
+      onClose={onClose}
+      placement="bottom-sheet"
+      estimatedWidth={512}
+      estimatedHeight={600}
+      targetRadius={28}
+      layoutId={layoutId}
+      zIndexClass="z-[75]"
+      enableSwipeDown
+      ariaLabelledBy="booking-detail-sheet-title"
+      surfaceClassName="w-full sm:max-w-lg max-h-[90vh] bg-white dark:bg-[#15131C] rounded-t-[2rem] sm:rounded-3xl border border-[#E5DBF2] dark:border-white/[0.09] shadow-[0_28px_70px_-14px_rgba(25,12,42,0.42)] flex flex-col overflow-hidden"
+    >
       {booking && (
-        <div
-          key="booking-detail-overlay"
-          className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="booking-detail-sheet-title"
-        >
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
-          />
+        <>
+          {/* Mobile Swipe Handle */}
+          <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+            <span className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20" aria-hidden="true" />
+          </div>
 
-          {/* Shared-Element Morphing Sheet */}
-          <motion.div
-            layoutId={useSharedMorph ? layoutId : undefined}
-            initial={
-              prefersReducedMotion
-                ? { opacity: 1 }
-                : useSharedMorph
-                  ? false
-                  : { opacity: 0, y: 44, scale: 0.97 }
-            }
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : useSharedMorph
-                  ? undefined
-                  : { opacity: 0, y: 36, scale: 0.97 }
-            }
-            transition={{ type: 'spring', stiffness: 390, damping: 33, mass: 0.84 }}
-            drag={prefersReducedMotion ? false : 'y'}
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0, bottom: 0.35 }}
-            onDragEnd={(_, info) => {
-              if (info.offset.y > 110 || info.velocity.y > 500) {
-                onClose();
-              }
-            }}
-            className="relative z-10 w-full sm:max-w-lg max-h-[90vh] bg-white dark:bg-[#15131C] rounded-t-[2rem] sm:rounded-3xl border border-[#E5DBF2] dark:border-white/[0.09] shadow-[0_28px_70px_-14px_rgba(25,12,42,0.42)] flex flex-col overflow-hidden"
-          >
-            {/* Mobile Swipe Handle */}
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <span className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20" aria-hidden="true" />
-            </div>
+          {/* Header */}
+          <div className="px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-[#EFE9F7] dark:border-white/[0.08] flex items-start justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {booking.serviceImage ? (
+                <img
+                  src={getOptimizedImageUrl(booking.serviceImage, { width: 160, quality: 78 })}
+                  alt={booking.serviceName}
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover shrink-0 bg-brand-surface dark:bg-[#211D2C]"
+                />
+              ) : (
+                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-brand-interactive/12 text-brand-interactive font-bold text-base flex items-center justify-center shrink-0">
+                  {booking.serviceName.slice(0, 1).toUpperCase()}
+                </div>
+              )}
 
-            {/* Header */}
-            <div className="px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-[#EFE9F7] dark:border-white/[0.08] flex items-start justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-3.5 min-w-0">
-                {booking.serviceImage ? (
-                  <img
-                    src={getOptimizedImageUrl(booking.serviceImage, { width: 160, quality: 78 })}
-                    alt={booking.serviceName}
-                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover shrink-0 bg-brand-surface dark:bg-[#211D2C]"
-                  />
-                ) : (
-                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-brand-interactive/12 text-brand-interactive font-bold text-base flex items-center justify-center shrink-0">
-                    {booking.serviceName.slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-
-                <div className="min-w-0">
-                  <h2
-                    id="booking-detail-sheet-title"
-                    className="text-base sm:text-lg font-bold text-[#191521] dark:text-white leading-snug truncate"
+              <div className="min-w-0">
+                <h2
+                  id="booking-detail-sheet-title"
+                  className="text-base sm:text-lg font-bold text-[#191521] dark:text-white leading-snug truncate"
+                >
+                  {booking.serviceName}
+                </h2>
+                <div className="flex items-center gap-2 mt-0.5 text-xs text-[#5E586B] dark:text-[#A09BAE]">
+                  <span>with</span>
+                  <Link
+                    to={`/${booking.agentSlug || booking.agentId}`}
+                    onClick={onClose}
+                    className="font-semibold text-brand-primary dark:text-white hover:text-brand-interactive transition-colors truncate"
                   >
-                    {booking.serviceName}
-                  </h2>
-                  <div className="flex items-center gap-2 mt-0.5 text-xs text-[#5E586B] dark:text-[#A09BAE]">
-                    <span>with</span>
-                    <Link
-                      to={`/${booking.agentId}`}
-                      onClick={onClose}
-                      className="font-semibold text-brand-primary dark:text-white hover:text-brand-interactive transition-colors truncate"
-                    >
-                      {booking.agentName}
-                    </Link>
-                    {countdown && (
-                      <>
-                        <span>·</span>
-                        <span className="font-semibold text-brand-interactive dark:text-brand-accent shrink-0">
-                          {countdown}
-                        </span>
-                      </>
-                    )}
-                  </div>
+                    {booking.agentName}
+                  </Link>
+                  {countdown && (
+                    <>
+                      <span>·</span>
+                      <span className="font-semibold text-brand-interactive dark:text-brand-accent shrink-0">
+                        {countdown}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close appointment details"
-                className="w-10 h-10 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#6C757D] dark:text-[#A09BAE] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
-            {/* Scrollable Body */}
-            <div
-              data-lenis-prevent
-              className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6 overscroll-contain"
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close appointment details"
+              className="w-10 h-10 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#6C757D] dark:text-[#A09BAE] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
-              {/* 1. Live Appointment Journey Timeline (Hidden on cancelled) */}
-              {booking.status !== BookingStatus.CANCELLED ? (
-                <div>
-                  <div className="relative flex items-center justify-between">
-                    <div
-                      aria-hidden="true"
-                      className="absolute left-3 right-3 top-2.5 h-[2px] bg-[#E8E0F4] dark:bg-white/10"
-                    />
-                    <motion.div
-                      aria-hidden="true"
-                      initial={false}
-                      animate={{ width: `calc(${progressPct}% - 12px)` }}
-                      transition={{ type: 'spring', stiffness: 300, damping: 28 }}
-                      className="absolute left-3 top-2.5 h-[2px] bg-brand-interactive max-w-[calc(100%-24px)]"
-                    />
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
-                    {journeySteps.map((step) => (
+          {/* Scrollable Body */}
+          <div
+            data-lenis-prevent
+            className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6 overscroll-contain"
+          >
+            {/* 1. Live Appointment Journey Timeline (Hidden on cancelled) */}
+            {booking.status !== BookingStatus.CANCELLED ? (
+              <div className="space-y-3">
+                <div className="relative flex items-center justify-between">
+                  <div
+                    aria-hidden="true"
+                    className="absolute left-3 right-3 top-2.5 h-[2px] bg-[#E8E0F4] dark:bg-white/10 overflow-hidden"
+                  >
+                    <motion.div
+                      initial={false}
+                      animate={{ width: `${progressPct}%` }}
+                      transition={{ type: 'spring', stiffness: 300, damping: 28 }}
+                      className="h-full bg-brand-interactive"
+                    />
+                  </div>
+
+                  {journeySteps.map((step, idx) => {
+                    const isNextPending = idx === highestContiguousIdx + 1;
+                    return (
                       <div key={step.label} className="relative z-10 flex flex-col items-center gap-1.5">
                         <span
                           className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${step.done
                             ? 'bg-brand-interactive text-white shadow-[0_0_0_4px_rgba(108,53,166,0.14)]'
-                            : 'bg-white dark:bg-[#1E1B28] border-2 border-[#D8CEEB] dark:border-white/20'
+                            : isNextPending
+                              ? 'bg-white dark:bg-[#1E1B28] border-2 border-brand-interactive/70'
+                              : 'bg-white dark:bg-[#1E1B28] border-2 border-[#D8CEEB] dark:border-white/20'
                             }`}
                         >
                           {step.done && <Check className="w-3 h-3 stroke-[3]" />}
@@ -387,222 +398,245 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                         <span
                           className={`text-[11px] font-semibold ${step.done
                             ? 'text-[#191521] dark:text-white'
-                            : 'text-[#8C859B] dark:text-[#736E82]'
+                            : isNextPending
+                              ? 'text-brand-interactive dark:text-brand-accent'
+                              : 'text-[#8C859B] dark:text-[#736E82]'
                             }`}
                         >
                           {step.label}
                         </span>
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-              ) : (
-                <div className="py-3 px-4 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] text-xs font-medium text-[#5E586B] dark:text-[#A8A3B5]">
-                  This appointment was cancelled.
-                  {canClaimRefund && ' Your payment is ready for instant bank refund below.'}
-                </div>
-              )}
+                {journeyCaption && (
+                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] leading-relaxed">
+                    {journeyCaption}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="py-3 px-4 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] text-xs font-medium text-[#5E586B] dark:text-[#A8A3B5]">
+                This appointment was cancelled.
+                {canClaimRefund && ' Your payment is ready for instant bank refund below.'}
+                {isLateCancelledPaid &&
+                  ' Because it was cancelled within 4 hours of the visit, please reach out to Support if you need a billing review.'}
+              </div>
+            )}
 
-              {/* 2. Unboxed Hairline Appointment Facts */}
-              <div className="divide-y divide-[#EFE9F7] dark:divide-white/[0.08] border-y border-[#EFE9F7] dark:border-white/[0.08] text-sm">
-                <div className="py-3 flex items-center justify-between gap-4">
-                  <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] inline-flex items-center gap-2">
-                    <Calendar className="w-3.5 h-3.5 text-brand-interactive" />
-                    <span>Date &amp; time</span>
+            {/* 2. Unboxed Hairline Appointment Facts */}
+            <div className="divide-y divide-[#EFE9F7] dark:divide-white/[0.08] border-y border-[#EFE9F7] dark:border-white/[0.08] text-sm">
+              <div className="py-3 flex items-center justify-between gap-4">
+                <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] inline-flex items-center gap-2">
+                  <Calendar className="w-3.5 h-3.5 text-brand-interactive" />
+                  <span>Date &amp; time</span>
+                </span>
+                <div className="flex flex-col items-end gap-1">
+                  <span className="font-semibold text-[#191521] dark:text-white text-right">
+                    {formatHumanDateTime(booking.date, booking.time)}
                   </span>
-                  <div className="flex flex-col items-end gap-1">
-                    <span className="font-semibold text-[#191521] dark:text-white text-right">
-                      {formatHumanDateTime(booking.date, booking.time)}
-                    </span>
-                    {isActive && booking.date && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (downloadBookingCalendarInvite(booking)) {
-                            setCalendarSaved(true);
-                            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-                              navigator.vibrate(10);
-                            }
-                            window.setTimeout(() => setCalendarSaved(false), 2600);
+                  {isActive && booking.date && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (downloadBookingCalendarInvite(booking)) {
+                          setCalendarSaved(true);
+                          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                            navigator.vibrate(10);
                           }
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer"
-                      >
-                        {calendarSaved ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-500" />
-                            <span className="text-emerald-600 dark:text-emerald-400">Calendar invite saved</span>
-                          </>
-                        ) : (
-                          <>
-                            <CalendarPlus className="w-3 h-3" />
-                            <span>Add to Calendar</span>
-                          </>
-                        )}
-                      </button>
+                          window.setTimeout(() => setCalendarSaved(false), 2600);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer"
+                    >
+                      {calendarSaved ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-500" />
+                          <span className="text-emerald-600 dark:text-emerald-400">Calendar invite saved</span>
+                        </>
+                      ) : (
+                        <>
+                          <CalendarPlus className="w-3 h-3" />
+                          <span>Add to Calendar</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {booking.address && (
+                <div className="py-3 flex items-start justify-between gap-4">
+                  <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] inline-flex items-center gap-2 shrink-0">
+                    <MapPin className="w-3.5 h-3.5 text-brand-interactive" />
+                    <span>Doorstep</span>
+                  </span>
+                  <div className="text-right min-w-0">
+                    <p className="font-semibold text-[#191521] dark:text-white break-words">
+                      {booking.address}
+                    </p>
+                    {isActive && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#7D768C] dark:text-[#8E899E] mt-0.5">
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span>Share gate codes or landmarks in chat</span>
+                      </span>
                     )}
                   </div>
                 </div>
+              )}
 
-                {booking.address && (
-                  <div className="py-3 flex items-start justify-between gap-4">
-                    <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] inline-flex items-center gap-2 shrink-0">
-                      <MapPin className="w-3.5 h-3.5 text-brand-interactive" />
-                      <span>Doorstep</span>
-                    </span>
-                    <div className="text-right min-w-0">
-                      <p className="font-semibold text-[#191521] dark:text-white break-words">
-                        {booking.address}
-                      </p>
-                      {isActive && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-[#7D768C] dark:text-[#8E899E] mt-0.5">
-                          <Lock className="w-3 h-3 shrink-0" />
-                          <span>Share gate codes or landmarks in chat</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {cleanNotes && (
-                  <div className="py-3 flex items-start justify-between gap-4">
-                    <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] shrink-0">
-                      Your note
-                    </span>
-                    <span className="text-xs sm:text-sm font-medium text-[#191521] dark:text-white text-right break-words">
-                      {cleanNotes}
-                    </span>
-                  </div>
-                )}
-
-                <div className="py-3 flex items-center justify-between gap-4">
-                  <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6]">
-                    Booking code
+              {cleanNotes && (
+                <div className="py-3 flex items-start justify-between gap-4">
+                  <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] shrink-0">
+                    Your note
                   </span>
+                  <span className="text-xs sm:text-sm font-medium text-[#191521] dark:text-white text-right break-words">
+                    {cleanNotes}
+                  </span>
+                </div>
+              )}
+
+              <div className="py-3 flex items-center justify-between gap-4">
+                <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6]">
+                  Booking code
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(bookingCode, 'booking')}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold tabular-nums text-[#191521] dark:text-white hover:text-brand-interactive transition-colors cursor-pointer"
+                >
+                  <span>{bookingCode}</span>
+                  {copiedCode === 'booking' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-[#8C859B]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* 3. Payment & Receipt Summary (Hairline ledger, not nested box) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-[#191521] dark:text-white">
+                  Receipt summary
+                </h3>
+                {booking.paymentStatus === 'paid' ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Paid &amp; Protected</span>
+                  </span>
+                ) : booking.paymentStatus === 'refunded' ? (
+                  <span className="text-xs font-semibold text-brand-interactive dark:text-brand-accent">
+                    Refunded to Your Account
+                  </span>
+                ) : canClaimRefund ? (
+                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    Refund Ready
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                    Payment Pending
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5 text-xs sm:text-sm">
+                {hasProtectionBreakdown && historicalFeeParts && (
+                  <>
+                    <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
+                      <span>{booking.serviceName}</span>
+                      <span className="tabular-nums font-medium text-[#191521] dark:text-white">
+                        ₦{historicalServiceNgn.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
+                      <span>Travel &amp; Logistics</span>
+                      <span className="tabular-nums font-medium text-[#191521] dark:text-white">
+                        ₦{historicalFeeParts.travelFeeNgn.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
+                      <span>Hygiene &amp; Sanitation</span>
+                      <span className="tabular-nums font-medium text-[#191521] dark:text-white">
+                        ₦{historicalFeeParts.sanitationFeeNgn.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
+                      <span>Service &amp; Escrow Protection</span>
+                      <span className="tabular-nums font-medium text-[#191521] dark:text-white">
+                        ₦{historicalFeeParts.serviceFeeNgn.toLocaleString()}
+                      </span>
+                    </div>
+                  </>
+                )}
+                <div className="pt-2 border-t border-[#EFE9F7] dark:border-white/[0.08] flex justify-between font-bold text-sm sm:text-base text-[#191521] dark:text-white">
+                  <span>Total</span>
+                  <span className="tabular-nums text-brand-primary dark:text-white">
+                    ₦{totalNgn.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              {(booking.paymentReference || booking.refundReference) && (
+                <div className="pt-1 flex items-center justify-between text-xs text-[#6E677D] dark:text-[#9690A6]">
+                  <span>{booking.refundReference ? 'Refund receipt' : 'Payment receipt'}</span>
                   <button
                     type="button"
-                    onClick={() => void handleCopy(bookingCode, 'booking')}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold tabular-nums text-[#191521] dark:text-white hover:text-brand-interactive transition-colors cursor-pointer"
+                    onClick={() =>
+                      void handleCopy(
+                        booking.refundReference || booking.paymentReference || '',
+                        'payment'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-[#191521] dark:text-white hover:text-brand-interactive cursor-pointer"
                   >
-                    <span>{bookingCode}</span>
-                    {copiedCode === 'booking' ? (
+                    <span className="truncate max-w-[180px]">
+                      {booking.refundReference || booking.paymentReference}
+                    </span>
+                    {copiedCode === 'payment' ? (
                       <Check className="w-3.5 h-3.5 text-emerald-500" />
                     ) : (
                       <Copy className="w-3.5 h-3.5 text-[#8C859B]" />
                     )}
                   </button>
                 </div>
-              </div>
-
-              {/* 3. Payment & Receipt Summary (Hairline ledger, not nested box) */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-[#191521] dark:text-white">
-                    Receipt summary
-                  </h3>
-                  {booking.paymentStatus === 'paid' ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Paid &amp; Protected</span>
-                    </span>
-                  ) : booking.paymentStatus === 'refunded' ? (
-                    <span className="text-xs font-semibold text-brand-interactive dark:text-brand-accent">
-                      Refunded to Your Account
-                    </span>
-                  ) : canClaimRefund ? (
-                    <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      Refund Ready
-                    </span>
-                  ) : (
-                    <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                      Payment Pending
-                    </span>
-                  )}
-                </div>
-
-                <div className="space-y-1.5 text-xs sm:text-sm">
-                  {hasProtectionBreakdown && (
-                    <>
-                      <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
-                        <span>{booking.serviceName}</span>
-                        <span className="tabular-nums font-medium text-[#191521] dark:text-white">
-                          ₦{serviceFeeNgn.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-[#5E586B] dark:text-[#A09BAE]">
-                        <span>{feeConfig.label}</span>
-                        <span className="tabular-nums font-medium text-[#191521] dark:text-white">
-                          ₦{feeAmountNgn.toLocaleString()}
-                        </span>
-                      </div>
-                    </>
-                  )}
-                  <div className="pt-2 border-t border-[#EFE9F7] dark:border-white/[0.08] flex justify-between font-bold text-sm sm:text-base text-[#191521] dark:text-white">
-                    <span>Total</span>
-                    <span className="tabular-nums text-brand-primary dark:text-white">
-                      ₦{totalNgn.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-
-                {(booking.paymentReference || booking.refundReference) && (
-                  <div className="pt-1 flex items-center justify-between text-xs text-[#6E677D] dark:text-[#9690A6]">
-                    <span>{booking.refundReference ? 'Refund receipt' : 'Payment receipt'}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopy(
-                          booking.refundReference || booking.paymentReference || '',
-                          'payment'
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-[#191521] dark:text-white hover:text-brand-interactive cursor-pointer"
-                    >
-                      <span className="truncate max-w-[180px]">
-                        {booking.refundReference || booking.paymentReference}
-                      </span>
-                      {copiedCode === 'payment' ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-500" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5 text-[#8C859B]" />
-                      )}
-                    </button>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
+          </div>
 
-            {/* Sticky Bottom Action Dock */}
-            <div className="px-5 sm:px-6 py-4 border-t border-[#EFE9F7] dark:border-white/[0.08] bg-[#FAF8FD] dark:bg-[#121018] space-y-2.5 shrink-0">
-              {/* Primary High-Priority Financial CTA if needed */}
-              {canPayNow && (
-                <button
-                  type="button"
-                  disabled={isPaying}
-                  onClick={() => onPayNow(booking)}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  <span>{isPaying ? 'Opening Paystack...' : `Pay Now · ₦${totalNgn.toLocaleString()}`}</span>
-                </button>
-              )}
+          {/* Sticky Bottom Action Dock */}
+          <div className="px-5 sm:px-6 py-4 border-t border-[#EFE9F7] dark:border-white/[0.08] bg-[#FAF8FD] dark:bg-[#121018] space-y-2.5 shrink-0">
+            {/* Primary High-Priority Financial CTA if needed */}
+            {canPayNow && (
+              <button
+                type="button"
+                disabled={isPaying}
+                onClick={() => onPayNow(booking)}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>{isPaying ? 'Opening Paystack...' : `Pay Now · ₦${totalNgn.toLocaleString()}`}</span>
+              </button>
+            )}
 
-              {canClaimRefund && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onClaimRefund(booking);
-                  }}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Claim Instant Refund · ₦{totalNgn.toLocaleString()}</span>
-                </button>
-              )}
+            {canClaimRefund && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onClaimRefund(booking);
+                }}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Claim Instant Refund · ₦{totalNgn.toLocaleString()}</span>
+              </button>
+            )}
 
-              {/* Secondary Action Row */}
-              <div className="flex flex-wrap items-center gap-2">
+            {/* Secondary Action Row (strictly max 2 buttons per horizontal row) */}
+            {isActive ? (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -612,76 +646,114 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                   className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4" />
-                  <span className="flex-1 sm:flex-none truncate">{isActive ? 'Message Specialist' : 'View Chat'}</span>
+                  <span className="truncate">Message Beauty Agent</span>
                 </button>
 
-                {isActive && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onReschedule(booking);
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-white/[0.08] border border-[#E5DBF2] dark:border-white/10 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white hover:border-brand-interactive transition-colors cursor-pointer"
-                  >
-                    Reschedule
-                  </button>
-                )}
-
-                {booking.status === BookingStatus.COMPLETED && !alreadyReviewed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onRateVisit(booking);
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Star className="w-4 h-4 fill-current" />
-                    <span>Rate Visit</span>
-                  </button>
-                )}
-
-                {!isActive && (
-                  <Link
-                    to={`/book/${booking.serviceId}`}
-                    onClick={onClose}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-white/[0.08] border border-[#E5DBF2] dark:border-white/10 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white hover:border-brand-interactive inline-flex items-center gap-1.5 transition-colors"
-                  >
-                    <span>Book Again</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </Link>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onReschedule(booking);
+                  }}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-white/[0.08] border border-[#E5DBF2] dark:border-white/10 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white hover:border-brand-interactive transition-colors cursor-pointer shrink-0"
+                >
+                  Reschedule
+                </button>
               </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  {booking.status === BookingStatus.COMPLETED && !alreadyReviewed ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onRateVisit(booking);
+                      }}
+                      className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Star className="w-4 h-4 fill-current" />
+                      <span>Rate Visit</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenChat(booking);
+                      }}
+                      className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
+                    >
+                      <MessageSquare className="w-4 h-4" />
+                      <span>View Chat</span>
+                    </button>
+                  )}
 
-              {isActive && (
+                  {booking.serviceId && (
+                    <Link
+                      to={`/book/${booking.serviceId}`}
+                      onClick={onClose}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-white/[0.08] border border-[#E5DBF2] dark:border-white/10 text-xs sm:text-sm font-semibold text-[#191521] dark:text-white hover:border-brand-interactive inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
+                    >
+                      <span>Book Again</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </Link>
+                  )}
+                </div>
+
                 <div className="pt-0.5 flex items-center justify-between text-xs">
                   <Link
-                    to={`/${booking.agentId}`}
+                    to={`/${booking.agentSlug || booking.agentId}`}
                     onClick={onClose}
                     className="font-semibold text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive inline-flex items-center gap-1"
                   >
-                    <span>View Specialist Profile</span>
+                    <span>View Beauty Agent Profile</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onCancelBooking(booking);
-                    }}
-                    className="font-semibold text-rose-600 dark:text-rose-400 hover:underline py-1 cursor-pointer"
-                  >
-                    Cancel Booking
-                  </button>
+                  {booking.status === BookingStatus.COMPLETED && !alreadyReviewed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenChat(booking);
+                      }}
+                      className="font-semibold text-brand-interactive dark:text-brand-accent hover:underline py-1 cursor-pointer"
+                    >
+                      View Chat
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
-          </motion.div>
-        </div>
+              </div>
+            )}
+
+            {isActive && (
+              <div className="pt-0.5 flex items-center justify-between text-xs">
+                <Link
+                  to={`/${booking.agentSlug || booking.agentId}`}
+                  onClick={onClose}
+                  className="font-semibold text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive inline-flex items-center gap-1"
+                >
+                  <span>View Beauty Agent Profile</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onCancelBooking(booking);
+                  }}
+                  className="font-semibold text-rose-600 dark:text-rose-400 hover:underline py-1 cursor-pointer"
+                >
+                  Cancel Booking
+                </button>
+              </div>
+            )}
+          </div>
+        </>
       )}
-    </AnimatePresence>
+    </OriginMorphModal>
   );
 };
 

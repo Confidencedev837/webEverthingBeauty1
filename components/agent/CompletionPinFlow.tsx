@@ -13,6 +13,7 @@ import {
   requestBookingCompletionCode,
   verifyBookingCompletionCode,
 } from '../../services/paymentService';
+import { getAgentEarningsNgn } from '../../services/platformSettingsService';
 import { useSnackbar } from '../Snackbar';
 
 interface CompletionPinFlowProps {
@@ -76,7 +77,7 @@ export const CompletionPinFlow: React.FC<CompletionPinFlowProps> = ({
 
     showSnackbar(
       res.alreadySentRecently
-        ? res.message || 'Your client already has an active 4-digit code.'
+        ? res.message || 'Your customer already has an active 4-digit code.'
         : `4-digit completion code sent to ${booking.customerName}'s email and dashboard.`,
       'success'
     );
@@ -131,7 +132,7 @@ export const CompletionPinFlow: React.FC<CompletionPinFlowProps> = ({
   const handleVerify = async () => {
     const code = digits.join('');
     if (code.length !== 4 || verifying) {
-      setInlineError('Enter all 4 digits from your client.');
+      setInlineError('Enter all 4 digits from your customer.');
       setNudgeTick((n) => n + 1);
       return;
     }
@@ -142,7 +143,7 @@ export const CompletionPinFlow: React.FC<CompletionPinFlowProps> = ({
     setVerifying(false);
 
     if (!res.success) {
-      setInlineError(res.error || 'That code does not match. Ask your client to double-check.');
+      setInlineError(res.error || 'That code does not match. Ask your customer to double-check.');
       setNudgeTick((n) => n + 1);
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([25, 35, 25]);
@@ -155,10 +156,7 @@ export const CompletionPinFlow: React.FC<CompletionPinFlowProps> = ({
     }
 
     setStep('done');
-    const verifiedNgn =
-      typeof booking.amountPaidKobo === 'number' && booking.amountPaidKobo > 0
-        ? Math.round(booking.amountPaidKobo / 100)
-        : booking.price || 0;
+    const verifiedNgn = getAgentEarningsNgn(booking);
 
     showSnackbar(
       `Service completed! ₦${verifiedNgn.toLocaleString()} is now in Your Balance and unlocks for withdrawal in 2 hours.`,
@@ -273,13 +271,12 @@ export const CompletionPinFlow: React.FC<CompletionPinFlowProps> = ({
                     onChange={(e) => handleDigitChange(idx, e.target.value)}
                     onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                     aria-label={`Completion code digit ${idx + 1}`}
-                    className={`w-12 h-13 sm:w-14 sm:h-14 text-center text-xl sm:text-2xl font-extrabold tabular-nums rounded-2xl border transition-all outline-none bg-white dark:bg-[#14141A] text-[#191521] dark:text-white ${
-                      inlineError
-                        ? 'border-rose-500 focus:ring-2 focus:ring-rose-500/30'
-                        : digit
-                          ? 'border-amber-400 dark:border-amber-400/80 ring-2 ring-amber-400/20'
-                          : 'border-[#E2D8EE] dark:border-white/[0.12] focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/25'
-                    }`}
+                    className={`w-12 h-13 sm:w-14 sm:h-14 text-center text-xl sm:text-2xl font-extrabold tabular-nums rounded-2xl border transition-all outline-none bg-white dark:bg-[#14141A] text-[#191521] dark:text-white ${inlineError
+                      ? 'border-rose-500 focus:ring-2 focus:ring-rose-500/30'
+                      : digit
+                        ? 'border-amber-400 dark:border-amber-400/80 ring-2 ring-amber-400/20'
+                        : 'border-[#E2D8EE] dark:border-white/[0.12] focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/25'
+                      }`}
                   />
                 ))}
               </motion.div>
@@ -336,7 +333,7 @@ export const CompletionPinFlow: React.FC<CompletionPinFlowProps> = ({
                   <span>
                     {cooldownSec > 0
                       ? `Resend Code in ${cooldownSec}s`
-                      : 'Resend Code to Client'}
+                      : 'Resend Code to Customer'}
                   </span>
                 </button>
               </div>

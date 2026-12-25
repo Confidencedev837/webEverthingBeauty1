@@ -98,7 +98,7 @@ serve(async (req: Request) => {
         .eq("agent_id", caller.id)
         .maybeSingle();
 
-      const name = String(prof?.full_name || "A specialist");
+      const name = String(prof?.full_name || "A beauty agent");
       const title = `Identity & guarantor submitted — ${name}`;
       const message = `${name} submitted their government ID (${ver?.id_type || "ID"}), live selfie, emergency contact, and guarantor (${ver?.guarantor_name || "provided"}) for review.`;
 
@@ -127,7 +127,7 @@ serve(async (req: Request) => {
           template: "ADMIN_ALERT",
           data: {
             category: "verification_submitted",
-            categoryLabel: "Specialist safety verification",
+            categoryLabel: "Beauty Agent safety verification",
             severity: "info",
             title,
             message,
@@ -207,7 +207,7 @@ serve(async (req: Request) => {
 
     const reporterRole = isAgent ? "AGENT" : "CUSTOMER";
     const reporterName = isAgent
-      ? String(agentObj?.full_name || "Specialist")
+      ? String(agentObj?.full_name || "Beauty Agent")
       : String(customerObj?.full_name || "Customer");
     const reporterPhone = isAgent
       ? String(agentObj?.phone || "Not on file")
@@ -218,7 +218,7 @@ serve(async (req: Request) => {
 
     const otherName = isAgent
       ? String(customerObj?.full_name || "Customer")
-      : String(agentObj?.full_name || "Specialist");
+      : String(agentObj?.full_name || "Beauty Agent");
     const otherPhone = isAgent
       ? String(customerObj?.phone || "Not on file")
       : String(agentObj?.phone || "Not on file");
@@ -312,7 +312,7 @@ serve(async (req: Request) => {
     const alertCategory = mode === "unsafe_decline" ? "unsafe_decline" : "safety_sos";
     const alertTitle =
       mode === "sos_emergency"
-        ? `URGENT SOS — ${reporterName} (${reporterRole === "AGENT" ? "Specialist" : "Customer"}) · ${shortCode}`
+        ? `URGENT SOS — ${reporterName} (${reporterRole === "AGENT" ? "Beauty Agent" : "Customer"}) · ${shortCode}`
         : mode === "unsafe_arrival"
           ? `URGENT Unsafe Arrival — ${reporterName} left ${shortCode}`
           : `Safety Decline Flagged — ${reporterName} (${shortCode})`;
@@ -321,7 +321,7 @@ serve(async (req: Request) => {
       mode === "sos_emergency"
         ? `${reporterName} (${reporterPhone}) triggered Emergency SOS during ${serviceName} with ${otherName} (${otherPhone}) at ${booking.address} [${venueLabel}].${notes ? ` Note: "${notes}"` : ""}`
         : mode === "unsafe_arrival"
-          ? `${reporterName} reported an unsafe arrival at ${booking.address} [${venueLabel}] for ${serviceName} and left immediately (zero penalty; client refund unlocked).${notes ? ` Note: "${notes}"` : ""}`
+          ? `${reporterName} reported an unsafe arrival at ${booking.address} [${venueLabel}] for ${serviceName} and left immediately (zero penalty; customer refund unlocked).${notes ? ` Note: "${notes}"` : ""}`
           : `${reporterName} declined ${shortCode} citing safety concerns (${venueLabel} · ${booking.address}).${notes ? ` Note: "${notes}"` : ""}`;
 
     await admin.from("admin_alerts").insert({
@@ -353,7 +353,7 @@ serve(async (req: Request) => {
           title: alertTitle,
           message: alertMessage,
           reporterName,
-          reporterRole: reporterRole === "AGENT" ? "Specialist" : "Customer",
+          reporterRole: reporterRole === "AGENT" ? "Beauty Agent" : "Customer",
           reporterPhone,
           reporterEmergency,
           otherName,

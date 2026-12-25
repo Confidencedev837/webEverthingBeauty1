@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { ChevronRight, HelpCircle, MessageCircle, ArrowRight, Headphones } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
 import { UserRole } from '../types';
+import { MOTION_SPRINGS, ParallaxLayer, triggerHaptic } from '../components/motion/MotionPrimitives';
 
 // Diagonal twin-corner stepped ribbon cutouts (Top-Right & Bottom-Left) — distinct from About's 3-corner square mosaic
 const FAQ_DIAGONAL_CLIP_PATH = [
@@ -103,13 +104,14 @@ const FaqSteppedShowcase: React.FC = () => {
 
 const FAQ: React.FC = () => {
   const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const [openFaqKey, setOpenFaqKey] = useState<string | null>('0-0');
   const { user, currentUser, role } = useAuth();
   const prefersReducedMotion = useReducedMotion();
   const faqs = [
     {
       category: "For Customers",
       questions: [
-        { q: 'How do you verify beauty specialists?', a: 'Every specialist undergoes rigorous identity validation, background credential review, and portfolio auditing prior to approval. We only accept the top 5% of applicants.' },
+        { q: 'How do you verify Beauty Agents?', a: 'Every beauty agent undergoes rigorous identity validation, background credential review, and portfolio auditing prior to approval. We only accept the top 5% of applicants.' },
         { q: 'Is my booking payment secure?', a: 'Yes. Appointments are recorded with full transparency and verified against completed sessions. Payments are held securely in escrow until the service is successfully completed.' },
         { q: 'Can I reschedule an appointment?', a: 'Absolutely. You can seamlessly manage or reschedule appointments directly via your customer dashboard up to 12 hours before the scheduled time.' },
         { q: 'What happens if a professional is late?', a: 'Our agents operate under strict punctuality guidelines. You will receive a partial refund or discount if a verified delay occurs. We value your time above all else.' },
@@ -159,7 +161,9 @@ const FAQ: React.FC = () => {
             transition={{ duration: 0.55, ease: 'easeOut' }}
             className="relative"
           >
-            <FaqSteppedShowcase />
+            <ParallaxLayer distance={14}>
+              <FaqSteppedShowcase />
+            </ParallaxLayer>
           </motion.div>
         </div>
       </section>
@@ -184,29 +188,66 @@ const FAQ: React.FC = () => {
                 </h2>
               </div>
 
-              <div className="space-y-6">
-                {section.questions.map((faq, idx) => (
-                  <motion.details
-                    key={idx}
-                    initial={{ opacity: 0, scale: 0.98 }}
-                    whileInView={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: idx * 0.1 }}
-                    viewport={{ once: true }}
-                    className="group bg-brand-background dark:bg-[#1A1A1A] rounded-[2rem] border-2 border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/40 transition-all cursor-pointer shadow-lg hover:shadow-xl hover:-translate-y-1 overflow-hidden"
-                  >
-                    <summary className="flex justify-between items-center font-bold text-lg sm:text-xl list-none text-[#1A1A1A] dark:text-white p-6 sm:p-8 select-none">
-                      <span className="pr-8">{faq.q}</span>
-                      <div className="w-10 h-10 rounded-xl bg-brand-surface dark:bg-[#252525] flex items-center justify-center flex-shrink-0 group-open:bg-brand-interactive group-open:text-white transition-colors shadow-sm">
-                        <ChevronRight className="w-5 h-5 group-open:rotate-90 transition-transform" />
-                      </div>
-                    </summary>
-                    <div className="px-6 sm:px-8 pb-6 sm:pb-8 pt-0">
-                      <p className="text-base sm:text-lg text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed border-t border-[#E9ECEF] dark:border-[#2D2D2D] pt-6">
-                        {faq.a}
-                      </p>
-                    </div>
-                  </motion.details>
-                ))}
+              <div className="space-y-4 sm:space-y-5">
+                {section.questions.map((faq, idx) => {
+                  const key = `${sIdx}-${idx}`;
+                  const isOpen = openFaqKey === key;
+                  return (
+                    <motion.div
+                      key={key}
+                      layout
+                      initial={{ opacity: 0, y: 14 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.4, delay: idx * 0.05 }}
+                      viewport={{ once: true }}
+                      className={`bg-brand-background dark:bg-[#1A1A1A] rounded-[2rem] border-2 transition-colors shadow-lg overflow-hidden ${isOpen
+                        ? 'border-brand-interactive/50 shadow-xl'
+                        : 'border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/30'
+                        }`}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => {
+                          triggerHaptic(6);
+                          setOpenFaqKey(isOpen ? null : key);
+                        }}
+                        className="w-full flex justify-between items-center text-left font-bold text-lg sm:text-xl text-[#1A1A1A] dark:text-white p-6 sm:p-8 select-none cursor-pointer"
+                      >
+                        <span className="pr-6">{faq.q}</span>
+                        <motion.span
+                          animate={{ rotate: isOpen ? 90 : 0 }}
+                          transition={MOTION_SPRINGS.snappy}
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors shadow-sm ${isOpen
+                            ? 'bg-brand-interactive text-white'
+                            : 'bg-brand-surface dark:bg-[#252525] text-[#1A1A1A] dark:text-white'
+                            }`}
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </motion.span>
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {isOpen && (
+                          <motion.div
+                            key="answer"
+                            initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            transition={MOTION_SPRINGS.gentle}
+                            className="overflow-hidden"
+                          >
+                            <div className="px-6 sm:px-8 pb-6 sm:pb-8 pt-0">
+                              <p className="text-base sm:text-lg text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed border-t border-[#E9ECEF] dark:border-[#2D2D2D] pt-6">
+                                {faq.a}
+                              </p>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </motion.div>
+                  );
+                })}
               </div>
             </motion.div>
           ))}

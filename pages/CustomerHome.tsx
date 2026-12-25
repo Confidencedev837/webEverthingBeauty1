@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Service, Agent, Booking, BookingStatus, UserRole, VerificationStatus } from '../types';
+import { MOTION_SPRINGS } from '../components/motion/MotionPrimitives';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import { getServices, getAgents, getBookingsForUser, isVideoUrl, getCached } from '../services/supabaseService';
@@ -436,7 +437,7 @@ const CustomerHome: React.FC = () => {
                   ) : (
                     <>
                       <span className="text-brand-interactive font-black">{filteredServices.length}</span> Services and{' '}
-                      <span className="text-brand-interactive font-black">{filteredAgents.length}</span> Specialists found for{' '}
+                      <span className="text-brand-interactive font-black">{filteredAgents.length}</span> Beauty Agents found for{' '}
                       <span className="text-[#1A1A1A] dark:text-white font-black">"{search}"</span>
                     </>
                   )}
@@ -488,7 +489,7 @@ const CustomerHome: React.FC = () => {
                   : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
               >
-                <span>Specialists</span>
+                <span>Beauty Agents</span>
                 <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${searchTab === 'specialists' ? 'bg-white/20 text-white' : 'bg-black/5 dark:bg-white/10 text-[#6C757D] dark:text-[#AAA]'
                   }`}>
                   {filteredAgents.length}
@@ -547,9 +548,9 @@ const CustomerHome: React.FC = () => {
                   <div>
                     <div className="flex items-center justify-between mb-4">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-brand-interactive block">Verified Artists</span>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-brand-interactive block">Verified Beauty Agents</span>
                         <h3 className="text-lg sm:text-xl font-serif font-black text-[#1A1A1A] dark:text-white">
-                          Matching Specialists ({filteredAgents.length})
+                          Matching Beauty Agents ({filteredAgents.length})
                         </h3>
                       </div>
                       {filteredAgents.length > 2 && (
@@ -606,7 +607,7 @@ const CustomerHome: React.FC = () => {
                                     fill="#1D9BF0"
                                     stroke="#FFFFFF"
                                     strokeWidth={2}
-                                    aria-label="Verified specialist"
+                                    aria-label="Verified beauty agent"
                                   />
                                 )}
                               </h4>
@@ -660,16 +661,23 @@ const CustomerHome: React.FC = () => {
                   </div>
 
                   {filteredServices.length > 0 ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {filteredServices.map((service, index) => (
-                        <ServiceCard
-                          key={service.id}
-                          service={service}
-                          index={index}
-                          onBook={handleBookService}
-                        />
-                      ))}
-                    </div>
+                    <LayoutGroup id="cust-home-all-services">
+                      <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {filteredServices.map((service, index) => (
+                          <motion.div
+                            key={service.id}
+                            layout="position"
+                            transition={MOTION_SPRINGS.gentle}
+                          >
+                            <ServiceCard
+                              service={service}
+                              index={index}
+                              onBook={handleBookService}
+                            />
+                          </motion.div>
+                        ))}
+                      </motion.div>
+                    </LayoutGroup>
                   ) : (
                     <div className="text-center py-12 bg-white dark:bg-[#161616] rounded-3xl border border-[#E9ECEF] dark:border-[#262626]">
                       <p className="text-sm text-[#6C757D]">No matching service treatments found.</p>
@@ -749,7 +757,7 @@ const CustomerHome: React.FC = () => {
                                     fill="#1D9BF0"
                                     stroke="#FFFFFF"
                                     strokeWidth={2}
-                                    aria-label="Verified specialist"
+                                    aria-label="Verified beauty agent"
                                   />
                                 )}
                               </h4>
@@ -799,7 +807,7 @@ const CustomerHome: React.FC = () => {
                   </div>
                 ) : (
                   <div className="text-center py-16 bg-white dark:bg-[#161616] rounded-3xl border border-[#E9ECEF] dark:border-[#262626]">
-                    <p className="text-sm text-[#6C757D]">No specialists found matching "{search}".</p>
+                    <p className="text-sm text-[#6C757D]">No beauty agents found matching "{search}".</p>
                   </div>
                 )}
               </div>
@@ -874,14 +882,14 @@ const CustomerHome: React.FC = () => {
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold">
                           <span
                             className={`inline-flex items-center gap-1.5 ${booking.status === BookingStatus.CONFIRMED
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-amber-600 dark:text-amber-400'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
                               }`}
                           >
                             <span
                               className={`w-2 h-2 rounded-full ${booking.status === BookingStatus.CONFIRMED
-                                  ? 'bg-emerald-500'
-                                  : 'bg-amber-500'
+                                ? 'bg-emerald-500'
+                                : 'bg-amber-500'
                                 }`}
                             />
                             <span>
@@ -913,11 +921,11 @@ const CustomerHome: React.FC = () => {
                               booking.agentAvatar ||
                               `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#6C35A6" /><text x="50%" y="50%" fill="white" font-family="sans-serif" font-size="40" font-weight="bold" text-anchor="middle" dominant-baseline="central">${((agentInfo as any)?.name || booking.agentName || 'EB').slice(0, 2).toUpperCase()}</text></svg>`)}`
                             }
-                            alt={agentInfo?.name || booking.agentName || 'Specialist'}
+                            alt={agentInfo?.name || booking.agentName || 'Beauty Agent'}
                             className="w-6 h-6 rounded-full aspect-square object-cover shrink-0"
                           />
                           <span className="font-semibold text-[#191521] dark:text-white truncate">
-                            {agentInfo?.name || booking.agentName || 'Specialist'}
+                            {agentInfo?.name || booking.agentName || 'Beauty Agent'}
                           </span>
                         </div>
                       </div>
@@ -983,7 +991,7 @@ const CustomerHome: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-3 mb-4">
                 <h2 className="text-lg sm:text-2xl font-serif font-black text-[#1A1A1A] dark:text-white">
-                  {nearMeActive ? `Specialists Within ${nearMeRadiusKm} km` : 'Specialists Near You'}
+                  {nearMeActive ? `Beauty Agents Within ${nearMeRadiusKm} km` : 'Beauty Agents Near You'}
                 </h2>
                 <Link
                   to="/agents?all=true"
@@ -1051,7 +1059,7 @@ const CustomerHome: React.FC = () => {
                                     fill="#1D9BF0"
                                     stroke="#FFFFFF"
                                     strokeWidth={2}
-                                    aria-label="Verified specialist"
+                                    aria-label="Verified beauty agent"
                                   />
                                 )}
                               </h4>
@@ -1106,7 +1114,7 @@ const CustomerHome: React.FC = () => {
               ) : (
                 <div className="py-10 px-5 rounded-3xl bg-white dark:bg-[#161616] border border-[#E5DCF2] dark:border-white/[0.08] text-center space-y-3">
                   <p className="text-sm font-bold text-[#1A1A1A] dark:text-white">
-                    No specialists found within {nearMeRadiusKm} km yet
+                    No beauty agents found within {nearMeRadiusKm} km yet
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {nearMeRadiusKm < 40 && (

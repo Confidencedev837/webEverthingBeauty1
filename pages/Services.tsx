@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Search, SlidersHorizontal, MapPin, LocateFixed, ChevronLeft, ChevronRight, ArrowUp, RefreshCw, AlertCircle, X, Compass, Tag, Heart, Bookmark } from 'lucide-react';
+import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
+import { MOTION_SPRINGS } from '../components/motion/MotionPrimitives';
+import { Search, SlidersHorizontal, MapPin, LocateFixed, ChevronLeft, ChevronRight, ArrowUp, RefreshCw, AlertCircle, X, Compass, Tag, Heart, Bookmark, Loader2 } from 'lucide-react';
 import { Service, Agent, UserRole } from '../types';
 import { getServices, getAgents, getFavoriteServiceIds, getLikedServiceIds, getCached } from '../services/supabaseService';
-import { searchServicesIntelligently } from '../services/intelligentSearch';
+import { searchServicesIntelligently, AiNormalizedQuery } from '../services/intelligentSearch';
+import { shouldTriggerAiNormalization, normalizeSearchQueryWithAi } from '../services/aiSearchService';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import ServiceCard from '../components/ServiceCard';
@@ -230,17 +232,69 @@ const Services: React.FC = () => {
   }, []);
 
   const isSearchActive = search.trim().length > 0;
+  const [aiNormState, setAiNormState] = useState<{ query: string; data: AiNormalizedQuery } | null>(null);
+  const [isRefiningSearch, setIsRefiningSearch] = useState(false);
 
-  // Real-time intelligent search evaluation
+  const activeAiOverride = useMemo(() => {
+    const trimmed = search.trim().toLowerCase();
+    if (!trimmed || !aiNormState || aiNormState.query !== trimmed) return null;
+    return aiNormState.data;
+  }, [search, aiNormState]);
+
+  // Layer 1: Instant local Nigerian beauty semantic search (<2ms)
+  const localSearchResult = useMemo(() => {
+    if (!isSearchActive) return null;
+    return searchServicesIntelligently(services || [], search, priceRange);
+  }, [services, search, isSearchActive, priceRange]);
+
+  // Layer 2: Optional Gemini Flash normalization fallback for complex/unmatched natural sentences
+  useEffect(() => {
+    const trimmed = search.trim();
+    const normKey = trimmed.toLowerCase();
+    if (!isSearchActive || !localSearchResult) {
+      setIsRefiningSearch(false);
+      return;
+    }
+    if (aiNormState?.query === normKey) {
+      setIsRefiningSearch(false);
+      return;
+    }
+    if (!shouldTriggerAiNormalization(trimmed, localSearchResult)) {
+      setIsRefiningSearch(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setIsRefiningSearch(true);
+      void normalizeSearchQueryWithAi(trimmed, controller.signal).then((normalized) => {
+        if (controller.signal.aborted) return;
+        setIsRefiningSearch(false);
+        if (normalized) {
+          setAiNormState({ query: normKey, data: normalized });
+        }
+      });
+    }, 520);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search, isSearchActive, localSearchResult, aiNormState?.query]);
+
+  // Real-time hybrid intelligent search evaluation (Layer 1 + optional Layer 2 normalization)
   const intelligentResult = useMemo(() => {
     if (isSearchActive) {
-      const res = searchServicesIntelligently(services || [], search, priceRange);
+      const base = activeAiOverride
+        ? searchServicesIntelligently(services || [], search, priceRange, activeAiOverride)
+        : localSearchResult || searchServicesIntelligently(services || [], search, priceRange);
+      let matches = base.matches;
       if (specialFilter === 'favorites') {
-        res.matches = res.matches.filter(s => userFavIds.includes(s.id));
+        matches = matches.filter(s => userFavIds.includes(s.id));
       } else if (specialFilter === 'liked') {
-        res.matches = res.matches.filter(s => userLikedIds.includes(s.id));
+        matches = matches.filter(s => userLikedIds.includes(s.id));
       }
-      return res;
+      return { ...base, matches };
     }
     const matched = (services || []).filter(service => {
       if (!service) return false;
@@ -255,9 +309,10 @@ const Services: React.FC = () => {
       isFallback: false,
       detectedCategory: null,
       suggestedQueries: [] as string[],
-      message: null as string | null
+      message: null as string | null,
+      intent: undefined,
     };
-  }, [services, search, isSearchActive, selectedCategory, priceRange, specialFilter, userFavIds, userLikedIds]);
+  }, [services, search, isSearchActive, selectedCategory, priceRange, specialFilter, userFavIds, userLikedIds, activeAiOverride, localSearchResult]);
 
   const sortedServices = useMemo(() => {
     let list = [...(intelligentResult?.matches || [])];
@@ -372,7 +427,9 @@ const Services: React.FC = () => {
               }}
               services={services}
               agents={agents}
-              placeholder="Search services, hairstyles, glam, pro name, Lagos, Ibadan..."
+              aiOverride={activeAiOverride}
+              isRefining={isRefiningSearch}
+              placeholder="Try 'knotless braids in Lekki under 25k', 'barb my hair', 'soft glam'..."
             />
           </div>
 
@@ -381,29 +438,47 @@ const Services: React.FC = () => {
             <motion.div
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
-              className="flex items-center justify-between px-3 sm:px-4 max-w-2xl mx-auto mb-2"
+              className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 max-w-2xl mx-auto mb-2"
             >
-              <div className="flex items-center space-x-2 text-xs font-bold text-[#6C757D] dark:text-[#A0A0A0]">
-                <span className="w-2 h-2 rounded-full bg-brand-interactive animate-ping" />
-                <span>
-                  {intelligentResult.isFallback ? (
-                    <>
-                      Related suggestions for <span className="text-[#1A1A1A] dark:text-white font-black">"{search}"</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-brand-interactive font-black">{sortedServices.length}</span> live results for{' '}
-                      <span className="text-[#1A1A1A] dark:text-white font-black">"{search}"</span>
-                    </>
-                  )}
-                </span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#6C757D] dark:text-[#A0A0A0]">
+                {isRefiningSearch ? (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-brand-interactive dark:text-brand-accent">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Refining your search...</span>
+                  </span>
+                ) : intelligentResult.isFallback ? (
+                  <span>
+                    Closest matches for <span className="text-[#1A1A1A] dark:text-white font-bold">&ldquo;{search}&rdquo;</span>
+                  </span>
+                ) : (
+                  <span>
+                    <span className="text-brand-interactive dark:text-brand-accent font-bold tabular-nums">{sortedServices.length}</span>{' '}
+                    {sortedServices.length === 1 ? 'service' : 'services'} matched
+                    {intelligentResult.intent?.matchedCategories?.[0] && (
+                      <> · <span className="text-[#1A1A1A] dark:text-white font-semibold">{intelligentResult.intent.matchedCategories[0]}</span></>
+                    )}
+                    {intelligentResult.intent?.detectedLocationLabel && (
+                      <> · <span className="text-[#1A1A1A] dark:text-white font-semibold">{intelligentResult.intent.detectedLocationLabel}</span></>
+                    )}
+                    {intelligentResult.intent?.detectedMaxPrice && (
+                      <> · <span className="text-[#1A1A1A] dark:text-white font-semibold">Under ₦{intelligentResult.intent.detectedMaxPrice.toLocaleString()}</span></>
+                    )}
+                    {intelligentResult.intent?.detectedMaxDurationMins && (
+                      <> · <span className="text-[#1A1A1A] dark:text-white font-semibold">Within {intelligentResult.intent.detectedMaxDurationMins} mins</span></>
+                    )}
+                  </span>
+                )}
               </div>
               <button
-                onClick={() => setSearch('')}
-                className="text-xs font-black text-brand-interactive hover:underline flex items-center space-x-1 cursor-pointer bg-brand-interactive/10 px-3 py-1.5 rounded-xl transition-all active:scale-95"
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setAiNormState(null);
+                }}
+                className="text-xs font-semibold text-brand-interactive dark:text-brand-accent hover:underline flex items-center gap-1 cursor-pointer py-1 transition-colors shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>Clear & show filters</span>
+                <span>Clear Search</span>
               </button>
             </motion.div>
           ) : (
@@ -631,88 +706,94 @@ const Services: React.FC = () => {
 
         {/* Results */}
         <div id="services-catalog-start">
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-12">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-80 bg-brand-background dark:bg-[#1A1A1A] rounded-3xl animate-pulse border border-[#E9ECEF] dark:border-[#2D2D2D] p-6 flex flex-col justify-between">
-                <div className="w-full h-44 bg-gray-200 dark:bg-white/5 rounded-2xl mb-4" />
-                <div className="space-y-3">
-                  <div className="h-4 bg-gray-200 dark:bg-white/5 rounded w-3/4" />
-                  <div className="h-3 bg-gray-200 dark:bg-white/5 rounded w-1/2" />
-                  <div className="h-4 bg-gray-200 dark:bg-white/5 rounded w-1/4 mt-2" />
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-12">
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="h-80 bg-brand-background dark:bg-[#1A1A1A] rounded-3xl animate-pulse border border-[#E9ECEF] dark:border-[#2D2D2D] p-6 flex flex-col justify-between">
+                  <div className="w-full h-44 bg-gray-200 dark:bg-white/5 rounded-2xl mb-4" />
+                  <div className="space-y-3">
+                    <div className="h-4 bg-gray-200 dark:bg-white/5 rounded w-3/4" />
+                    <div className="h-3 bg-gray-200 dark:bg-white/5 rounded w-1/2" />
+                    <div className="h-4 bg-gray-200 dark:bg-white/5 rounded w-1/4 mt-2" />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 md:gap-6 lg:gap-8 mb-12">
-            {sortedServices.length > 0 ? (
-              paginatedServices.map((service, idx) => {
-                const distKm =
-                  nearMeActive && userCoords
-                    ? getDistanceKmToLocation(userCoords, service.agentLocation)
-                    : null;
-                return (
-                  <ServiceCard
-                    key={service.id}
-                    service={service}
-                    index={idx}
-                    isHighlighted={service.id === highlightedId}
-                    distanceLabel={distKm !== null ? formatDistanceAndEta(distKm) : undefined}
-                  />
-                );
-              })
-            ) : (
-              <div className="col-span-full py-16 sm:py-24 md:py-32 text-center bg-brand-background dark:bg-[#1A1A1A] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] p-8 shadow-xl">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-surface dark:bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 text-brand-interactive shadow-[0_0_15px_rgba(108,53,166,0.2)]">
-                  <Search className="w-8 h-8 sm:w-10 sm:h-10" />
-                </div>
-                <h3 className="text-xl sm:text-2xl font-bold mb-2">
-                  {nearMeActive ? `No services within ${nearMeRadiusKm} km` : 'No services found'}
-                </h3>
-                <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A09BAE] px-4 max-w-md mx-auto">
-                  {services.length === 0
-                    ? 'No beauty services are available right now. Check back soon.'
-                    : nearMeActive
-                      ? 'Try widening your distance range or view all specialists across Nigeria.'
-                      : 'Try adjusting your search criteria or explore another category.'}
-                </p>
-                {services.length > 0 && (
-                  <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                    {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNearMeRadiusKm(NEAR_ME_MAX_KM);
-                          setCurrentPage(1);
-                        }}
-                        className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
+              ))}
+            </div>
+          ) : (
+            <LayoutGroup id="services-catalog-grid">
+              <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 md:gap-6 lg:gap-8 mb-12">
+                {sortedServices.length > 0 ? (
+                  paginatedServices.map((service, idx) => {
+                    const distKm =
+                      nearMeActive && userCoords
+                        ? getDistanceKmToLocation(userCoords, service.agentLocation)
+                        : null;
+                    return (
+                      <motion.div
+                        key={service.id}
+                        layout="position"
+                        transition={MOTION_SPRINGS.gentle}
                       >
-                        Widen to {NEAR_ME_MAX_KM} km
-                      </button>
+                        <ServiceCard
+                          service={service}
+                          index={idx}
+                          isHighlighted={service.id === highlightedId}
+                          distanceLabel={distKm !== null ? formatDistanceAndEta(distKm) : undefined}
+                        />
+                      </motion.div>
+                    );
+                  })
+                ) : (
+                  <div className="col-span-full py-16 sm:py-24 md:py-32 text-center bg-brand-background dark:bg-[#1A1A1A] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] p-8 shadow-xl">
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-surface dark:bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 text-brand-interactive shadow-[0_0_15px_rgba(108,53,166,0.2)]">
+                      <Search className="w-8 h-8 sm:w-10 sm:h-10" />
+                    </div>
+                    <h3 className="text-xl sm:text-2xl font-bold mb-2">
+                      {nearMeActive ? `No services within ${nearMeRadiusKm} km` : 'No services found'}
+                    </h3>
+                    <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A09BAE] px-4 max-w-md mx-auto">
+                      {services.length === 0
+                        ? 'No beauty services are available right now. Check back soon.'
+                        : nearMeActive
+                          ? 'Try widening your distance range or view all beauty agents across Nigeria.'
+                          : 'Try adjusting your search criteria or explore another category.'}
+                    </p>
+                    {services.length > 0 && (
+                      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                        {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNearMeRadiusKm(NEAR_ME_MAX_KM);
+                              setCurrentPage(1);
+                            }}
+                            className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
+                          >
+                            Widen to {NEAR_ME_MAX_KM} km
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNearMeActive(false);
+                            setSearch('');
+                            setSelectedCategory('All');
+                            setCurrentPage(1);
+                          }}
+                          className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
+                            ? 'bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-white border border-brand-interactive/25'
+                            : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90'
+                            }`}
+                        >
+                          {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
+                        </button>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNearMeActive(false);
-                        setSearch('');
-                        setSelectedCategory('All');
-                        setCurrentPage(1);
-                      }}
-                      className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${
-                        nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
-                          ? 'bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-white border border-brand-interactive/25'
-                          : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90'
-                      }`}
-                    >
-                      {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
-                    </button>
                   </div>
                 )}
-              </div>
-            )}
-          </div>
-        )}
+              </motion.div>
+            </LayoutGroup>
+          )}
         </div>
 
         {/* Pagination Controls */}

@@ -8,6 +8,7 @@ export type EmailTemplateType =
   | 'BOOKING_REMINDER'
   | 'BOOKING_COMPLETION_CODE'
   | 'ADMIN_ALERT'
+  | 'ADMIN_DIRECT_NOTE'
   | 'AGENT_VERIFIED'
   | 'AGENT_REJECTED'
   | 'WELCOME_CLIENT'
@@ -16,6 +17,7 @@ export type EmailTemplateType =
   | 'SOCIAL_PROFILE_VIEW'
   | 'SOCIAL_SERVICE_LIKE'
   | 'SOCIAL_SERVICE_MILESTONE'
+  | 'SOCIAL_ENGAGEMENT_DIGEST'
   | 'PROMO_CAMPAIGN'
   | 'CONTACT_MESSAGE';
 
@@ -81,6 +83,40 @@ async function dispatchEmailEdge(body: {
     return { sent: false, reason: message };
   } finally {
     clearTimeout(timeoutId);
+  }
+}
+
+const ACTIVITY_EDGE_URL = `${SUPABASE_BASE_URL}/functions/v1/record-service-activity`;
+
+/**
+ * Records a privacy-safe view/like/save event with viewer city/area resolved server-side from IP
+ * (or Vercel geo headers via /api/eb) so Beauty Agents receive 1-3x daily location-rich digests.
+ */
+export async function recordServiceActivity(params: {
+  serviceId: string;
+  eventType: 'view' | 'like' | 'save';
+  viewerUserId?: string;
+  viewerAreaHint?: string;
+}): Promise<void> {
+  if (!params.serviceId) return;
+  try {
+    await fetch(ACTIVITY_EDGE_URL, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      },
+      body: JSON.stringify({
+        serviceId: params.serviceId,
+        eventType: params.eventType,
+        ...(params.viewerUserId ? { viewerUserId: params.viewerUserId } : {}),
+        ...(params.viewerAreaHint ? { viewerAreaHint: params.viewerAreaHint } : {}),
+      }),
+    });
+  } catch {
+    // Non-blocking analytics call; never disrupt user browsing
   }
 }
 
@@ -258,12 +294,37 @@ export async function sendAgentVerificationEmail(params: {
   agentEmail?: string | null;
   agentName: string;
   status: 'verified' | 'rejected';
-}): Promise<void> {
-  await dispatchEmailEdge({
+  reason?: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  return dispatchEmailEdge({
     to: params.agentEmail || undefined,
     recipientUserId: params.agentId,
+    replyTo: 'ebeautyuniversal@gmail.com',
     template: params.status === 'verified' ? 'AGENT_VERIFIED' : 'AGENT_REJECTED',
-    data: { agentName: params.agentName },
+    data: {
+      agentName: params.agentName,
+      ...(params.reason?.trim() ? { reason: params.reason.trim() } : {}),
+    },
+  });
+}
+
+export async function sendAdminDirectEmailToSpecialist(params: {
+  agentId: string;
+  agentEmail?: string | null;
+  agentName: string;
+  subject: string;
+  message: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  return dispatchEmailEdge({
+    to: params.agentEmail || undefined,
+    recipientUserId: params.agentId,
+    replyTo: 'ebeautyuniversal@gmail.com',
+    template: 'ADMIN_DIRECT_NOTE',
+    data: {
+      agentName: params.agentName,
+      subject: params.subject.trim(),
+      message: params.message.trim(),
+    },
   });
 }
 

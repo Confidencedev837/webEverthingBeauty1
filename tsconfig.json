@@ -10,9 +10,12 @@
       "DOM.Iterable"
     ],
     "skipLibCheck": true,
+    "strict": true,
+    "typeRoots": [
+      "./node_modules/@types"
+    ],
     "types": [
-      "node",
-      "vite/client"
+      "node"
     ],
     "moduleResolution": "bundler",
     "isolatedModules": true,
@@ -28,6 +31,7 @@
     "noEmit": true
   },
   "include": [
+    "api",
     "pages",
     "components",
     "context",
@@ -38,12 +42,14 @@
     "constants.ts",
     "App.tsx",
     "index.tsx",
-    "vite.config.ts"
+    "vite.config.ts",
+    "vite-env.d.ts"
   ],
   "exclude": [
     "node_modules",
     "dist",
     "everything-beauty-native",
-    "app"
+    "app",
+    "supabase"
   ]
 }

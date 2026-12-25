@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { AlertTriangle } from 'lucide-react';
+import OriginMorphModal from './motion/OriginMorphModal';
 
 export interface ConfirmActionModalProps {
   isOpen: boolean;
@@ -30,8 +30,6 @@ const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   onConfirm,
   onClose,
 }) => {
-  const prefersReducedMotion = useReducedMotion();
-
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -49,44 +47,21 @@ const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
       : 'bg-gradient-to-r from-[#6C35A6] to-[#562688] hover:from-[#773CB5] hover:to-[#5F2B96] text-white shadow-[0_8px_20px_-4px_rgba(108,53,166,0.45)] focus-visible:ring-brand-interactive';
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center p-4"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="confirm-action-title"
-          aria-describedby={description ? 'confirm-action-desc' : undefined}
-        >
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={() => {
-              if (!isLoading) onClose();
-            }}
-            className="absolute inset-0 bg-black/55 backdrop-blur-sm"
-          />
-
-          {/* Rounded Modal Card */}
-          <motion.div
-            initial={
-              prefersReducedMotion
-                ? { opacity: 1 }
-                : { opacity: 0, scale: 0.93, y: 14 }
-            }
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, scale: 0.95, y: 10 }
-            }
-            transition={{ type: 'spring', stiffness: 440, damping: 32, mass: 0.78 }}
-            className="relative z-10 w-full max-w-md rounded-3xl bg-white dark:bg-[#171421] border border-[#E6DCF2] dark:border-[#2E2740] p-6 sm:p-7 shadow-[0_24px_60px_-12px_rgba(25,12,42,0.35)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)]"
-          >
-            <div className="flex items-start gap-3.5">
+    <OriginMorphModal
+      isOpen={isOpen}
+      onClose={onClose}
+      placement="center"
+      estimatedWidth={448}
+      estimatedHeight={230}
+      targetRadius={24}
+      zIndexClass="z-[90]"
+      disableBackdropClose={isLoading}
+      role="alertdialog"
+      ariaLabelledBy="confirm-action-title"
+      ariaDescribedBy={description ? 'confirm-action-desc' : undefined}
+      surfaceClassName="w-full max-w-md rounded-3xl bg-white dark:bg-[#171421] border border-[#E6DCF2] dark:border-[#2E2740] p-6 sm:p-7 shadow-[0_24px_60px_-12px_rgba(25,12,42,0.35)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden"
+    >
+      <div className="flex items-start gap-3.5">
               <div
                 className={`w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center ${
                   tone === 'danger'
@@ -135,10 +110,7 @@ const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
                 {isLoading ? 'Please wait...' : confirmLabel}
               </button>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    </OriginMorphModal>
   );
 };
 

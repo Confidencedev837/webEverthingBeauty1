@@ -10,7 +10,8 @@ description: >-
 
 Apply these standards whenever crafting user-facing text, safety flows, emails/shares, or coordinating changes.
 
-## 1. 100% Humanized Conversational Voice
+## 1. 100% Humanized Conversational Voice & Unified Terminology
+- **Unified platform terminology (non-negotiable)**: Always call service providers **Beauty Agents** (singular: **Beauty Agent**, compact nav link: `Agents`). Never mix in `Specialist`, `Beauty Professional`, `Professional` (as a person noun), `Beauty Expert`, or generic `Verified Artists` / `Active Artists` (keep specific craft titles like `makeup artist` or `hairstylist` only when naming a trade). Refer to buyers as **Customers** in agent/admin/auth/email contexts, and **never** stamp a `"Customer"` or `"Client"` role badge/label on a regular customer's own Navbar, Dashboard header, or Account/Profile page — keep their own UI completely natural (`Dashboard`, `Edit Profile`, their name & avatar).
 - **Zero developer jargon**: Never expose terms like `pipeline`, `Supabase`, `RPC`, `database`, `webhook`, `NUBAN`, or raw error codes/stack traces in UI copy, snackbars, empty states, or emails. Translate failures into calm, plain next steps.
 - **Natural casing**: Sentence case for headings, descriptions, hints, notices, and email titles (zero unnecessary `uppercase`). Title Case for buttons and primary CTAs (`Book Now`, `Go Back`, `Publish Service`).
 - **Zero emojis and zero `<Sparkles />`**: Never put emojis in UI, emails, logs, comments, or docs. Use `lucide-react` SVG icons only, and never use `<Sparkles />`.
@@ -23,7 +24,13 @@ Apply these standards whenever crafting user-facing text, safety flows, emails/s
   - Never use browser `window.confirm()` or `alert()`.
 - **Discreet internal rules**: Never expose internal moderation or storage mechanics to users (e.g., `"Permanent Platform Record"`, `"booking evidence"`, `"stored permanently"`).
 - **Phone privacy**: Never show specialist phone numbers, `tel:` links, or `wa.me` direct-contact links to customers, and never display banners/pills announcing that phone numbers are hidden. In-app chat is the sole contact channel.
-- **Persistent, non-clipped validation**: Surface required-field validation errors in the responsive `useSnackbar()` toast (full-width safe-area on mobile, keyed deduplication so duplicates never stack).
+- **Visible inline feedback & z-layer safety**: Surface validation errors directly inline on the card/field (especially inside modals/sheets), AND keep `useSnackbar()` at `z-[9999]` so toasts never hide behind overlays.
+- **Photo/document upload verification UX**: Every upload control (Government ID, live selfie, portfolio media) must:
+  1. Validate real image content (magic bytes, file size cap, decoded minimum resolution) instead of trusting extensions.
+  2. Block duplicate identical uploads when two distinct photos are required (e.g., uploading the same photo for both ID and live selfie).
+  3. Show an immediate **live thumbnail preview** (strictly `rounded-full aspect-square` for selfies/avatars), upload spinner, explicit emerald confirmation (`Uploaded safely`), and inline error text right on the row.
+  4. Never store private verification documents in public buckets; store paths in private storage (`kyc_documents`) with owner + admin RLS and temporary signed URLs.
+- **Actionable admin moderation & communication**: Every admin approval/decline flow must provide side-by-side full-resolution photo inspection, selectable + custom decline reasons saved to the database and emailed to the user, and a direct `"Email Specialist"` option so admins can explain issues clearly.
 - **No false financial copy**: Never display misleading refund/credit figures for bookings that were never paid.
 
 ## 3. Emails & Rich Social Link Previews

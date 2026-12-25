@@ -479,11 +479,11 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full p-4 bg-white dark:bg-[#121212] border border-[#E5DCF2] dark:border-white/10 rounded-2xl text-sm text-[#191521] dark:text-white outline-none focus:border-brand-interactive transition-colors resize-none"
-                placeholder="Tell clients what they get, plus a few hashtags like #KnotlessBraids #LagosHair"
+                placeholder="Tell customers what they get, plus a few hashtags like #KnotlessBraids #LagosHair"
               />
               <div className="mt-2.5 border-l-2 border-amber-400 pl-3 py-0.5 space-y-2">
                 <p className="text-xs text-[#5E586B] dark:text-[#B8B2C6] leading-relaxed">
-                  Add 3 to 5 hashtags so clients searching nearby find your post faster.
+                  Add 3 to 5 hashtags so customers searching nearby find your post faster.
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {suggestedTags.map((tag) => (

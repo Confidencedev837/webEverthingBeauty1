@@ -3,6 +3,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Users, CheckCircle, Star, Search, Calendar, ChevronRight, ArrowRight, Shield, ShieldCheck, MapPin, Camera, Zap, TrendingUp } from 'lucide-react';
 import StatBlock from '../components/StatBlock';
+import {
+  OrganicHeroBlob,
+  ParallaxLayer,
+  MOTION_EASINGS,
+} from '../components/motion/MotionPrimitives';
 import ServiceCard from '../components/ServiceCard';
 import Typewriter, { TypewriterPhrase } from '../components/Typewriter';
 import {
@@ -192,7 +197,7 @@ const GuestHome: React.FC = () => {
               <img
                 src={HERO_IMAGES[currentSlide]}
                 className="w-full h-full object-cover object-[center_28%] sm:object-center md:object-[72%_center] lg:object-right"
-                alt="Beauty Professional"
+                alt="Beauty Agent"
               />
             </motion.div>
           </AnimatePresence>
@@ -200,19 +205,20 @@ const GuestHome: React.FC = () => {
           {/* Responsive Scrim: on phones a gentle vertical gradient keeps the subject visible; on desktop horizontal */}
           <div className="absolute inset-0 z-10 bg-gradient-to-t from-white via-white/70 to-white/20 dark:from-[#0D0D0D] dark:via-[#0D0D0D]/75 dark:to-[#0D0D0D]/20 md:bg-gradient-to-r md:from-white md:via-white/80 md:to-transparent md:dark:from-[#0D0D0D] md:dark:via-[#0D0D0D]/90 md:dark:to-transparent" />
           <div className="absolute inset-0 z-10 bg-gradient-to-b from-white/70 via-transparent to-transparent dark:from-[#0D0D0D]/70 md:hidden" />
+          <OrganicHeroBlob className="absolute -left-24 top-10 z-10 w-[34rem] h-[34rem] opacity-75 dark:opacity-60 blur-xl" />
         </div>
 
         <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
           <motion.div
-            initial={{ opacity: 0, x: -80, y: 80 }}
-            animate={{ opacity: 1, x: 0, y: 0 }}
-            transition={{ type: "spring", stiffness: 40, damping: 18 }}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.65, ease: MOTION_EASINGS.appleEaseOut }}
             className="max-w-7xl md:max-w-3xl lg:max-w-4xl"
           >
             <motion.div
-              initial={{ opacity: 0, y: 40 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 }}
+              transition={{ delay: 0.12, duration: 0.5, ease: MOTION_EASINGS.appleEaseOut }}
               className="inline-flex items-center font-editorial text-[#9E7614] dark:text-brand-gold-soft text-sm sm:text-base font-medium mb-6 sm:mb-8"
             >
               <span>elite on-demand beauty</span>
@@ -223,7 +229,7 @@ const GuestHome: React.FC = () => {
             </h1>
 
             <p className="text-lg md:text-xl text-[#6C757D] dark:text-[#B0B0B0] mb-10 max-w-xl font-medium leading-relaxed">
-              Discover Lagos and Ibadan&apos;s finest beauty specialists. On-demand, in-shop, or hybrid—instantly.
+              Discover Lagos and Ibadan&apos;s finest Beauty Agents. On-demand, in-shop, or hybrid—instantly.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 sm:items-center">
@@ -231,7 +237,7 @@ const GuestHome: React.FC = () => {
                 to="/services?all=true"
                 className="group relative px-7 py-3.5 sm:px-10 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] text-base sm:text-lg font-black hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-[0_20px_40px_rgba(108,53,166,0.3)] sm:shadow-[0_30px_60px_rgba(108,53,166,0.4)] text-center overflow-hidden whitespace-nowrap"
               >
-                <span className="relative z-10">Book a Professional</span>
+                <span className="relative z-10">Book a Beauty Agent</span>
                 <motion.div className="absolute inset-0 bg-white/20 -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
               </Link>
 
@@ -266,7 +272,7 @@ const GuestHome: React.FC = () => {
                 Book verified beauty services
               </h2>
               <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] mt-2 max-w-xl font-medium">
-                Transparent Naira pricing, real specialist portfolios, and doorstep or studio appointments across Nigeria.
+                Transparent Naira pricing, real beauty agent portfolios, and doorstep or studio appointments across Nigeria.
               </p>
             </div>
             <Link
@@ -343,14 +349,14 @@ const GuestHome: React.FC = () => {
                     trusted talent
                   </p>
                   <h3 className="text-2xl sm:text-3xl font-serif font-bold text-[#1A1A1A] dark:text-white">
-                    Featured beauty specialists
+                    Featured Beauty Agents
                   </h3>
                 </div>
                 <Link
                   to="/agents"
                   className="inline-flex items-center space-x-1.5 text-sm font-black text-[#9E7614] dark:text-brand-gold-soft hover:underline shrink-0"
                 >
-                  <span>View All Specialists</span>
+                  <span>View All Beauty Agents</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
               </div>
@@ -417,7 +423,7 @@ const GuestHome: React.FC = () => {
                       </div>
 
                       <p className="text-xs sm:text-[13px] font-sans font-medium text-[#5A5A6B] dark:text-[#C5BFD1] leading-relaxed line-clamp-2 mb-5">
-                        {agent.bio?.trim() || 'Verified beauty specialist available for doorstep and studio appointments.'}
+                        {agent.bio?.trim() || 'Verified Beauty Agent available for doorstep and studio appointments.'}
                       </p>
                     </div>
 
@@ -445,7 +451,7 @@ const GuestHome: React.FC = () => {
             <StatBlock
               number={Math.max(metrics.totalAgents, 45)}
               suffix="+"
-              label="Verified Specialists"
+              label="Verified Beauty Agents"
               icon={<Users />}
               microTexts={["Vetted & Certified Artists", "Nationwide Coverage"]}
             />
@@ -461,14 +467,14 @@ const GuestHome: React.FC = () => {
               suffix="+"
               label="Total Reservations"
               icon={<CheckCircle />}
-              microTexts={["Doorstep & Studio Sessions", "Client Satisfaction Focused"]}
+              microTexts={["Doorstep & Studio Sessions", "Customer Satisfaction Focused"]}
             />
             <StatBlock
               number={5}
               suffix="/5.0"
               label="Platform Standard"
               icon={<Star />}
-              microTexts={["Real Client Reviews", "Strict Quality Checks"]}
+              microTexts={["Real Customer Reviews", "Strict Quality Checks"]}
             />
           </div>
         </div>
@@ -518,7 +524,7 @@ const GuestHome: React.FC = () => {
               {
                 step: "02",
                 title: "Check Real Work",
-                desc: "Inspect verified specialist portfolios, locations, and real client reviews.",
+                desc: "Inspect verified beauty agent portfolios, locations, and real customer reviews.",
                 icon: <Camera className="w-8 h-8" />,
                 image: "/images/steps/examine-friends.png",
                 imageClassName: "w-[21rem] sm:w-[22rem] md:w-[23rem] -bottom-3 -right-3"
@@ -534,7 +540,7 @@ const GuestHome: React.FC = () => {
               {
                 step: "04",
                 title: "Styled at Home",
-                desc: "Your specialist arrives on schedule and delivers salon-grade results.",
+                desc: "Your beauty agent arrives on schedule and delivers salon-grade results.",
                 icon: <Zap className="w-8 h-8" />,
                 image: "/images/steps/radiate-twists-profile.png",
                 imageClassName: "w-[12rem] sm:w-[13.5rem] md:w-[14.5rem] -bottom-3 -right-2"
@@ -561,29 +567,31 @@ const GuestHome: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Animated Bottom-Right Illustration with Subtle Yellow Accent Halo Glow */}
+                {/* Animated Bottom-Right Illustration with Layered Depth Parallax & Golden Halo */}
                 {item.image && (
                   <motion.div
-                    initial={{ opacity: 0, x: -80, rotate: -22, scale: 0.8 }}
-                    whileInView={{ opacity: 1, x: 0, rotate: 0, scale: 1 }}
-                    viewport={{ amount: 0.5 }}
+                    initial={{ opacity: 0, y: 28, scale: 0.92 }}
+                    whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                    viewport={{ once: true, amount: 0.35 }}
                     transition={{
                       type: "spring",
                       stiffness: 260,
-                      damping: 14,
-                      mass: 0.7,
-                      delay: 0.1
+                      damping: 22,
+                      mass: 0.8,
+                      delay: 0.08
                     }}
                     className={`absolute pointer-events-none select-none z-10 ${item.imageClassName || "w-[21rem] sm:w-[22rem] md:w-[23rem] -bottom-3 -right-3"}`}
                   >
-                    {/* Subtle Yellow Accent Halo Glow */}
-                    <div className="absolute inset-0 -inset-x-4 -inset-y-4 bg-gradient-to-tr from-amber-400/25 via-amber-300/15 to-transparent rounded-full blur-2xl pointer-events-none opacity-80" />
+                    <ParallaxLayer distance={16}>
+                      {/* Subtle Yellow Accent Halo Glow */}
+                      <div className="absolute inset-0 -inset-x-4 -inset-y-4 bg-gradient-to-tr from-amber-400/25 via-amber-300/15 to-transparent rounded-full blur-2xl pointer-events-none opacity-80" />
 
-                    <img
-                      src={item.image}
-                      alt={item.title}
-                      className="relative z-10 w-full h-auto object-contain drop-shadow-[0_0_24px_rgba(251,191,36,0.35)] dark:drop-shadow-[0_0_30px_rgba(251,191,36,0.45)]"
-                    />
+                      <img
+                        src={item.image}
+                        alt={item.title}
+                        className="relative z-10 w-full h-auto object-contain drop-shadow-[0_0_24px_rgba(251,191,36,0.35)] dark:drop-shadow-[0_0_30px_rgba(251,191,36,0.45)]"
+                      />
+                    </ParallaxLayer>
                   </motion.div>
                 )}
               </motion.div>
@@ -628,10 +636,10 @@ const GuestHome: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-white font-bold text-sm sm:text-base mb-1">
-                      Verified Specialist Badge
+                      Verified Beauty Agent Badge
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      Stand out to high-intent clients with a vetted profile, portfolio gallery, and real client reviews.
+                      Stand out to high-intent customers with a vetted profile, portfolio gallery, and real customer reviews.
                     </p>
                   </div>
                 </div>
@@ -659,7 +667,7 @@ const GuestHome: React.FC = () => {
                       No Price Haggling
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      Clients see your published Naira rates upfront before booking, eliminating endless back-and-forth in DMs.
+                      Customers see your published Naira rates upfront before booking, eliminating endless back-and-forth in DMs.
                     </p>
                   </div>
                 </div>
@@ -673,7 +681,7 @@ const GuestHome: React.FC = () => {
                       Instant Booking Alerts
                     </h3>
                     <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
-                      Receive email and WhatsApp dispatch alerts the moment a client requests your time, plus profile view nudges.
+                      Receive email and WhatsApp dispatch alerts the moment a customer requests your time, plus profile view nudges.
                     </p>
                   </div>
                 </div>
@@ -681,7 +689,7 @@ const GuestHome: React.FC = () => {
 
               <div className="flex flex-col sm:flex-row gap-3 sm:gap-6">
                 <Link to="/auth" className="group w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] font-black text-sm sm:text-base md:text-lg flex items-center justify-center space-x-3 hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-[0_16px_32px_rgba(108,53,166,0.4)] sm:shadow-[0_20px_40px_rgba(108,53,166,0.5)]">
-                  <span>Join as a Beauty Specialist</span>
+                  <span>Join as a Beauty Agent</span>
                   <ArrowRight className="w-5 h-5 group-hover:translate-x-2 transition-transform duration-300" />
                 </Link>
                 <Link to="/services?all=true" className="w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-white/5 backdrop-blur-2xl text-white border-2 border-white/20 rounded-2xl sm:rounded-[2rem] font-bold text-sm sm:text-base md:text-lg hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center text-center shadow-xl sm:shadow-2xl">
@@ -735,7 +743,7 @@ const GuestHome: React.FC = () => {
               },
               {
                 q: "How do you prevent fake portfolios before I book?",
-                a: "Verified Portfolios Only: Stolen and filtered stock photos are permanently banned. Every beauty agent profile features authentic portfolio photos, recent live client video transformations, and audited reviews from real customers."
+                a: "Verified Portfolios Only: Stolen and filtered stock photos are permanently banned. Every beauty agent profile features authentic portfolio photos, recent live customer video transformations, and audited reviews from real customers."
               },
               {
                 q: "Are there vouchers, discounts, and promo codes for customers?",

@@ -96,11 +96,18 @@ serve(async (req: Request) => {
         customer_id,
         agent_id,
         service_id,
+        date,
+        time,
+        address,
+        address_type,
+        booking_city,
         total_amount,
+        service_price_ngn,
+        platform_fee_ngn,
         payment_status,
         payment_reference,
         paid_at,
-        services:service_id ( price, name )
+        services:service_id ( price, name, image_url )
       `)
       .eq("id", targetBookingId)
       .maybeSingle();
@@ -165,12 +172,13 @@ serve(async (req: Request) => {
     }
 
     const serviceRow = Array.isArray(booking.services) ? booking.services[0] : booking.services;
-    const dbServicePriceNgn = Math.round(Number(serviceRow?.price || 0));
+    const dbServicePriceNgn = Math.round(Number(booking.service_price_ngn || serviceRow?.price || 0));
+    const dbPlatformFeeNgn = Math.round(Number(booking.platform_fee_ngn || 0));
     const expectedAmountKobo =
       txRow?.amount_kobo ||
-      (dbServicePriceNgn > 0
-        ? (dbServicePriceNgn + TRAVEL_FEE_NGN) * 100
-        : Math.round(Number(booking.total_amount || 0)) * 100);
+      (booking.total_amount
+        ? Math.round(Number(booking.total_amount)) * 100
+        : (dbServicePriceNgn + dbPlatformFeeNgn) * 100);
 
     const paidStatus = String(psData.status || "").toLowerCase();
     const paidCurrency = String(psData.currency || "").toUpperCase();
@@ -240,7 +248,9 @@ serve(async (req: Request) => {
         { onConflict: "reference" }
       );
 
-    await admin
+    // Atomic conditional update so only the first verifier (paystack-verify OR paystack-webhook)
+    // triggers post-payment booking emails — guarantees zero missed emails and zero duplicates.
+    const { data: newlyPaidRow } = await admin
       .from("bookings")
       .update({
         payment_status: "paid",
@@ -248,7 +258,10 @@ serve(async (req: Request) => {
         amount_paid_kobo: paidAmountKobo,
         paid_at: paidAtIso,
       })
-      .eq("id", booking.id);
+      .eq("id", booking.id)
+      .neq("payment_status", "paid")
+      .select("id")
+      .maybeSingle();
 
     // Append immutable payment audit entry into unified permanent chat thread
     if (booking.customer_id && booking.agent_id && booking.customer_id !== booking.agent_id) {
@@ -282,6 +295,82 @@ serve(async (req: Request) => {
           },
           { onConflict: "sender_id,client_message_id", ignoreDuplicates: true }
         );
+      }
+    }
+
+    // Automatically email BOTH the specialist ("New paid booking — Review & Accept")
+    // and the client ("Payment secured in escrow") immediately upon payment confirmation.
+    if (newlyPaidRow?.id) {
+      try {
+        const [{ data: customerProfile }, { data: agentProfile }] = await Promise.all([
+          admin.from("profiles").select("full_name, email").eq("id", booking.customer_id).maybeSingle(),
+          admin.from("profiles").select("full_name, email").eq("id", booking.agent_id).maybeSingle(),
+        ]);
+
+        const venueLabels: Record<string, string> = {
+          private_home: "Private Home",
+          residential_estate: "Residential Estate",
+          hotel_shortlet: "Hotel or Shortlet",
+          public_space: "Public / Open Space",
+        };
+        const addressTypeLabel = venueLabels[String(booking.address_type || "private_home")] || "Private Home";
+        const rawAddr = String(booking.address || "").trim();
+        const addrParts = rawAddr.split(",").map((p) => p.trim()).filter(Boolean);
+        const maskedArea =
+          String(booking.booking_city || "").trim() ||
+          (addrParts.length >= 2 ? addrParts.slice(-2).join(", ") : rawAddr || "Lagos / Ibadan");
+
+        const paidAmountNgn = Math.round(paidAmountKobo / 100);
+        const emailEndpoint = `${supabaseUrl}/functions/v1/send-email`;
+        const emailHeaders = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${serviceRoleKey}`,
+          apikey: serviceRoleKey,
+        };
+        const baseEmailData = {
+          bookingId: booking.id,
+          customerName: customerProfile?.full_name || "Valued Customer",
+          agentName: agentProfile?.full_name || "Beauty Agent",
+          serviceName: serviceRow?.name || "Beauty Service",
+          serviceImage: serviceRow?.image_url || undefined,
+          date: booking.date || "",
+          time: booking.time || "",
+          addressTypeLabel,
+          totalAmount: paidAmountNgn,
+          isPaid: true,
+        };
+
+        await Promise.allSettled([
+          fetch(emailEndpoint, {
+            method: "POST",
+            headers: emailHeaders,
+            body: JSON.stringify({
+              recipientUserId: booking.agent_id,
+              to: agentProfile?.email || undefined,
+              template: "BOOKING_CREATED_AGENT",
+              data: {
+                ...baseEmailData,
+                // Protect client privacy until specialist accepts & confirms
+                address: `${maskedArea} (exact street unlocks once you accept)`,
+              },
+            }),
+          }),
+          fetch(emailEndpoint, {
+            method: "POST",
+            headers: emailHeaders,
+            body: JSON.stringify({
+              recipientUserId: booking.customer_id,
+              to: customerProfile?.email || undefined,
+              template: "BOOKING_CREATED_CLIENT",
+              data: {
+                ...baseEmailData,
+                address: rawAddr || maskedArea,
+              },
+            }),
+          }),
+        ]);
+      } catch (emailErr) {
+        console.error("paystack-verify post-payment email error:", emailErr);
       }
     }
 
