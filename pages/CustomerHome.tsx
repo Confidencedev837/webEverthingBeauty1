@@ -830,25 +830,19 @@ const CustomerHome: React.FC = () => {
                             className="group w-[84px] sm:w-[96px] shrink-0 snap-start flex flex-col items-center text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-2xl"
                           >
                             <div className="relative">
-                              <div
-                                className={`w-[74px] h-[74px] sm:w-[84px] sm:h-[84px] aspect-square rounded-full p-[2.5px] transition-transform duration-200 group-hover:scale-[1.04] group-active:scale-95 ${isFollowed
-                                  ? 'bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E]'
-                                  : 'ring-1 ring-black/[0.1] dark:ring-white/[0.16] p-0'
-                                  }`}
-                              >
-                                <div
-                                  className={`w-full h-full rounded-full overflow-hidden aspect-square bg-white dark:bg-[#161616] ${isFollowed ? 'p-[2px]' : ''
-                                    }`}
-                                >
-                                  <img
-                                    src={agent.image || agent.avatar || getInitialsSvg(agent.name)}
-                                    alt={agent.name}
-                                    loading="lazy"
-                                    onError={(e) => {
-                                      e.currentTarget.src = getInitialsSvg(agent.name);
-                                    }}
-                                    className="w-full h-full rounded-full object-cover object-center block"
-                                  />
+                              <div className="w-[76px] h-[76px] sm:w-[86px] sm:h-[86px] aspect-square rounded-full p-[2.5px] bg-gradient-to-tr from-[#32104D] via-[#7B3DB8] to-[#F5B041] transition-transform duration-200 group-hover:scale-[1.04] group-active:scale-95">
+                                <div className="w-full h-full rounded-full p-[2.5px] bg-brand-surface dark:bg-[#0D0D0D] aspect-square">
+                                  <div className="w-full h-full rounded-full overflow-hidden aspect-square bg-white dark:bg-[#161616]">
+                                    <img
+                                      src={agent.image || agent.avatar || getInitialsSvg(agent.name)}
+                                      alt={agent.name}
+                                      loading="lazy"
+                                      onError={(e) => {
+                                        e.currentTarget.src = getInitialsSvg(agent.name);
+                                      }}
+                                      className="w-full h-full rounded-full object-cover object-center block"
+                                    />
+                                  </div>
                                 </div>
                               </div>
 

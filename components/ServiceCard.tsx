@@ -723,19 +723,23 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
               )}
             </div>
 
-            {/* Price & Duration paired directly with Google-rounded Book Now button (unboxed on phones, sleek dock inside PC cards) */}
+            {/* Price & Duration paired closely with Google-rounded Book Now button (right-grouped on phones, full dock inside PC cards) */}
             <div
               className={
                 isPostVariant
-                  ? 'mt-auto pt-1 flex items-center justify-between gap-3 sm:p-2.5 sm:pl-3.5 sm:rounded-2xl sm:bg-brand-surface/75 sm:dark:bg-white/[0.04] sm:border sm:border-brand-interactive/12 sm:dark:border-white/[0.07]'
+                  ? 'mt-auto pt-1 flex items-center justify-end gap-4 sm:justify-between sm:gap-3 sm:p-2.5 sm:pl-3.5 sm:rounded-2xl sm:bg-brand-surface/75 sm:dark:bg-white/[0.04] sm:border sm:border-brand-interactive/12 sm:dark:border-white/[0.07]'
                   : 'mt-auto p-2.5 pl-3.5 rounded-2xl bg-brand-surface/75 dark:bg-white/[0.04] border border-brand-interactive/12 dark:border-white/[0.07] flex items-center justify-between gap-2.5'
               }
             >
-              <div className="min-w-0">
-                <div className="text-[18px] sm:text-[20px] font-black tracking-tight text-brand-primary dark:text-white leading-none tabular-nums truncate">
+              <div className={isPostVariant ? 'min-w-0 text-right sm:text-left' : 'min-w-0'}>
+                <div className="text-[19px] sm:text-[20px] font-black tracking-tight text-brand-primary dark:text-white leading-none tabular-nums truncate">
                   ₦{(service?.price ?? 0).toLocaleString()}
                 </div>
-                <div className="flex items-center gap-1 text-[11.5px] font-semibold text-[#6C757D] dark:text-[#A0A0A0] mt-1">
+                <div
+                  className={`flex items-center gap-1 text-[11.5px] font-semibold text-[#6C757D] dark:text-[#A0A0A0] mt-1 ${
+                    isPostVariant ? 'justify-end sm:justify-start' : ''
+                  }`}
+                >
                   <Clock className="w-3 h-3 text-brand-interactive shrink-0" />
                   <span className="truncate">{service.durationMins || 45} mins</span>
                 </div>
