@@ -219,7 +219,7 @@ const SafetySosDrawer: React.FC<SafetySosDrawerProps> = ({
       disableBackdropClose={sendingSos}
       enableSwipeDown
       ariaLabelledBy="safety-shield-heading"
-      surfaceClassName="w-full sm:max-w-md bg-white dark:bg-[#141418] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+      surfaceClassName="w-full sm:max-w-md bg-white dark:bg-[#141418] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
     >
       {activeBooking && (
         <>
@@ -257,7 +257,11 @@ const SafetySosDrawer: React.FC<SafetySosDrawerProps> = ({
           </div>
 
           {/* Body */}
-          <div className="px-6 py-5 overflow-y-auto divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+          <div
+            data-lenis-prevent
+            style={{ WebkitOverflowScrolling: 'touch' }}
+            className="flex-1 min-h-0 px-6 py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain touch-pan-y divide-y divide-black/[0.06] dark:divide-white/[0.08]"
+          >
             {/* Section 1: 2-Step Emergency SOS */}
             <div className="pb-5 space-y-3">
               <AnimatePresence mode="wait">

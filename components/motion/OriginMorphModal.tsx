@@ -1,4 +1,5 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   IOS_MORPH_SPRING,
@@ -8,6 +9,33 @@ import {
   getRecentMorphOrigin,
   refreshMorphOrigin,
 } from './iosMorph';
+import { getLenis } from '../SmoothScroll';
+
+let activeOriginModalLocks = 0;
+let savedHtmlOverflow = '';
+let savedBodyOverflow = '';
+
+function lockBackgroundScroll(): void {
+  if (typeof document === 'undefined') return;
+  if (activeOriginModalLocks === 0) {
+    savedHtmlOverflow = document.documentElement.style.overflow;
+    savedBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    getLenis()?.stop();
+  }
+  activeOriginModalLocks += 1;
+}
+
+function unlockBackgroundScroll(): void {
+  if (typeof document === 'undefined') return;
+  activeOriginModalLocks = Math.max(0, activeOriginModalLocks - 1);
+  if (activeOriginModalLocks === 0) {
+    document.documentElement.style.overflow = savedHtmlOverflow;
+    document.body.style.overflow = savedBodyOverflow;
+    getLenis()?.start();
+  }
+}
 
 export interface OriginMorphModalProps {
   isOpen: boolean;
@@ -64,6 +92,16 @@ const OriginMorphModal: React.FC<OriginMorphModalProps> = ({
   const originRef = useRef<MorphOriginSnapshot | null>(null);
   const wasOpenRef = useRef(false);
 
+  // Pause Lenis and lock background document scroll while any modal/sheet is open
+  // so iOS Safari routes vertical touch gestures strictly into the sheet body.
+  useEffect(() => {
+    if (!isOpen) return;
+    lockBackgroundScroll();
+    return () => {
+      unlockBackgroundScroll();
+    };
+  }, [isOpen]);
+
   // Capture trigger geometry synchronously on the exact render that opens the modal,
   // and refresh its live DOM position when closing so exit shrinks to the exact spot.
   if (isOpen && !wasOpenRef.current) {
@@ -97,11 +135,12 @@ const OriginMorphModal: React.FC<OriginMorphModalProps> = ({
         ? 'items-end sm:items-center justify-center p-0 sm:p-4'
         : 'items-center justify-center p-4';
 
-  return (
+  const modalContent = (
     <AnimatePresence>
       {isOpen && (
         <div
-          className={`fixed inset-0 ${zIndexClass} flex ${alignmentClasses}`}
+          data-lenis-prevent
+          className={`fixed inset-0 ${zIndexClass} flex ${alignmentClasses} overscroll-none`}
           role={role}
           aria-modal="true"
           aria-label={ariaLabel}
@@ -118,12 +157,13 @@ const OriginMorphModal: React.FC<OriginMorphModalProps> = ({
             onClick={() => {
               if (!disableBackdropClose) onClose();
             }}
-            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm touch-none"
           />
 
           {/* Morphing Surface */}
           <motion.div
             key="origin-morph-surface"
+            data-lenis-prevent
             layoutId={useSharedLayout ? layoutId : undefined}
             initial={useSharedLayout ? false : keyframes.initial}
             animate={keyframes.animate}
@@ -137,8 +177,7 @@ const OriginMorphModal: React.FC<OriginMorphModalProps> = ({
                 onClose();
               }
             }}
-            style={{ willChange: 'transform, opacity' }}
-            className={`relative z-10 transform-gpu ${surfaceClassName}`}
+            className={`relative z-10 overscroll-contain ${surfaceClassName}`}
           >
             {children}
           </motion.div>
@@ -146,6 +185,13 @@ const OriginMorphModal: React.FC<OriginMorphModalProps> = ({
       )}
     </AnimatePresence>
   );
+
+  // Portal directly to document.body so every sheet/modal escapes parent stacking contexts
+  // and always renders cleanly above the top header and mobile bottom navigation bar.
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };
 
 export default OriginMorphModal;

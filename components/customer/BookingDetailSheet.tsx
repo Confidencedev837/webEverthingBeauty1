@@ -298,7 +298,7 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       zIndexClass="z-[75]"
       enableSwipeDown
       ariaLabelledBy="booking-detail-sheet-title"
-      surfaceClassName="w-full sm:max-w-lg max-h-[90vh] bg-white dark:bg-[#15131C] rounded-t-[2rem] sm:rounded-3xl border border-[#E5DBF2] dark:border-white/[0.09] shadow-[0_28px_70px_-14px_rgba(25,12,42,0.42)] flex flex-col overflow-hidden"
+      surfaceClassName="w-full sm:max-w-lg max-h-[90%] bg-white dark:bg-[#15131C] rounded-t-[2rem] sm:rounded-3xl border border-[#E5DBF2] dark:border-white/[0.09] shadow-[0_28px_70px_-14px_rgba(25,12,42,0.42)] flex flex-col overflow-hidden"
     >
       {booking && (
         <>
@@ -363,7 +363,8 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
           {/* Scrollable Body */}
           <div
             data-lenis-prevent
-            className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6 overscroll-contain"
+            style={{ WebkitOverflowScrolling: 'touch' }}
+            className="flex-1 min-h-0 overflow-y-auto touch-pan-y px-5 sm:px-6 py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-6 overscroll-contain"
           >
             {/* 1. Live Appointment Journey Timeline (Hidden on cancelled) */}
             {booking.status !== BookingStatus.CANCELLED ? (

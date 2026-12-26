@@ -1060,8 +1060,8 @@ const ServiceDetail: React.FC = () => {
               {/* Features / What's Included */}
               {service.features && service.features.length > 0 && (
                 <div className="mb-10">
-                  <div className="text-[11px] font-black uppercase tracking-[0.2em] text-brand-interactive dark:text-brand-accent mb-3">
-                    What's Included
+                  <div className="text-xs font-semibold text-brand-interactive dark:text-brand-accent mb-3">
+                    What's included
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {service.features.map((item, i) => (
@@ -1215,7 +1215,7 @@ const ServiceDetail: React.FC = () => {
                 className="p-5 sm:p-6 bg-brand-background dark:bg-[#1A1A1A] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] shadow-lg"
               >
                 <div className="mb-4">
-                  <div className="text-[#6C757D] text-xs font-bold uppercase tracking-wider mb-1">Service Price</div>
+                  <div className="text-[#6C757D] dark:text-[#9A95A6] text-xs font-semibold mb-1">Service price</div>
                   <div className="text-3xl sm:text-4xl lg:text-[44px] font-serif font-black text-[#111111] dark:text-white tracking-tight">₦{(service.price ?? 0).toLocaleString()}</div>
                 </div>
 

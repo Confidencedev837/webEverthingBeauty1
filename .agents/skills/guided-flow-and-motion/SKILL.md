@@ -20,8 +20,8 @@ Follow these steps whenever creating or redesigning an interactive user flow, mo
 
 ## 2. Step-by-Step Momentum & 30% Endowed Progress
 - Replace long scrolling forms with 3–5 bite-sized steps.
-- Show a compact circular SVG progress ring in the sticky header that **starts at 30%** on Step 1 so users immediately feel progress.
-- Smoothly interpolate `strokeDashoffset` with a spring transition and shift color gently across stages: royal violet (`#6C35A6`) -> warm amber (`#F59E0B`) -> warm emerald (`#10B981`).
+- Show a **clearly readable progress bar** (`h-2.5` rounded trough + rounded spring fill, never a thin `3.5px` hairline) paired with `Step X of Y` and percentage, **starting at 30%** on Step 1 so users immediately feel momentum.
+- Smoothly shift both the bar fill and percentage color across stages as progress climbs: royal violet (`#6C35A6`, `< 55%`) -> warm amber (`#F59E0B`, `55%–84%`) -> warm emerald (`#10B981`, `85%–100%`), advancing live during form submission.
 - Scroll the step body back to the top when moving between steps, and persist text drafts to `sessionStorage` or `localStorage` where helpful.
 
 ## 3. Tactile iOS-Spring Motion & Spatial Continuity
@@ -30,7 +30,9 @@ Follow these steps whenever creating or redesigning an interactive user flow, mo
 - **Step transitions**: Use `AnimatePresence mode="wait"` with directional horizontal slides (`enter` / `exit` driven by `direction: 1 | -1`).
 - **Press feedback**: `whileTap={{ scale: 0.95–0.97 }}`, optional feature-detected `navigator.vibrate(10)` haptics (`triggerHaptic`), and respect `prefers-reduced-motion`.
 - **Always place conditionals inside `<AnimatePresence>`** (never `if (!isOpen) return null` before it) so exit animations actually run.
-- **Feedback layer discipline**: Global snackbars (`components/Snackbar.tsx`) must always sit at `z-[9999]` above every modal, sheet, and drawer. Even more importantly, **never rely solely on a snackbar inside a modal or form** — always show calm, clear inline error and upload-status text directly on the card or row near the control that needs attention.
+- **Feedback layer discipline**: Always surface validation, auth, and rate-limit errors via `useSnackbar()` (`z-[9999]`, floating fixed in viewport) so users never have to scroll up to see why a button did not proceed. Reserve small on-row status notes strictly for live upload thumbnails/states inside a file-picker row, never top-of-form red error banners.
+- **Animated dropdowns over mystery sliders**: When choices have scope context (such as launch cities `Lagos` and `Ibadan`), use a spring-animated dropdown (`ChevronDown` rotate, outside-click & Escape dismiss, wrapped in `overflow-x-clip` rather than `overflow-hidden` so menus never clip) with a plain 1-line explanation of why those options exist.
+- **GPS-assisted editable `Address` input**: Offer a 1-tap `Use Current Address` action (browser Geolocation + OpenStreetMap Nominatim reverse-geocode + `detectLaunchCityFromCoords`) that writes straight into an editable `Address` field so users can read and edit it freely.
 
 ## 4. Visual Hierarchy & Anti-Clutter Rules
 - **No cramped tinted pills**: Never wrap filter tabs, categories, stats, prices, or media overlays inside tight low-padding rounded chips/pills (`px-2 py-0.5 rounded-md/xl` tinted badges). Use clean unboxed typographic hierarchy (bold active vs quiet muted inactive + animated `2px` underline for filters/tabs, and pill-free scrim typography + bare white drop-shadowed glyphs on media).

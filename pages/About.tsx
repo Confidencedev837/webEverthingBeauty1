@@ -283,7 +283,7 @@ const MediaBriefSlot: React.FC<MediaBriefSlotProps> = ({
             />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#1A0E24]/75 via-transparent to-transparent" />
             <div className="absolute bottom-5 left-6 right-6 z-10 flex items-center justify-between">
-              <p className="font-display-tall font-light not-italic text-xl sm:text-2xl leading-tight tracking-[0.02em] text-[#FAF1D6] drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)]">
+              <p className="font-display-tall font-normal not-italic text-xl sm:text-2xl leading-tight tracking-[0.02em] text-[#FAF1D6] drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)]">
                 {title}
               </p>
             </div>
