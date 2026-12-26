@@ -26,10 +26,11 @@ const StickyBookFAB: React.FC<StickyBookFABProps> = () => {
 
   return (
     <motion.div
+      data-eb-fab="true"
       initial={prefersReducedMotion ? { opacity: 1 } : { scale: 0.9, opacity: 0, y: 16 }}
       animate={{ scale: 1, opacity: 1, y: 0 }}
       transition={{ type: 'spring', stiffness: 360, damping: 26, delay: 0.15 }}
-      className="fixed bottom-20 md:bottom-8 right-5 sm:right-8 z-40"
+      className="fixed bottom-24 sm:bottom-8 right-4 sm:right-8 z-40"
     >
       <motion.button
         type="button"

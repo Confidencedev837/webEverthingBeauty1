@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -101,6 +102,28 @@ serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const limitedUser = await enforceRateLimit({
+      bucket: "paystack:init:user:10m",
+      identifier: caller.id,
+      maxHits: 8,
+      windowSeconds: 600,
+      message: "Too many payment attempts in a short time. Please wait a couple of minutes and try again.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedUser) return limitedUser;
+
+    const limitedBooking = await enforceRateLimit({
+      bucket: "paystack:init:booking:10m",
+      identifier: bookingId,
+      maxHits: 4,
+      windowSeconds: 600,
+      message: "Payment for this booking was initialized several times already. Please wait a moment before retrying.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedBooking) return limitedBooking;
 
     const { data: booking, error: bookingErr } = await admin
       .from("bookings")

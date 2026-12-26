@@ -208,6 +208,7 @@ const STOP_WORDS = new Set([
   'booking', 'hire', 'who', 'can', 'could', 'will', 'would', 'should', 'help', 'do', 'does',
   'make', 'making', 'have', 'has', 'please', 'pls', 'plz', 'abeg', 'kindly', 'just', 'very',
   'really', 'so', 'too', 'super', 'best', 'good', 'great', 'nice', 'clean', 'top', 'real',
+  'sharp', 'neat', 'fresh', 'fine', 'decent', 'trusted', 'reliable', 'solid',
   'near', 'around', 'in', 'at', 'on', 'for', 'with', 'without', 'and', 'or', 'the', 'a', 'an',
   'to', 'of', 'from', 'by', 'that', 'this', 'these', 'is', 'are', 'be', 'am', 'here', 'there',
   'today', 'tomorrow', 'tonight', 'weekend', 'saturday', 'sunday', 'friday', 'morning',

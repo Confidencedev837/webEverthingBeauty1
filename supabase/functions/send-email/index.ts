@@ -1,5 +1,19 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import {
+  enforceRateLimit,
+  extractClientIp,
+  hashIdentifier,
+  isServiceRoleBearer,
+} from "../_shared/rateLimit.ts";
+
+const PUBLIC_EMAIL_TEMPLATES = new Set<EmailTemplateType>([
+  "CONTACT_MESSAGE",
+  "WELCOME_CLIENT",
+  "WELCOME_AGENT",
+]);
+
+const SUPPORT_INBOX_EMAIL = "ebeautyuniversal@gmail.com";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1317,6 +1331,88 @@ serve(async (req: Request) => {
     }
 
     const payload = (await req.json()) as SendEmailPayload;
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const isInternalService = isServiceRoleBearer(req, serviceRoleKey);
+
+    let callerUserId: string | null = null;
+    if (!isInternalService && supabaseUrl && supabaseAnonKey) {
+      const authHeader = req.headers.get("Authorization") || "";
+      if (authHeader.startsWith("Bearer ") && authHeader.slice(7).trim() !== supabaseAnonKey) {
+        try {
+          const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+            global: { headers: { Authorization: authHeader } },
+            auth: { autoRefreshToken: false, persistSession: false },
+          });
+          const { data: userData } = await userClient.auth.getUser();
+          callerUserId = userData?.user?.id || null;
+        } catch {
+          callerUserId = null;
+        }
+      }
+    }
+
+    const adminClient =
+      supabaseUrl && serviceRoleKey
+        ? createClient(supabaseUrl, serviceRoleKey, {
+            auth: { autoRefreshToken: false, persistSession: false },
+          })
+        : null;
+
+    if (!isInternalService) {
+      const ipHash = await hashIdentifier(`ip:${extractClientIp(req)}`);
+
+      // Unauthenticated callers can only submit contact form messages (strictly to our inbox) or welcome emails
+      if (!callerUserId) {
+        if (!payload.template || !PUBLIC_EMAIL_TEMPLATES.has(payload.template)) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Authentication required to send this email." }),
+            { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        if (payload.template === "CONTACT_MESSAGE") {
+          const limited = await enforceRateLimit({
+            bucket: "email:contact:ip:1h",
+            identifier: ipHash,
+            maxHits: 3,
+            windowSeconds: 3600,
+            message: "Too many messages sent from this device. Please wait a bit before sending another.",
+            corsHeaders,
+            adminClient,
+          });
+          if (limited) return limited;
+          // Force contact form messages strictly to Everything Beauty's support inbox
+          payload.to = SUPPORT_INBOX_EMAIL;
+          payload.recipientUserId = undefined;
+        } else {
+          // WELCOME_CLIENT / WELCOME_AGENT right after signup
+          const limitedIp = await enforceRateLimit({
+            bucket: "email:welcome:ip:1h",
+            identifier: ipHash,
+            maxHits: 4,
+            windowSeconds: 3600,
+            corsHeaders,
+            adminClient,
+          });
+          if (limitedIp) return limitedIp;
+        }
+      } else {
+        // Authenticated caller rate limit (generous for normal bookings/updates, blocks Resend quota abuse)
+        const limitedUser = await enforceRateLimit({
+          bucket: "email:user:10m",
+          identifier: callerUserId,
+          maxHits: 20,
+          windowSeconds: 600,
+          message: "Too many email notifications triggered in a short time. Please wait a few minutes.",
+          corsHeaders,
+          adminClient,
+        });
+        if (limitedUser) return limitedUser;
+      }
+    }
+
     let recipients = (Array.isArray(payload.to) ? payload.to : [payload.to])
       .filter((e): e is string => typeof e === "string" && e.includes("@"));
 
@@ -1330,6 +1426,29 @@ serve(async (req: Request) => {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    if (!isInternalService && recipients.length > 5) {
+      return new Response(JSON.stringify({ success: false, error: "Too many recipients in a single request." }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Per-recipient cap for public/client calls so no single inbox can be spammed
+    if (!isInternalService && payload.template !== "CONTACT_MESSAGE") {
+      const primaryRecipientHash = await hashIdentifier(`rcpt:${recipients[0]}`);
+      const isWelcome =
+        payload.template === "WELCOME_CLIENT" || payload.template === "WELCOME_AGENT";
+      const limitedRcpt = await enforceRateLimit({
+        bucket: isWelcome ? "email:welcome_rcpt:24h" : "email:rcpt:10m",
+        identifier: primaryRecipientHash,
+        maxHits: isWelcome ? 2 : 10,
+        windowSeconds: isWelcome ? 86400 : 600,
+        corsHeaders,
+        adminClient,
+      });
+      if (limitedRcpt) return limitedRcpt;
     }
 
     let finalSubject = payload.subject || "";

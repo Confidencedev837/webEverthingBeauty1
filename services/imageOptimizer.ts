@@ -63,6 +63,25 @@ export function getOptimizedImageUrl(
   return cleanUrl;
 }
 
+/**
+ * Generates a lightweight circular violet initials SVG data URI for avatar fallbacks.
+ * Uses UTF-8 URL encoding so non-Latin characters never throw (unlike btoa).
+ */
+export function getInitialsSvg(name?: string | null): string {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+  const rawInitials =
+    parts.length > 0
+      ? parts
+          .map((p) => p[0] || '')
+          .join('')
+          .substring(0, 2)
+          .toUpperCase()
+      : 'EB';
+  const safeInitials = rawInitials.replace(/[^A-Z0-9]/g, '') || 'EB';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#6C35A6"/><text x="50%" y="50%" fill="#FFFFFF" font-family="sans-serif" font-size="38" font-weight="700" text-anchor="middle" dominant-baseline="central">${safeInitials}</text></svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 export async function compressImageForUpload(
   file: File,
   maxWidth = 1200,

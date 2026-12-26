@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { User, UserRole, VerificationStatus } from '../types';
-import { mapVerificationStatus } from '../services/supabaseService';
+import { mapVerificationStatus, uploadMedia } from '../services/supabaseService';
+import { compressImageForUpload } from '../services/imageOptimizer';
 import { humanizeError } from '../services/errorFormatter';
 import { getPublicAppOrigin, CURRENT_TERMS_VERSION } from '../constants';
 
@@ -26,6 +27,8 @@ interface AuthContextType {
     serviceType?: string;
     bio?: string;
     dateOfBirth?: string;
+    avatarFile?: File | null;
+    bannerFile?: File | null;
   }) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   completeProfile: (profileData: {
     fullName: string;
@@ -37,6 +40,8 @@ interface AuthContextType {
     serviceType?: string;
     bio?: string;
     dateOfBirth?: string;
+    avatarFile?: File | null;
+    bannerFile?: File | null;
   }) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -109,7 +114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data) {
         if (data.is_banned === true) {
           recordBannedNotice(data.banned_reason);
-          await supabase.auth.signOut().catch(() => {});
+          await supabase.auth.signOut().catch(() => { });
           setUser(null);
           setProfile(null);
           setRole(UserRole.CUSTOMER);
@@ -272,6 +277,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const uploadOnboardingMedia = async (
+    userId: string,
+    avatarFile?: File | null,
+    bannerFile?: File | null
+  ): Promise<{ avatarUrl?: string; bannerUrl?: string }> => {
+    const out: { avatarUrl?: string; bannerUrl?: string } = {};
+    const tasks: Promise<void>[] = [];
+
+    if (avatarFile) {
+      tasks.push(
+        (async () => {
+          try {
+            const compressed = await compressImageForUpload(avatarFile, 800, 0.84);
+            const res = await uploadMedia(userId, compressed, 'avatars');
+            if (res.url) out.avatarUrl = res.url;
+          } catch (err) {
+            console.warn('Onboarding avatar upload skipped:', err);
+          }
+        })()
+      );
+    }
+
+    if (bannerFile) {
+      tasks.push(
+        (async () => {
+          try {
+            const compressed = await compressImageForUpload(bannerFile, 1400, 0.82);
+            const res = await uploadMedia(userId, compressed, 'banners');
+            if (res.url) out.bannerUrl = res.url;
+          } catch (err) {
+            console.warn('Onboarding banner upload skipped:', err);
+          }
+        })()
+      );
+    }
+
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+    return out;
+  };
+
   const completeProfile = async (profileData: {
     fullName: string;
     userType: 'customer' | 'agent';
@@ -282,6 +329,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     serviceType?: string;
     bio?: string;
     dateOfBirth?: string;
+    avatarFile?: File | null;
+    bannerFile?: File | null;
   }) => {
     if (!user?.id) {
       return { success: false, error: 'No active session found. Please sign in again.' };
@@ -302,6 +351,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         dbServiceType = null;
       }
 
+      const uploaded = await uploadOnboardingMedia(
+        user.id,
+        profileData.avatarFile,
+        profileData.bannerFile
+      );
+
       const updates: any = {
         id: user.id,
         user_type: profileData.userType,
@@ -314,7 +369,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         bio: profileData.bio?.trim() || '',
         verification_status: profileData.userType === 'agent' ? 'pending' : 'verified',
         email: user.email || '',
-        avatar_url: profile?.avatar_url || user.user_metadata?.avatar_url || '',
+        avatar_url: uploaded.avatarUrl || profile?.avatar_url || user.user_metadata?.avatar_url || '',
+        ...(uploaded.bannerUrl ? { banner_url: uploaded.bannerUrl } : {}),
         terms_accepted_at: profile?.terms_accepted_at || new Date().toISOString(),
         terms_version: CURRENT_TERMS_VERSION,
         updated_at: new Date().toISOString(),
@@ -352,6 +408,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       serviceType?: string;
       bio?: string;
       dateOfBirth?: string;
+      avatarFile?: File | null;
+      bannerFile?: File | null;
     }
   ) => {
     try {
@@ -370,6 +428,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: false, error: humanizeError(error) };
       }
 
+      // Supabase returns an empty identities array when the email is already registered (email confirmation enabled)
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return {
+          success: false,
+          error: 'An account with this email already exists. Please sign in instead.',
+        };
+      }
+
       if (data.user) {
         let dbServiceType: 'mobile' | 'studio' | 'hybrid' | null = null;
         if (profileData.userType === 'agent') {
@@ -385,6 +451,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           dbServiceType = null;
         }
 
+        const uploaded = await uploadOnboardingMedia(
+          data.user.id,
+          profileData.avatarFile,
+          profileData.bannerFile
+        );
+
         const { error: profileErr } = await supabase
           .from('profiles')
           .upsert({
@@ -399,6 +471,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             bio: profileData.bio || '',
             verification_status: profileData.userType === 'agent' ? 'pending' : 'verified',
             email: email,
+            ...(uploaded.avatarUrl ? { avatar_url: uploaded.avatarUrl } : {}),
+            ...(uploaded.bannerUrl ? { banner_url: uploaded.bannerUrl } : {}),
             terms_accepted_at: new Date().toISOString(),
             terms_version: CURRENT_TERMS_VERSION,
             updated_at: new Date().toISOString(),

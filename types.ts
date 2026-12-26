@@ -82,6 +82,7 @@ export interface Service {
   agentSpecialty: string;
   agentLocation?: string;
   gallery?: ServiceGalleryItem[];
+  viewsCount?: number;
   likesCount?: number;
   favoritesCount?: number;
   isLiked?: boolean;

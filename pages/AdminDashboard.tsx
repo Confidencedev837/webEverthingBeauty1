@@ -935,8 +935,8 @@ const AdminDashboard: React.FC = () => {
                       type="button"
                       onClick={() => selectAdminTab(item.id)}
                       className={`w-full px-3.5 py-3 rounded-2xl text-sm font-semibold flex items-center justify-between transition-colors cursor-pointer ${active
-                          ? 'bg-brand-interactive text-white shadow-md'
-                          : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
+                        ? 'bg-brand-interactive text-white shadow-md'
+                        : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
                         }`}
                     >
                       <span className="inline-flex items-center gap-3">
@@ -1199,8 +1199,8 @@ const AdminDashboard: React.FC = () => {
                           type="button"
                           onClick={() => setBookingFeePercent(String(preset))}
                           className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold tabular-nums transition-colors cursor-pointer ${active
-                              ? 'bg-brand-interactive text-white'
-                              : 'bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 text-[#4F485C] dark:text-[#C4BED2] hover:border-brand-interactive/50'
+                            ? 'bg-brand-interactive text-white'
+                            : 'bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 text-[#4F485C] dark:text-[#C4BED2] hover:border-brand-interactive/50'
                             }`}
                         >
                           {preset === 0 ? '0% (Free)' : `${preset}%`}
@@ -1353,9 +1353,8 @@ const AdminDashboard: React.FC = () => {
                                   )}
                                 </div>
                                 <ChevronDown
-                                  className={`w-4 h-4 text-[#8C859B] transition-transform ${
-                                    isExpanded ? 'rotate-180 text-brand-interactive' : ''
-                                  }`}
+                                  className={`w-4 h-4 text-[#8C859B] transition-transform ${isExpanded ? 'rotate-180 text-brand-interactive' : ''
+                                    }`}
                                 />
                               </div>
                             </button>
@@ -1955,11 +1954,10 @@ const AdminDashboard: React.FC = () => {
                         key={f.id}
                         type="button"
                         onClick={() => setUserFilter(f.id)}
-                        className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                          userFilter === f.id
-                            ? 'bg-brand-interactive text-white'
-                            : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
-                        }`}
+                        className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${userFilter === f.id
+                          ? 'bg-brand-interactive text-white'
+                          : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
+                          }`}
                       >
                         {f.label}
                       </button>
@@ -2035,11 +2033,10 @@ const AdminDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => openBanModal(member)}
-                              className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
-                                member.isBanned
-                                  ? 'bg-brand-interactive/12 hover:bg-brand-interactive hover:text-white text-brand-interactive'
-                                  : 'bg-rose-500/12 hover:bg-rose-600 hover:text-white text-rose-600'
-                              }`}
+                              className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all ${member.isBanned
+                                ? 'bg-brand-interactive/12 hover:bg-brand-interactive hover:text-white text-brand-interactive'
+                                : 'bg-rose-500/12 hover:bg-rose-600 hover:text-white text-rose-600'
+                                }`}
                             >
                               {member.isBanned ? (
                                 <>
@@ -2190,8 +2187,8 @@ const AdminDashboard: React.FC = () => {
                           type="button"
                           onClick={() => setBroadcastAudience(opt.id)}
                           className={`min-h-[42px] px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer active:scale-95 ${active
-                              ? 'bg-brand-interactive text-white shadow-sm'
-                              : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#C5BFD6] border border-[#E5DCF2] dark:border-white/10'
+                            ? 'bg-brand-interactive text-white shadow-sm'
+                            : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#C5BFD6] border border-[#E5DCF2] dark:border-white/10'
                             }`}
                         >
                           {opt.label}
@@ -2382,11 +2379,10 @@ const AdminDashboard: React.FC = () => {
                           setRejectReason(preset);
                           setRejectFormError(null);
                         }}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs leading-relaxed transition-all cursor-pointer border ${
-                          selected
-                            ? 'border-rose-500 bg-rose-500/10 text-[#191521] dark:text-white font-semibold'
-                            : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0] hover:border-black/10 dark:hover:border-white/15'
-                        }`}
+                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs leading-relaxed transition-all cursor-pointer border ${selected
+                          ? 'border-rose-500 bg-rose-500/10 text-[#191521] dark:text-white font-semibold'
+                          : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0] hover:border-black/10 dark:hover:border-white/15'
+                          }`}
                       >
                         {preset}
                       </button>
@@ -2647,10 +2643,10 @@ const AdminDashboard: React.FC = () => {
         <ConfirmActionModal
           isOpen={isBroadcastConfirmOpen}
           question={`Are you sure you want to send this email to ${targetRecipients.length} ${broadcastAudience === 'all'
-              ? 'users'
-              : broadcastAudience === 'agent'
-                ? 'beauty agents'
-                : 'customers'
+            ? 'users'
+            : broadcastAudience === 'agent'
+              ? 'beauty agents'
+              : 'customers'
             }?`}
           description={`Subject: "${broadcastSubject.trim()}"`}
           cancelLabel="Go Back"
@@ -2715,11 +2711,10 @@ const AdminDashboard: React.FC = () => {
                           setBanReason(preset);
                           setBanModalError(null);
                         }}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${
-                          banReason.trim() === preset
-                            ? 'border-rose-500 bg-rose-500/10 font-semibold text-[#191521] dark:text-white'
-                            : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0]'
-                        }`}
+                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${banReason.trim() === preset
+                          ? 'border-rose-500 bg-rose-500/10 font-semibold text-[#191521] dark:text-white'
+                          : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0]'
+                          }`}
                       >
                         {preset}
                       </button>
@@ -2766,11 +2761,10 @@ const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={processingBan}
                   onClick={() => void handleConfirmBanToggle()}
-                  className={`flex-1 min-h-[46px] rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 ${
-                    userPendingBan.isBanned
-                      ? 'bg-brand-interactive hover:bg-[#5B2A90]'
-                      : 'bg-rose-600 hover:bg-rose-700'
-                  }`}
+                  className={`flex-1 min-h-[46px] rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 ${userPendingBan.isBanned
+                    ? 'bg-brand-interactive hover:bg-[#5B2A90]'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                    }`}
                 >
                   {processingBan ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -2827,11 +2821,10 @@ const AdminDashboard: React.FC = () => {
                     key={opt.id}
                     type="button"
                     onClick={() => setTransferType(opt.id)}
-                    className={`min-h-[38px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                      transferType === opt.id
-                        ? 'bg-brand-interactive text-white'
-                        : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
-                    }`}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${transferType === opt.id
+                      ? 'bg-brand-interactive text-white'
+                      : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
+                      }`}
                   >
                     {opt.label}
                   </button>

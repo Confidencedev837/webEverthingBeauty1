@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -76,6 +77,17 @@ serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const limitedPin = await enforceRateLimit({
+      bucket: "completion_code:agent:10m",
+      identifier: caller.id,
+      maxHits: 10,
+      windowSeconds: 600,
+      message: "Too many completion code requests in a short time. Please wait a couple of minutes.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedPin) return limitedPin;
 
     const { data: booking, error: bookingErr } = await admin
       .from("bookings")

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { consumeRateLimit, hashIdentifier } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -171,6 +172,19 @@ serve(async (req: Request) => {
   const admin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+
+  const ipRaw = extractClientIp(req);
+  const ipHash = await hashIdentifier(`activity:${ipRaw || "anon"}`);
+  const activityLimit = await consumeRateLimit({
+    bucket: "activity:ip:5m",
+    identifier: ipHash,
+    maxHits: 60,
+    windowSeconds: 300,
+    adminClient: admin,
+  });
+  if (!activityLimit.allowed) {
+    return jsonResponse({ recorded: false, reason: "rate_limited" }, 429);
+  }
 
   // Always resolve the true owning agent_id from the database (never trust client input)
   const { data: svc } = await admin

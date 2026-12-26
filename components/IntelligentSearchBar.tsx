@@ -54,7 +54,7 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
   onChange,
   services = [],
   agents = [],
-  placeholder = 'Search services, beauty agents, hairstyles, glam, locations...',
+  placeholder = 'Try "cheap nails", "sharp barber", "soft glam"...',
   className = '',
   onFilterToggle,
   showFiltersToggle = false,
@@ -126,13 +126,13 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
   const intent = unifiedResults?.intent;
   const hasIntentInsights = Boolean(
     isRefining ||
-      (intent &&
-        (intent.detectedLocationLabel ||
-          intent.detectedMaxPrice ||
-          intent.detectedMinPrice ||
-          intent.detectedMaxDurationMins ||
-          intent.matchedCategories.length > 0 ||
-          intent.aiSummary))
+    (intent &&
+      (intent.detectedLocationLabel ||
+        intent.detectedMaxPrice ||
+        intent.detectedMinPrice ||
+        intent.detectedMaxDurationMins ||
+        intent.matchedCategories.length > 0 ||
+        intent.aiSummary))
   );
 
   return (
@@ -141,20 +141,18 @@ export const IntelligentSearchBar: React.FC<IntelligentSearchBarProps> = ({
 
       {/* Unified Smooth Expanding Search Surface (GPU-light, zero layout-thrash lag) */}
       <div
-        className={`absolute inset-x-0 top-0 overflow-hidden transition-all duration-200 ${
-          isOpen
+        className={`absolute inset-x-0 top-0 overflow-hidden transition-all duration-200 ${isOpen
             ? 'z-50 rounded-3xl bg-white dark:bg-[#151518] border border-brand-interactive/35 shadow-[0_20px_54px_rgba(20,8,38,0.18)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.7)]'
             : isGlass
               ? 'z-10 rounded-[28px] glass-search border border-white/40 dark:border-white/15'
               : 'z-10 rounded-[28px] bg-white dark:bg-[#161616] border border-[#E2E8F0] dark:border-[#2C2C2C] shadow-[0_8px_30px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.04)] dark:shadow-[0_10px_35px_rgba(0,0,0,0.5),0_2px_8px_rgba(0,0,0,0.3)]'
-        }`}
+          }`}
       >
         {/* Top Search Input Row (stays anchored inside the continuously morphing container) */}
         <div className="relative group flex items-center">
           <div
-            className={`absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center transition-colors z-10 ${
-              isOpen ? 'text-brand-interactive' : 'text-[#6C757D] group-focus-within:text-brand-interactive'
-            }`}
+            className={`absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center transition-colors z-10 ${isOpen ? 'text-brand-interactive' : 'text-[#6C757D] group-focus-within:text-brand-interactive'
+              }`}
           >
             <Search className="w-5 h-5" />
           </div>

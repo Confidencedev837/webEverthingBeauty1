@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Users, CheckCircle, Star, Search, Calendar, ChevronRight, ArrowRight, Shield, ShieldCheck, MapPin, Camera, Zap, TrendingUp } from 'lucide-react';
 import StatBlock from '../components/StatBlock';
@@ -17,10 +17,17 @@ import {
   getCached,
   PlatformMetrics
 } from '../services/supabaseService';
-import { getOptimizedImageUrl } from '../services/imageOptimizer';
+import { getOptimizedImageUrl, getInitialsSvg } from '../services/imageOptimizer';
 import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants';
 import { Agent, Service, VerificationStatus } from '../types';
-import { getInitialsSvg } from './Agents';
+
+/**
+ * Drop a hosted MP4/WebM URL (or place a file in /public, e.g. '/hero-loop.mp4')
+ * here whenever ready to replace the hero photo slideshow with a silent,
+ * controls-free looping background video. Falls back automatically to HERO_IMAGES
+ * when empty, when video fails to load, or when reduced motion is preferred.
+ */
+const HERO_BACKGROUND_VIDEO_URL = '';
 
 const HERO_IMAGES = [
   'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=1200&q=75',
@@ -30,7 +37,7 @@ const HERO_IMAGES = [
 
 const HERO_PHRASES: TypewriterPhrase[] = [
   ['Book a makeup artist ', 'in under 60 seconds.'],
-  ['Verified professionals ', 'come to your doorstep.'],
+  ['Verified Beauty Agents ', 'come to your doorstep.'],
   ['Hair. Nails. Glow. ', 'On-demand, anywhere.'],
   ['Skip the salon. ', 'Beauty comes to you.'],
 ];
@@ -83,7 +90,10 @@ const StopwatchNumber: React.FC<StepNumberProps> = ({ target }) => {
 
 const GuestHome: React.FC = () => {
   const navigate = useNavigate();
+  const prefersReducedMotion = useReducedMotion() ?? false;
   const [currentSlide, setCurrentSlide] = useState(0);
+  const [heroVideoFailed, setHeroVideoFailed] = useState(false);
+  const showHeroVideo = Boolean(HERO_BACKGROUND_VIDEO_URL) && !heroVideoFailed && !prefersReducedMotion;
   const [metrics, setMetrics] = useState<PlatformMetrics>({
     totalAgents: 0,
     totalServices: 0,
@@ -128,11 +138,12 @@ const GuestHome: React.FC = () => {
   }, [hash]);
 
   useEffect(() => {
+    if (showHeroVideo || prefersReducedMotion) return;
     const timer = setInterval(() => {
       setCurrentSlide((prev) => (prev + 1) % HERO_IMAGES.length);
     }, 6000);
     return () => clearInterval(timer);
-  }, []);
+  }, [showHeroVideo, prefersReducedMotion]);
 
   useEffect(() => {
     getPlatformMetrics().then(res => {
@@ -163,44 +174,68 @@ const GuestHome: React.FC = () => {
     return filtered.slice(0, 6);
   }, [services, selectedCategory]);
 
-  const fadeInUp = {
-    initial: { opacity: 0, y: 60 },
-    whileInView: { opacity: 1, y: 0 },
-    viewport: { once: true, amount: 0.2 },
-    transition: { type: "spring" as const, stiffness: 45, damping: 20 }
-  };
+  const fadeInUp = prefersReducedMotion
+    ? {
+        initial: { opacity: 1, y: 0 },
+        whileInView: { opacity: 1, y: 0 },
+        viewport: { once: true, amount: 0.14 },
+        transition: { duration: 0 },
+      }
+    : {
+        initial: { opacity: 0, y: 22 },
+        whileInView: { opacity: 1, y: 0 },
+        viewport: { once: true, amount: 0.14 },
+        transition: { type: 'spring' as const, stiffness: 260, damping: 28, mass: 0.9 },
+      };
 
   const staggerContainer = {
     initial: { opacity: 0 },
     whileInView: {
       opacity: 1,
-      transition: { staggerChildren: 0.15 }
+      transition: { staggerChildren: prefersReducedMotion ? 0 : 0.06 }
     },
-    viewport: { once: true }
+    viewport: { once: true, amount: 0.1 }
   };
 
   return (
     <div className="overflow-x-hidden">
       {/* Hero Section */}
       <section className="relative min-h-[86vh] pt-24 pb-16 flex items-center overflow-hidden bg-brand-background dark:bg-[#0D0D0D]">
-        {/* Slideshow */}
+        {/* Hero Background: Silent Controls-Free Loop Video (when configured) or Photo Slideshow */}
         <div className="absolute inset-0 z-0 pointer-events-none">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={currentSlide}
-              initial={{ opacity: 0, scale: 1.1 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 1.8, ease: [0.4, 0, 0.2, 1] }}
-              className="absolute inset-0"
-            >
-              <img
-                src={HERO_IMAGES[currentSlide]}
-                className="w-full h-full object-cover object-[center_28%] sm:object-center md:object-[72%_center] lg:object-right"
-                alt="Beauty Agent"
-              />
-            </motion.div>
-          </AnimatePresence>
+          {showHeroVideo ? (
+            <video
+              src={HERO_BACKGROUND_VIDEO_URL}
+              poster={HERO_IMAGES[0]}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="metadata"
+              aria-hidden="true"
+              onError={() => setHeroVideoFailed(true)}
+              className="w-full h-full object-cover object-[center_28%] sm:object-center md:object-[72%_center] lg:object-right"
+            />
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={currentSlide}
+                initial={prefersReducedMotion ? false : { opacity: 0, scale: 1.06 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.98 }}
+                transition={{ duration: prefersReducedMotion ? 0 : 1.2, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute inset-0"
+              >
+                <img
+                  src={HERO_IMAGES[currentSlide]}
+                  fetchPriority={currentSlide === 0 ? 'high' : 'auto'}
+                  decoding="async"
+                  className="w-full h-full object-cover object-[center_28%] sm:object-center md:object-[72%_center] lg:object-right"
+                  alt="Beauty Agent"
+                />
+              </motion.div>
+            </AnimatePresence>
+          )}
 
           {/* Responsive Scrim: on phones a gentle vertical gradient keeps the subject visible; on desktop horizontal */}
           <div className="absolute inset-0 z-10 bg-gradient-to-t from-white via-white/70 to-white/20 dark:from-[#0D0D0D] dark:via-[#0D0D0D]/75 dark:to-[#0D0D0D]/20 md:bg-gradient-to-r md:from-white md:via-white/80 md:to-transparent md:dark:from-[#0D0D0D] md:dark:via-[#0D0D0D]/90 md:dark:to-transparent" />
@@ -365,7 +400,7 @@ const GuestHome: React.FC = () => {
                 {agents.map((agent) => (
                   <Link
                     key={agent.id}
-                    to={`/agent/${agent.id}`}
+                    to={`/${agent.slug || agent.id}`}
                     className="group relative overflow-hidden px-7 py-6 sm:px-8 sm:py-7 rounded-[2.5rem] bg-white dark:bg-[#181222] border border-[#E6DCF2] dark:border-brand-interactive/25 hover:border-brand-interactive/70 transition-all duration-300 active:scale-95 flex flex-col justify-between shadow-[0_8px_28px_rgba(50,16,77,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)] hover:shadow-[0_16px_40px_rgba(108,53,166,0.22)]"
                   >
                     {/* Subtle banner & plum-violet ambient backdrop so cards never look flat or dull */}
@@ -375,6 +410,8 @@ const GuestHome: React.FC = () => {
                           src={getOptimizedImageUrl(agent.banner, { width: 600, quality: 70 })}
                           alt=""
                           aria-hidden="true"
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover opacity-20 dark:opacity-25 scale-105 group-hover:scale-110 transition-transform duration-700"
                         />
                       ) : (
@@ -391,6 +428,8 @@ const GuestHome: React.FC = () => {
                               <div className="w-full h-full rounded-full overflow-hidden bg-brand-surface dark:bg-[#202020] aspect-square">
                                 <img
                                   src={getOptimizedImageUrl(agent.image, { width: 160, height: 160, quality: 80 }) || getInitialsSvg(agent.name)}
+                                  loading="lazy"
+                                  decoding="async"
                                   onError={(e) => {
                                     (e.currentTarget as HTMLImageElement).src = getInitialsSvg(agent.name);
                                   }}
@@ -453,7 +492,7 @@ const GuestHome: React.FC = () => {
               suffix="+"
               label="Verified Beauty Agents"
               icon={<Users />}
-              microTexts={["Vetted & Certified Artists", "Nationwide Coverage"]}
+              microTexts={["Vetted Beauty Agents", "Lagos & Ibadan Launch"]}
             />
             <StatBlock
               number={Math.max(metrics.totalServices, 120)}
@@ -549,7 +588,7 @@ const GuestHome: React.FC = () => {
               <motion.div
                 key={idx}
                 variants={fadeInUp}
-                whileHover={{ y: -15 }}
+                whileHover={prefersReducedMotion ? undefined : { y: -8 }}
                 className="group relative p-8 sm:p-10 bg-brand-background dark:bg-[#1A1A1A] rounded-[3rem] sm:rounded-[3.5rem] shadow-2xl transition-all duration-500 overflow-hidden aspect-[4/5] lg:aspect-auto lg:min-h-[500px] xl:min-h-[520px] flex flex-col justify-between"
               >
                 {/* Number: Stopwatch count-up effect swinging in from the bottom */}
@@ -589,6 +628,8 @@ const GuestHome: React.FC = () => {
                       <img
                         src={item.image}
                         alt={item.title}
+                        loading="lazy"
+                        decoding="async"
                         className="relative z-10 w-full h-auto object-contain drop-shadow-[0_0_24px_rgba(251,191,36,0.35)] dark:drop-shadow-[0_0_30px_rgba(251,191,36,0.45)]"
                       />
                     </ParallaxLayer>
@@ -717,10 +758,14 @@ const GuestHome: React.FC = () => {
 
         <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
-            initial={{ opacity: 0, y: 35 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ amount: 0.3 }}
-            transition={{ type: "spring", stiffness: 50, damping: 20 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 260, damping: 28, mass: 0.9 }
+            }
             className="text-center mb-12 sm:mb-16"
           >
             <h2 className="text-3xl sm:text-5xl md:text-7xl font-serif font-bold mb-3 sm:mb-5">
@@ -786,13 +831,17 @@ const GuestHome: React.FC = () => {
               return (
                 <div
                   key={idx}
-                  onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                  className={`p-5 sm:p-7 md:p-8 bg-brand-background/95 dark:bg-[#1A1A1A]/95 backdrop-blur-md rounded-2xl sm:rounded-3xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${isOpen
+                  className={`bg-brand-background/95 dark:bg-[#1A1A1A]/95 backdrop-blur-md rounded-2xl sm:rounded-3xl border transition-all shadow-sm hover:shadow-md ${isOpen
                     ? 'border-brand-interactive/50 dark:border-brand-interactive/40 shadow-brand-interactive/5'
                     : 'border-black/5 dark:border-white/5 hover:border-brand-interactive/20'
                     }`}
                 >
-                  <div className="flex items-center justify-between gap-4 select-none">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                    className="w-full p-5 sm:p-7 md:p-8 flex items-center justify-between gap-4 text-left select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-2xl sm:rounded-3xl"
+                  >
                     <span className="font-bold text-sm sm:text-base md:text-lg text-[#1A1A1A] dark:text-white leading-snug">
                       {faq.q}
                     </span>
@@ -800,7 +849,7 @@ const GuestHome: React.FC = () => {
                       className={`w-5 h-5 shrink-0 transition-transform duration-300 text-brand-interactive ${isOpen ? 'rotate-90' : ''
                         }`}
                     />
-                  </div>
+                  </button>
 
                   <AnimatePresence initial={false}>
                     {isOpen && (
@@ -808,10 +857,10 @@ const GuestHome: React.FC = () => {
                         initial={{ height: 0, opacity: 0 }}
                         animate={{ height: "auto", opacity: 1 }}
                         exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.28, ease: [0.25, 0.46, 0.45, 0.94] }}
+                        transition={{ duration: prefersReducedMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
                         className="overflow-hidden"
                       >
-                        <p className="pt-3 sm:pt-4 text-xs sm:text-sm md:text-base text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed font-medium">
+                        <p className="px-5 sm:px-7 md:px-8 pb-5 sm:pb-7 md:pb-8 -mt-2 text-xs sm:text-sm md:text-base text-[#6C757D] dark:text-[#B0B0B0] leading-relaxed font-medium">
                           {faq.a.includes(':') ? (
                             <>
                               <strong className="text-[#1A1A1A] dark:text-white font-bold">{faq.a.split(':')[0]}:</strong>

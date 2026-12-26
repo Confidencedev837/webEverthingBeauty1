@@ -24,6 +24,7 @@ import {
 } from '../../services/supabaseService';
 import { compressImageForUpload } from '../../services/imageOptimizer';
 import { CanonicalServiceCategory } from '../../constants';
+import { SERVICE_CATEGORY_VISUALS, ServiceCategoryVisual } from '../ServiceCategoryShelf';
 import { useSnackbar } from '../Snackbar';
 import ConfirmActionModal from '../ConfirmActionModal';
 import AuthenticWorkNotice from './AuthenticWorkNotice';
@@ -41,35 +42,21 @@ export interface ServiceCreatorFlowProps {
 
 type CreatorStep = 1 | 2 | 3 | 4;
 
-interface CategoryCardMeta {
-  id: CanonicalServiceCategory;
-  shortTitle: string;
-  subtitle: string;
-  image: string;
-  imageClass: string;
-  lightBg: string;
-  darkBg: string;
-  lightText: string;
-  darkText: string;
-  ringAccent: string;
-  wide?: boolean;
+interface CategoryCardMeta extends ServiceCategoryVisual {
   suggestedTitles: string[];
   suggestedHashtags: string[];
   presetInclusions: string[];
 }
 
-const CATEGORY_CARDS: CategoryCardMeta[] = [
+const CREATOR_CATEGORY_EXTRAS: Record<
+  CanonicalServiceCategory,
   {
-    id: 'Hair Styling & Braids',
-    shortTitle: 'Hair & Braids',
-    subtitle: 'Braids, cornrows, twists & locs',
-    image: '/images/categories/hair-braids.webp',
-    imageClass: 'h-[86%] sm:h-[90%] right-0.5',
-    lightBg: 'bg-[#FDF4D7]',
-    darkBg: 'dark:bg-[#2A2315]',
-    lightText: 'text-[#735300]',
-    darkText: 'dark:text-[#F6D57A]',
-    ringAccent: 'ring-[#C99A18]/60 dark:ring-[#F6D57A]/55',
+    suggestedTitles: string[];
+    suggestedHashtags: string[];
+    presetInclusions: string[];
+  }
+> = {
+  'Hair Styling & Braids': {
     suggestedTitles: [
       'Medium Knotless Braids',
       'All-Back Cornrows (Ghana Weaving)',
@@ -90,17 +77,7 @@ const CATEGORY_CARDS: CategoryCardMeta[] = [
       'Quick consultation first',
     ],
   },
-  {
-    id: 'Nails & Pedicure',
-    shortTitle: 'Nail Bar',
-    subtitle: 'Acrylics, gel polish & pedicure',
-    image: '/images/categories/nails-pedicure.webp',
-    imageClass: 'h-[84%] sm:h-[88%] right-0',
-    lightBg: 'bg-[#E6F4EF]',
-    darkBg: 'dark:bg-[#142722]',
-    lightText: 'text-[#1D5746]',
-    darkText: 'dark:text-[#86E0C2]',
-    ringAccent: 'ring-[#2D8A6E]/55 dark:ring-[#86E0C2]/50',
+  'Nails & Pedicure': {
     suggestedTitles: [
       'Acrylic Nails with Design',
       'Gel Manicure (Natural Nails)',
@@ -121,17 +98,7 @@ const CATEGORY_CARDS: CategoryCardMeta[] = [
       'Free fix within 3 days',
     ],
   },
-  {
-    id: 'Makeup',
-    shortTitle: 'Makeup',
-    subtitle: 'Soft glam, bridal & gele tying',
-    image: '/images/categories/makeup.webp',
-    imageClass: 'h-[112%] sm:h-[118%] -right-4 sm:-right-2 -bottom-1.5 sm:-bottom-2 max-w-[76%] sm:max-w-[70%]',
-    lightBg: 'bg-[#FDE6F0]',
-    darkBg: 'dark:bg-[#2B1722]',
-    lightText: 'text-[#862657]',
-    darkText: 'dark:text-[#F6A5CA]',
-    ringAccent: 'ring-[#C94A86]/55 dark:ring-[#F6A5CA]/50',
+  Makeup: {
     suggestedTitles: [
       'Natural Soft Glam Makeup',
       'Party & Owambe Makeup',
@@ -152,17 +119,7 @@ const CATEGORY_CARDS: CategoryCardMeta[] = [
       'Clean sanitized brushes',
     ],
   },
-  {
-    id: 'Barbing & Haircuts',
-    shortTitle: 'Barbing',
-    subtitle: 'Haircuts, beard trim & kids cut',
-    image: '/images/categories/barbing-haircuts.webp',
-    imageClass: 'h-[88%] sm:h-[92%] right-0',
-    lightBg: 'bg-[#EFE8E2]',
-    darkBg: 'dark:bg-[#251E1A]',
-    lightText: 'text-[#5C4130]',
-    darkText: 'dark:text-[#DFC1AE]',
-    ringAccent: 'ring-[#9B7257]/55 dark:ring-[#DFC1AE]/50',
+  'Barbing & Haircuts': {
     suggestedTitles: [
       'Clean Haircut & Fade',
       'Haircut & Beard Trim',
@@ -183,18 +140,7 @@ const CATEGORY_CARDS: CategoryCardMeta[] = [
       'Beard oil finish',
     ],
   },
-  {
-    id: 'Wig Installation & Styling',
-    shortTitle: 'Wig Installation & Styling',
-    subtitle: 'Frontal, closure, wig washing & straightening',
-    image: '/images/categories/wig-styling.webp',
-    imageClass: 'h-[112%] sm:h-[118%] right-2 sm:right-5 -bottom-2.5 sm:-bottom-3',
-    lightBg: 'bg-[#EFE8FA]',
-    darkBg: 'dark:bg-[#21182E]',
-    lightText: 'text-[#4D2380]',
-    darkText: 'dark:text-[#CFA8FA]',
-    ringAccent: 'ring-[#6C35A6]/60 dark:ring-[#CFA8FA]/55',
-    wide: true,
+  'Wig Installation & Styling': {
     suggestedTitles: [
       'Frontal Wig Installation & Styling',
       'Closure Wig Installation (No Glue)',
@@ -215,7 +161,12 @@ const CATEGORY_CARDS: CategoryCardMeta[] = [
       'Simple care tips afterwards',
     ],
   },
-];
+};
+
+const CATEGORY_CARDS: CategoryCardMeta[] = SERVICE_CATEGORY_VISUALS.map((visual) => ({
+  ...visual,
+  ...CREATOR_CATEGORY_EXTRAS[visual.id],
+}));
 
 const DURATION_OPTIONS = [
   { label: '30 mins', value: 30 },

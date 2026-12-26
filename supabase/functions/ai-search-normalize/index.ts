@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { consumeRateLimit, extractClientIp, hashIdentifier } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -27,39 +28,14 @@ interface NormalizedResult {
   summary: string | null;
 }
 
-// Per-IP sliding window rate limiter (protects free Gemini quota from abuse)
-const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+// Persistent per-IP rate limit settings (protects Gemini quota across edge isolates)
+const RATE_WINDOW_SECONDS = 10 * 60; // 10 minutes
 const MAX_REQ_PER_WINDOW = 20;
-const ipHits = new Map<string, number[]>();
 
 // In-memory normalized query cache (30-minute TTL, capped at 250 entries)
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_SIZE = 250;
 const queryCache = new Map<string, { expiresAt: number; data: NormalizedResult }>();
-
-function getClientIp(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip");
-  if (cf) return cf.trim();
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0].trim();
-  return "unknown";
-}
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const prev = (ipHits.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (prev.length >= MAX_REQ_PER_WINDOW) {
-    ipHits.set(ip, prev);
-    return true;
-  }
-  prev.push(now);
-  ipHits.set(ip, prev);
-  if (ipHits.size > 1000) {
-    const firstKey = ipHits.keys().next().value;
-    if (firstKey) ipHits.delete(firstKey);
-  }
-  return false;
-}
 
 function sanitizeNormalized(raw: unknown): NormalizedResult | null {
   if (!raw || typeof raw !== "object") return null;
@@ -179,8 +155,14 @@ serve(async (req: Request) => {
       );
     }
 
-    const clientIp = getClientIp(req);
-    if (isRateLimited(clientIp)) {
+    const ipHash = await hashIdentifier(`ai_search:${extractClientIp(req)}`);
+    const searchLimit = await consumeRateLimit({
+      bucket: "ai_search:ip:10m",
+      identifier: ipHash,
+      maxHits: MAX_REQ_PER_WINDOW,
+      windowSeconds: RATE_WINDOW_SECONDS,
+    });
+    if (!searchLimit.allowed) {
       return new Response(
         JSON.stringify({ ok: false, reason: "rate_limited", normalized: null }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }

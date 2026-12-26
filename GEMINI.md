@@ -37,6 +37,12 @@
 6. **Completeness & Verification**: No `// TODO` placeholders, no `any` leaks, no silent `catch {}`, no new packages without approval. Always run `npx tsc --noEmit` and `npm run build` after changes, deploy if requested, and **always explain clearly what was done** with only directly verified outputs.
 7. **Max Two Buttons Per Row**: Never place 3 or more action buttons together on the same horizontal row (especially on mobile booking/service rows like `[Chat] [Accept] [Decline]`). Keep at most 2 buttons on one row (primary action leading + 1 secondary action), and separate any 3rd or destructive action onto its own quiet row/link underneath so users never mis-tap or feel crowded.
 8. **Unified Brand Terminology (`Beauty Agents` & `Customer`)**: Across the entire website, UI, modals, and emails, always call service providers **Beauty Agents** (never `Specialist`, `Beauty Professional`, `Beauty Expert`, or generic `Artists`). Call buyers **Customers** (never `Client`) in agent/admin/auth/email copy, and never stamp a `"Customer"` or `"Client"` role tag on a customer's own Navbar, Dashboard, or Account/Profile page — keep their own workspace completely natural.
+9. **Strictly No Cramped Tinted Pills & Tall Portrait Media Grids**:
+   - **Never use cramped tinted pills** (small rounded rectangles with tight padding where the fill is a muted tint of the text inside — e.g. `px-2 py-0.5 rounded-md bg-black/60` or tinted category filter chips / follower stat boxes). Express state and separation through **clean typographic hierarchy** (weight, color contrast, subtle tabular counts, animated `2px` underlines for filters/tabs) and **pill-free drop-shadowed text/icons over gentle scrims** on photography.
+   - **Never use boxy `1:1` squares (`aspect-square`) for profile media grids**: use modern Instagram-style **tall portrait `aspect-[3/4]`** (or `aspect-[9/16]` for mobile reels) with razor-thin `2px` mobile dividers and large, crisp circular avatars (`90px+` on phone) with only a whisper-subtle hairline ring.
+10. **Always Use Snackbar For Error & Action Feedback (Never Top-Of-Form Red Banners)**:
+    - Always surface validation, auth, rate-limit, and network error feedback via `useSnackbar()` (`showSnackbar(msg, 'error')` at `z-[9999]`), so users immediately see why a button did not proceed without ever having to scroll back up the page.
+    - Never bury errors solely inside a red box at the top of a form above the inputs (and never put browser-autofillable hidden text honeypots that falsely reject real users).
 
 ---
 

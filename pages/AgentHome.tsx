@@ -881,7 +881,7 @@ const AgentHome: React.FC = () => {
       />
 
       {/* Sleek Circular Floating Action Button */}
-      <div className="fixed bottom-24 right-4 sm:bottom-24 sm:right-8 z-40">
+      <div data-eb-fab="true" className="fixed bottom-24 right-4 sm:bottom-8 sm:right-8 z-40">
         <div className="relative group">
           <div
             role="tooltip"

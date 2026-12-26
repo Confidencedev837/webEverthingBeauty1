@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { getOptimizedImageUrl } from './imageOptimizer';
+import { consumeClientRateLimit } from './rateLimitService';
 import {
   Service,
   Agent,
@@ -248,6 +249,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
           image_url,
           duration_mins,
           features,
+          views_count,
           created_at,
           profiles:agent_id (
             id,
@@ -328,6 +330,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
         agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
         agentLocation: agentProfile?.location || 'Nigeria',
+        viewsCount: Math.max(0, Number(s.views_count || 0)),
         gallery
       };
     });
@@ -730,6 +733,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         image_url,
         duration_mins,
         features,
+        views_count,
         created_at,
         profiles:agent_id (
           id,
@@ -806,6 +810,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         agentImage: agentProfile?.avatar_url || '',
         agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
         agentLocation: agentProfile?.location || 'Nigeria',
+        viewsCount: Math.max(0, Number(s.views_count || 0)),
         gallery
       };
     });
@@ -854,6 +859,7 @@ export async function getServicesByIds(ids: string[]): Promise<{ data: Service[]
         image_url,
         duration_mins,
         features,
+        views_count,
         created_at,
         profiles:agent_id (
           id,
@@ -877,6 +883,7 @@ export async function getServicesByIds(ids: string[]): Promise<{ data: Service[]
         image_url,
         duration_mins,
         features,
+        views_count,
         created_at,
         profiles:agent_id (
           id,
@@ -976,6 +983,7 @@ export async function getServicesByIds(ids: string[]): Promise<{ data: Service[]
           agentImage: agentProfile?.avatar_url || '',
           agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
           agentLocation: agentProfile?.location || 'Nigeria',
+          viewsCount: Math.max(0, Number(s.views_count || 0)),
           gallery
         });
       }
@@ -1158,6 +1166,16 @@ export async function createBooking(payload: {
   totalAmount: number;
 }): Promise<{ success: boolean; data?: any; error?: string }> {
   try {
+    const rateCheck = consumeClientRateLimit({
+      bucket: `booking:create:${payload.customerId}`,
+      maxHits: 8,
+      windowSeconds: 3600,
+      actionLabel: 'create bookings',
+    });
+    if (!rateCheck.allowed) {
+      return { success: false, error: rateCheck.error };
+    }
+
     if (payload.agentId && payload.date && payload.time) {
       const takenSlots = await getBookedSlots(payload.agentId, payload.date);
       if (takenSlots.includes(payload.time)) {
@@ -1423,6 +1441,16 @@ export async function createReview(payload: {
   bookingId?: string;
 }): Promise<boolean> {
   try {
+    const rateCheck = consumeClientRateLimit({
+      bucket: `review:create:${payload.customerId}`,
+      maxHits: 5,
+      windowSeconds: 3600,
+      actionLabel: 'post reviews',
+    });
+    if (!rateCheck.allowed) {
+      return false;
+    }
+
     const { error } = await supabase.from('reviews').insert({
       customer_id: payload.customerId,
       service_id: payload.serviceId,
@@ -1463,6 +1491,16 @@ export async function createService(payload: {
   features?: string[];
 }): Promise<{ success: boolean; data?: any; error?: string }> {
   try {
+    const rateCheck = consumeClientRateLimit({
+      bucket: `service:create:${payload.agentId}`,
+      maxHits: 10,
+      windowSeconds: 3600,
+      actionLabel: 'create services',
+    });
+    if (!rateCheck.allowed) {
+      return { success: false, error: rateCheck.error };
+    }
+
     const { data, error } = await supabase
       .from('services')
       .insert({
@@ -1555,6 +1593,16 @@ export async function uploadMedia(
   folder: 'avatars' | 'banners' | 'gallery'
 ): Promise<{ url?: string; error?: string }> {
   try {
+    const rateCheck = consumeClientRateLimit({
+      bucket: `media:upload:${userId}`,
+      maxHits: 25,
+      windowSeconds: 600,
+      actionLabel: 'upload photos or videos',
+    });
+    if (!rateCheck.allowed) {
+      return { error: rateCheck.error };
+    }
+
     const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
     const path = `${userId}/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const { error } = await supabase.storage.from('service_media').upload(path, file, {
@@ -2857,6 +2905,20 @@ export async function sendUnifiedChatMessage(params: {
       success: false,
       threadId: params.threadId || null,
       error: 'Message is too long (maximum 2,000 characters).'
+    };
+  }
+
+  const chatLimit = consumeClientRateLimit({
+    bucket: `chat:send:${params.senderId}`,
+    maxHits: 25,
+    windowSeconds: 60,
+    actionLabel: 'send messages',
+  });
+  if (!chatLimit.allowed) {
+    return {
+      success: false,
+      threadId: params.threadId || null,
+      error: chatLimit.error || 'You are sending messages too quickly. Please wait a moment.'
     };
   }
 

@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { Mail, Phone, MapPin, Send, MessageSquare, Tag, Clock, ChevronRight, Instagram, Twitter, Linkedin, Facebook } from 'lucide-react';
 import { useSnackbar } from '../components/Snackbar';
 import { sendContactFormEmail } from '../services/emailService';
+import { consumeClientRateLimit } from '../services/rateLimitService';
 
 const IOS_SPRING = { type: 'spring' as const, stiffness: 250, damping: 26, mass: 0.5 };
 const IOS_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -28,6 +29,17 @@ const Contact: React.FC = () => {
       return;
     }
 
+    const rateCheck = consumeClientRateLimit({
+      bucket: 'contact:submit',
+      maxHits: 3,
+      windowSeconds: 900,
+      actionLabel: 'send contact messages',
+    });
+    if (!rateCheck.allowed) {
+      showSnackbar(rateCheck.error || 'Too many messages sent. Please wait a bit and try again.', 'error');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -42,10 +54,10 @@ const Contact: React.FC = () => {
         showSnackbar('Message sent successfully! We will get back to you soon.', 'success');
         setFormData({ name: '', email: '', subject: 'General Inquiry', message: '' });
       } else {
-        throw new Error(res.reason || 'Failed to send message');
+        showSnackbar(res.reason || 'Could not send your message right now. Please try again.', 'error');
       }
-    } catch {
-      showSnackbar('There was an error sending your message. Please try again.', 'error');
+    } catch (err) {
+      showSnackbar(err instanceof Error ? err.message : 'There was an error sending your message. Please try again.', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -107,18 +119,18 @@ const Contact: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#6C757D]">Name *</label>
-                  <input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} placeholder="Your full name" required className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all" />
+                  <input type="text" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} placeholder="Your full name" required className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all" />
                 </div>
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#6C757D]">Email *</label>
-                  <input type="email" value={formData.email} onChange={(e) => setFormData({...formData, email: e.target.value})} placeholder="hello@company.com" required className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all" />
+                  <input type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} placeholder="hello@company.com" required className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all" />
                 </div>
               </div>
               <div className="space-y-2">
                 <label className="text-xs font-bold text-[#6C757D] flex items-center">
                   <Tag className="w-3 h-3 mr-1" /> Subject
                 </label>
-                <select value={formData.subject} onChange={(e) => setFormData({...formData, subject: e.target.value})} className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all appearance-none">
+                <select value={formData.subject} onChange={(e) => setFormData({ ...formData, subject: e.target.value })} className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all appearance-none">
                   <option>General Inquiry</option>
                   <option>Technical Support</option>
                   <option>Partnership</option>
@@ -129,7 +141,7 @@ const Contact: React.FC = () => {
                 <label className="text-xs font-bold text-[#6C757D] flex items-center">
                   <MessageSquare className="w-3 h-3 mr-1" /> Message *
                 </label>
-                <textarea value={formData.message} onChange={(e) => setFormData({...formData, message: e.target.value})} placeholder="How can we help you?" required className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all h-32 sm:h-40 resize-none"></textarea>
+                <textarea value={formData.message} onChange={(e) => setFormData({ ...formData, message: e.target.value })} placeholder="How can we help you?" required className="w-full p-3 sm:p-4 bg-brand-surface dark:bg-[#0D0D0D] border border-transparent rounded-xl sm:rounded-2xl outline-none focus:border-brand-interactive transition-all h-32 sm:h-40 resize-none"></textarea>
               </div>
               <motion.button
                 type="submit"
@@ -213,8 +225,8 @@ const Contact: React.FC = () => {
                   { Icon: Facebook, href: "#", color: "hover:text-[#4267B2]" },
                   { Icon: Linkedin, href: "#", color: "hover:text-[#0077B5]" }
                 ].map((social, i) => (
-                  <a 
-                    key={i} 
+                  <a
+                    key={i}
                     href={social.href}
                     target={social.href !== "#" ? "_blank" : undefined}
                     rel="noopener noreferrer"

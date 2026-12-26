@@ -1,5 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import {
+  consumeRateLimit,
+  extractClientIp,
+  hashIdentifier,
+  isServiceRoleBearer,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -59,6 +65,23 @@ serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    if (!isServiceRoleBearer(req, serviceRoleKey)) {
+      const ipHash = await hashIdentifier(`chat_notify:${extractClientIp(req)}`);
+      const limit = await consumeRateLimit({
+        bucket: "chat:notify:ip:5m",
+        identifier: ipHash,
+        maxHits: 25,
+        windowSeconds: 300,
+        adminClient: admin,
+      });
+      if (!limit.allowed) {
+        return new Response(JSON.stringify({ success: true, skipped: "rate_limited" }), {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
 
     const { data: msg, error: msgErr } = await admin
       .from("chat_messages")

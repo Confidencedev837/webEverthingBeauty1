@@ -1,17 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowUp } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { smoothScrollTo } from './SmoothScroll';
 
 const ScrollToTopButton: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
+  const [hasBottomRightFab, setHasBottomRightFab] = useState(false);
+  const { pathname } = useLocation();
 
   useEffect(() => {
     let ticking = false;
 
+    const syncFabPresence = () => {
+      setHasBottomRightFab(Boolean(document.querySelector('[data-eb-fab="true"]')));
+    };
+
     const checkScroll = (y: number) => {
       setIsVisible(y > 380);
+      syncFabPresence();
     };
+
+    syncFabPresence();
+    const rafId = window.requestAnimationFrame(syncFabPresence);
 
     const handleWindowScroll = () => {
       if (!ticking) {
@@ -33,16 +44,21 @@ const ScrollToTopButton: React.FC = () => {
       : undefined;
 
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('scroll', handleWindowScroll);
       if (typeof unsubscribeLenis === 'function') {
         unsubscribeLenis();
       }
     };
-  }, []);
+  }, [pathname]);
 
   const scrollToTop = () => {
     smoothScrollTo(0, { duration: 1.15 });
   };
+
+  const positionClass = hasBottomRightFab
+    ? 'bottom-[156px] right-4 sm:bottom-[100px] sm:right-8'
+    : 'bottom-24 right-4 sm:bottom-8 sm:right-8';
 
   return (
     <AnimatePresence>
@@ -51,14 +67,14 @@ const ScrollToTopButton: React.FC = () => {
           initial={{ opacity: 0, scale: 0.7, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.7, y: 15 }}
-          whileHover={{ scale: 1.1, y: -3 }}
-          whileTap={{ scale: 0.9 }}
+          whileHover={{ scale: 1.08, y: -2 }}
+          whileTap={{ scale: 0.92 }}
           transition={{ type: 'spring', stiffness: 420, damping: 26 }}
           onClick={scrollToTop}
           aria-label="Scroll to top"
-          className="fixed bottom-24 right-4 sm:bottom-8 sm:right-8 z-40 w-11 h-11 sm:w-12 sm:h-12 aspect-square rounded-2xl bg-white/90 dark:bg-[#141414]/90 backdrop-blur-2xl border border-black/8 dark:border-white/15 shadow-[0_8px_30px_rgba(108,53,166,0.18)] hover:shadow-[0_14px_40px_rgba(108,53,166,0.35)] dark:hover:shadow-[0_14px_40px_rgba(108,53,166,0.5)] hover:border-brand-interactive/50 dark:hover:border-brand-interactive/50 text-brand-interactive dark:text-brand-accent transition-all duration-200 flex items-center justify-center cursor-pointer group active:outline-none focus:outline-none"
+          className={`fixed ${positionClass} z-40 w-11 h-11 sm:w-12 sm:h-12 aspect-square rounded-full bg-white/95 dark:bg-[#16151D]/95 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_8px_24px_rgba(25,18,38,0.16)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] hover:border-brand-interactive/50 text-brand-interactive dark:text-brand-accent transition-[bottom,box-shadow,border-color] duration-200 flex items-center justify-center cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive`}
         >
-          <ArrowUp className="w-5 h-5 group-hover:-translate-y-1 transition-transform duration-200 ease-out" />
+          <ArrowUp className="w-5 h-5 group-hover:-translate-y-0.5 transition-transform duration-200 ease-out" />
           <span className="sr-only">Back to top</span>
         </motion.button>
       )}

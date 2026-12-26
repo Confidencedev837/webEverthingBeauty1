@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -91,6 +92,17 @@ serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const limitedWithdraw = await enforceRateLimit({
+      bucket: "paystack:withdraw:agent:30m",
+      identifier: caller.id,
+      maxHits: 3,
+      windowSeconds: 1800,
+      message: "Too many withdrawal attempts in a short time. Please wait a bit before trying again.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedWithdraw) return limitedWithdraw;
 
     // 1. Verify specialist profile, 20-day security period, and saved NUBAN bank account
     const { data: profile, error: profErr } = await admin

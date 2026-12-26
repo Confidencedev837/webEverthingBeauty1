@@ -33,6 +33,8 @@ Follow these steps whenever creating or redesigning an interactive user flow, mo
 - **Feedback layer discipline**: Global snackbars (`components/Snackbar.tsx`) must always sit at `z-[9999]` above every modal, sheet, and drawer. Even more importantly, **never rely solely on a snackbar inside a modal or form** — always show calm, clear inline error and upload-status text directly on the card or row near the control that needs attention.
 
 ## 4. Visual Hierarchy & Anti-Clutter Rules
+- **No cramped tinted pills**: Never wrap filter tabs, categories, stats, prices, or media overlays inside tight low-padding rounded chips/pills (`px-2 py-0.5 rounded-md/xl` tinted badges). Use clean unboxed typographic hierarchy (bold active vs quiet muted inactive + animated `2px` underline for filters/tabs, and pill-free scrim typography + bare white drop-shadowed glyphs on media).
+- **Tall portrait media grids (`aspect-[3/4]`)**: Profile media grids (Services, Reels, Liked) must use modern tall portrait `aspect-[3/4]` (and `aspect-[9/16]` on mobile Reels) with crisp `2px` mobile dividers — never boxy `1:1` (`aspect-square`) tiles. Keep phone profile avatars generous (`90px+`) with only a delicate hairline ring.
 - **No card-in-card nesting**: Separate sections with crisp hairlines (`border-b` / `divide-y`) and whitespace rather than stacking bordered boxes.
 - **No dead voids**: Balance odd counts cleanly (e.g., for 5 category tiles, use a `2 + 2 + 1` grid with the 5th spanning `col-span-2`).
 - **Max 2 action buttons per row**: Keep primary action leading + 1 secondary (`Go Back` + `Continue` / `Publish Service`). Place any 3rd or destructive action on a quiet separate row below.

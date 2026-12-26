@@ -3,6 +3,12 @@
 // Free tier: 1,000 service conversations per month
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import {
+  enforceRateLimit,
+  hashIdentifier,
+  isServiceRoleBearer,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -36,6 +42,34 @@ serve(async (req: Request) => {
   }
 
   try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const isInternalService = isServiceRoleBearer(req, serviceRoleKey);
+
+    let callerUserId: string | null = null;
+    if (!isInternalService) {
+      const authHeader = req.headers.get("Authorization") || "";
+      if (!supabaseUrl || !supabaseAnonKey || !authHeader.startsWith("Bearer ")) {
+        return new Response(JSON.stringify({ success: false, error: "Authentication required." }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+        global: { headers: { Authorization: authHeader } },
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const { data: authData, error: authErr } = await userClient.auth.getUser();
+      if (authErr || !authData?.user?.id) {
+        return new Response(JSON.stringify({ success: false, error: "Session expired. Please sign in again." }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      callerUserId = authData.user.id;
+    }
+
     const { recipientPhone, message, templateName, templateLanguage = "en", templateComponents } = (await req.json()) as DispatchPayload;
 
     if (!recipientPhone) {
@@ -46,6 +80,29 @@ serve(async (req: Request) => {
     }
 
     const cleanPhone = normalizePhone(recipientPhone);
+
+    if (!isInternalService && callerUserId) {
+      const limitedSender = await enforceRateLimit({
+        bucket: "whatsapp:sender:10m",
+        identifier: callerUserId,
+        maxHits: 12,
+        windowSeconds: 600,
+        message: "Too many WhatsApp notifications sent in a short time. Please wait a few minutes.",
+        corsHeaders,
+      });
+      if (limitedSender) return limitedSender;
+
+      const phoneHash = await hashIdentifier(`wa:${cleanPhone}`);
+      const limitedPhone = await enforceRateLimit({
+        bucket: "whatsapp:recipient:10m",
+        identifier: phoneHash,
+        maxHits: 5,
+        windowSeconds: 600,
+        message: "Too many WhatsApp alerts sent to this number recently. Please wait a moment.",
+        corsHeaders,
+      });
+      if (limitedPhone) return limitedPhone;
+    }
     const metaToken = Deno.env.get("META_WHATSAPP_TOKEN");
     const phoneNumberId = Deno.env.get("META_PHONE_NUMBER_ID");
 

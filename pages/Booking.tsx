@@ -14,6 +14,7 @@ import {
   Phone,
   LocateFixed,
   ChevronRight,
+  ChevronDown,
   Maximize2,
   X,
   Star,
@@ -754,6 +755,8 @@ const Booking: React.FC = () => {
   );
   const bookingFeeNgn = feeBreakdown.totalFeeNgn;
   const totalAmount = feeBreakdown.grandTotalNgn;
+  const [isOverviewFeeExpanded, setIsOverviewFeeExpanded] = useState(false);
+  const [isCheckoutFeeExpanded, setIsCheckoutFeeExpanded] = useState(false);
   const isToday = date === lagosNow.dateISO;
 
   // Conflict and day-off check
@@ -1741,28 +1744,46 @@ const Booking: React.FC = () => {
                 <div className="col-span-2 p-5 sm:p-6 rounded-[1.75rem] bg-brand-interactive text-white shadow-[0_14px_34px_rgba(108,53,166,0.28)] relative overflow-hidden">
                   <div className="flex items-center justify-between gap-4">
                     <div className="min-w-0 flex-1">
-                      <span className="inline-block px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-semibold text-white/95 mb-3">
+                      <span className="block text-xs font-semibold text-white/80 mb-2">
                         {service.category || 'Doorstep session'}
                       </span>
                       <div className="text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
                         ₦{totalAmount.toLocaleString()}
                       </div>
-                      <p className="text-xs text-white/75 mt-1 leading-relaxed">
-                        {bookingFeeNgn > 0
-                          ? `Includes ₦${bookingFeeNgn.toLocaleString()} travel, hygiene & escrow cover`
-                          : 'Travel, hygiene & escrow cover included'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPreviewMediaIndex(0);
-                          setIsServicePreviewOpen(true);
-                        }}
-                        className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-white/90 hover:text-white underline-offset-4 hover:underline cursor-pointer"
-                      >
-                        <span>View service details</span>
-                        <Maximize2 className="w-3 h-3" />
-                      </button>
+                      {bookingFeeNgn > 0 ? (
+                        <button
+                          type="button"
+                          aria-expanded={isOverviewFeeExpanded}
+                          onClick={() => setIsOverviewFeeExpanded((prev) => !prev)}
+                          className="mt-1.5 inline-flex items-center gap-1.5 text-xs sm:text-[13px] font-medium text-white/90 hover:text-white cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
+                        >
+                          <span className="underline underline-offset-4 decoration-white/50 group-hover:decoration-white transition-colors">
+                            Includes ₦{bookingFeeNgn.toLocaleString()} service fee
+                          </span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                              isOverviewFeeExpanded ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                      ) : (
+                        <p className="text-xs text-white/75 mt-1 leading-relaxed">
+                          Service fee &amp; escrow cover included
+                        </p>
+                      )}
+                      <div className="mt-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewMediaIndex(0);
+                            setIsServicePreviewOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/85 hover:text-white underline-offset-4 hover:underline cursor-pointer"
+                        >
+                          <span>View service details</span>
+                          <Maximize2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
 
                     {(() => {
@@ -1810,6 +1831,57 @@ const Booking: React.FC = () => {
                       );
                     })()}
                   </div>
+
+                  {/* Smooth Expandable Full Service Fee Breakdown inside Overview Card */}
+                  <AnimatePresence initial={false}>
+                    {isOverviewFeeExpanded && bookingFeeNgn > 0 && (
+                      <motion.div
+                        key="overview-fee-breakdown"
+                        initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        transition={{ duration: prefersReducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-4 pt-3.5 border-t border-white/15 space-y-2 text-xs sm:text-[13px]">
+                          <div className="flex items-center justify-between text-white/95">
+                            <span className="font-medium truncate pr-3">{service.name}</span>
+                            <span className="font-semibold tabular-nums shrink-0">
+                              ₦{service.price.toLocaleString()}
+                            </span>
+                          </div>
+
+                          <div className="pl-3 border-l-2 border-white/25 space-y-1.5 text-white/85">
+                            <div className="flex items-center justify-between">
+                              <span>Travel &amp; Logistics</span>
+                              <span className="font-semibold text-white tabular-nums">
+                                ₦{feeBreakdown.travelFeeNgn.toLocaleString()}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Hygiene &amp; Sanitation</span>
+                              <span className="font-semibold text-white tabular-nums">
+                                ₦{feeBreakdown.sanitationFeeNgn.toLocaleString()}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Service &amp; Escrow Protection</span>
+                              <span className="font-semibold text-white tabular-nums">
+                                ₦{feeBreakdown.serviceFeeNgn.toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-white/15 flex items-center justify-between text-white font-bold">
+                            <span>Service fee total</span>
+                            <span className="tabular-nums">
+                              ₦{bookingFeeNgn.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Square Tile 1: Date & Time */}
@@ -2552,39 +2624,83 @@ const Booking: React.FC = () => {
                     transition={IOS_SPRING}
                     className="p-5 sm:p-7 rounded-[2rem] bg-white dark:bg-[#16161B] border border-black/[0.04] dark:border-white/[0.06] space-y-5"
                   >
-                    {/* Line-item summary with exact 3-part fee breakdown */}
-                    <div className="p-4 rounded-2xl bg-[#F6F5F1] dark:bg-[#1E1E26] space-y-2 text-sm">
-                      <div className="flex items-center justify-between text-[#191817] dark:text-white">
-                        <span className="font-medium">{service.name}</span>
-                        <span className="font-semibold tabular-nums">
+                    {/* Line-item summary: single collapsible Service fee row that expands to full 3-part breakdown */}
+                    <div className="p-4 sm:p-5 rounded-2xl bg-[#F6F5F1] dark:bg-[#1E1E26] space-y-2.5 text-sm">
+                      <div className="flex items-center justify-between gap-3 text-[#191817] dark:text-white">
+                        <span className="font-medium truncate">{service.name}</span>
+                        <span className="font-semibold tabular-nums shrink-0">
                           ₦{service.price.toLocaleString()}
                         </span>
                       </div>
+
                       {bookingFeeNgn > 0 && (
-                        <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.07] space-y-1.5 text-xs sm:text-[13px]">
-                          <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
-                            <span>Travel &amp; Logistics</span>
-                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
-                              ₦{feeBreakdown.travelFeeNgn.toLocaleString()}
+                        <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
+                          <button
+                            type="button"
+                            aria-expanded={isCheckoutFeeExpanded}
+                            onClick={() => setIsCheckoutFeeExpanded((prev) => !prev)}
+                            className="w-full py-1 flex items-center justify-between gap-3 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-[#191817] dark:text-white group-hover:text-brand-interactive dark:group-hover:text-brand-accent transition-colors">
+                                Service fee
+                              </span>
+                              <span className="text-xs font-semibold text-brand-interactive dark:text-brand-accent underline underline-offset-4 decoration-brand-interactive/45 dark:decoration-brand-accent/45 group-hover:decoration-brand-interactive inline-flex items-center gap-0.5 shrink-0">
+                                <span>{isCheckoutFeeExpanded ? 'Hide breakdown' : 'View breakdown'}</span>
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                    isCheckoutFeeExpanded ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </span>
                             </span>
-                          </div>
-                          <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
-                            <span>Hygiene &amp; Sanitation</span>
-                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
-                              ₦{feeBreakdown.sanitationFeeNgn.toLocaleString()}
+                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums shrink-0">
+                              ₦{bookingFeeNgn.toLocaleString()}
                             </span>
-                          </div>
-                          <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
-                            <span>Service &amp; Escrow Protection</span>
-                            <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
-                              ₦{feeBreakdown.serviceFeeNgn.toLocaleString()}
-                            </span>
-                          </div>
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {isCheckoutFeeExpanded && (
+                              <motion.div
+                                key="checkout-fee-breakdown"
+                                initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+                                exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                transition={{ duration: prefersReducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+                                className="overflow-hidden"
+                              >
+                                <div className="mt-2.5 ml-1 pl-3 border-l-2 border-brand-interactive/25 dark:border-brand-accent/30 space-y-1.5 text-xs sm:text-[13px]">
+                                  <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                                    <span>Travel &amp; Logistics</span>
+                                    <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                                      ₦{feeBreakdown.travelFeeNgn.toLocaleString()}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                                    <span>Hygiene &amp; Sanitation</span>
+                                    <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                                      ₦{feeBreakdown.sanitationFeeNgn.toLocaleString()}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between text-[#5E5C58] dark:text-[#A09EAE]">
+                                    <span>Service &amp; Escrow Protection</span>
+                                    <span className="font-semibold text-[#191817] dark:text-white tabular-nums">
+                                      ₦{feeBreakdown.serviceFeeNgn.toLocaleString()}
+                                    </span>
+                                  </div>
+                                  <p className="pt-1 text-[11.5px] text-[#7A7684] dark:text-[#8E8A9B] leading-snug">
+                                    All three sum up to your ₦{bookingFeeNgn.toLocaleString()} service fee.
+                                  </p>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
                       )}
+
                       <div className="pt-2.5 border-t border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between font-bold text-base text-[#191817] dark:text-white">
                         <span>Total due (NGN)</span>
-                        <span className="text-lg text-brand-interactive tabular-nums">
+                        <span className="text-lg text-brand-interactive dark:text-brand-accent tabular-nums">
                           ₦{totalAmount.toLocaleString()}
                         </span>
                       </div>

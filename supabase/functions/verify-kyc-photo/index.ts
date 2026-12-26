@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { consumeRateLimit, formatWaitPhrase } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,8 +10,8 @@ const corsHeaders = {
 
 const GEMINI_MODEL = "gemini-2.5-flash";
 const MAX_BASE64_CHARS = 2_400_000; // ~1.8 MB decoded JPEG/PNG max per image
-const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-const RATE_LIMIT_MAX_CALLS = 18;
+const RATE_LIMIT_WINDOW_SECONDS = 10 * 60; // 10 minutes
+const RATE_LIMIT_MAX_CALLS = 15;
 const ALLOWED_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 
 const ID_TYPE_LABELS: Record<string, string> = {
@@ -19,21 +20,6 @@ const ID_TYPE_LABELS: Record<string, string> = {
   voters_card: "Nigerian INEC Permanent Voter's Card (PVC)",
   intl_passport: "Nigerian International Passport bio-data page",
 };
-
-const userRateHits = new Map<string, number[]>();
-
-function isRateLimited(userId: string): boolean {
-  const now = Date.now();
-  const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const recent = (userRateHits.get(userId) || []).filter((ts) => ts > cutoff);
-  if (recent.length >= RATE_LIMIT_MAX_CALLS) {
-    userRateHits.set(userId, recent);
-    return true;
-  }
-  recent.push(now);
-  userRateHits.set(userId, recent);
-  return false;
-}
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -156,12 +142,19 @@ serve(async (req: Request) => {
   }
 
   const userId = userData.user.id;
-  if (isRateLimited(userId)) {
+  const kycLimit = await consumeRateLimit({
+    bucket: "kyc:photo_check:user:10m",
+    identifier: userId,
+    maxHits: RATE_LIMIT_MAX_CALLS,
+    windowSeconds: RATE_LIMIT_WINDOW_SECONDS,
+  });
+  if (!kycLimit.allowed) {
     return jsonResponse(
       {
         approved: false,
         status: "rate_limited",
-        reason: "Too many photo checks in a short time. Please wait a couple of minutes and try again.",
+        retryAfterSeconds: kycLimit.retryAfterSeconds,
+        reason: `Too many photo checks in a short time. Please wait ${formatWaitPhrase(kycLimit.retryAfterSeconds)} and try again.`,
       },
       429
     );

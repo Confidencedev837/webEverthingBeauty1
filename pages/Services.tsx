@@ -11,10 +11,10 @@ import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import ServiceCard from '../components/ServiceCard';
 import IntelligentSearchBar from '../components/IntelligentSearchBar';
-import CategoryDropdown from '../components/CategoryDropdown';
+import ServiceCategoryShelf from '../components/ServiceCategoryShelf';
 import NearMeLocationNote from '../components/NearMeLocationNote';
 import { smoothScrollTo } from '../components/SmoothScroll';
-import { CANONICAL_SERVICE_CATEGORIES, canonicalizeCategory } from '../constants';
+import { CanonicalServiceCategory, canonicalizeCategory } from '../constants';
 import {
   Coordinates,
   NEAR_ME_DEFAULT_KM,
@@ -226,10 +226,17 @@ const Services: React.FC = () => {
     };
   }, [user]);
 
-  // Single source of truth: 5 canonical pillars - gibberish free
-  const categories = useMemo(() => {
-    return ['All', ...CANONICAL_SERVICE_CATEGORIES];
-  }, []);
+  // Live count per canonical category for the visual cutout category shelf
+  const categoryCounts = useMemo(() => {
+    const counts: Partial<Record<CanonicalServiceCategory, number>> = {};
+    for (const s of services || []) {
+      const canon = canonicalizeCategory(s?.category);
+      if (canon) {
+        counts[canon] = (counts[canon] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [services]);
 
   const isSearchActive = search.trim().length > 0;
   const [aiNormState, setAiNormState] = useState<{ query: string; data: AiNormalizedQuery } | null>(null);
@@ -429,7 +436,7 @@ const Services: React.FC = () => {
               agents={agents}
               aiOverride={activeAiOverride}
               isRefining={isRefiningSearch}
-              placeholder="Try 'knotless braids in Lekki under 25k', 'barb my hair', 'soft glam'..."
+              placeholder='Try "cheap nails", "sharp barber", "soft glam"...'
             />
           </div>
 
@@ -621,17 +628,6 @@ const Services: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Animated Category Dropdown */}
-                  <CategoryDropdown
-                    categories={categories}
-                    selected={selectedCategory}
-                    label="Category"
-                    onSelect={(cat) => {
-                      setSelectedCategory(cat);
-                      setCurrentPage(1);
-                    }}
-                  />
-
                   {/* Sort Control */}
                   <div className="flex items-center space-x-3 bg-brand-background dark:bg-[#1A1A1A] px-4 py-2 rounded-full shadow-sm border border-brand-interactive/20 w-fit">
                     <div className="bg-brand-interactive/10 p-1.5 rounded-full">
@@ -654,6 +650,16 @@ const Services: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Visual Studio-Cutout Category Cards right below location & sort filters */}
+              <ServiceCategoryShelf
+                selectedCategory={selectedCategory}
+                categoryCounts={categoryCounts}
+                onSelectCategory={(cat) => {
+                  setSelectedCategory(cat);
+                  setCurrentPage(1);
+                }}
+              />
             </motion.div>
           )}
         </section>
@@ -681,7 +687,7 @@ const Services: React.FC = () => {
 
             {intelligentResult.suggestedQueries.length > 0 && (
               <div>
-                <span className="text-[11px] font-black uppercase tracking-wider text-[#6C757D] dark:text-[#888] block mb-2">
+                <span className="text-xs font-bold text-[#6C757D] dark:text-[#9892A8] block mb-2">
                   Did you mean:
                 </span>
                 <div className="flex flex-wrap gap-2">

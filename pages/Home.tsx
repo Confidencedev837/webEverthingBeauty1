@@ -1,11 +1,13 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
 import GuestHome from './GuestHome';
-import CustomerHome from './CustomerHome';
-import AgentHome from './AgentHome';
 import LoadingState from '../components/LoadingState';
+import { lazyWithRetry } from '../services/lazyWithRetry';
+
+const CustomerHome = lazyWithRetry(() => import('./CustomerHome'));
+const AgentHome = lazyWithRetry(() => import('./AgentHome'));
 
 const Home: React.FC = () => {
   const { user, profile, role, loading } = useAuth();
@@ -37,11 +39,25 @@ const Home: React.FC = () => {
     );
   }
 
+  const homeFallback = (
+    <div className="min-h-screen flex items-center justify-center bg-brand-background dark:bg-[#0D0D0D]">
+      <LoadingState message="Loading your workspace..." />
+    </div>
+  );
+
   if (role === UserRole.AGENT) {
-    return <AgentHome />;
+    return (
+      <Suspense fallback={homeFallback}>
+        <AgentHome />
+      </Suspense>
+    );
   }
 
-  return <CustomerHome />;
+  return (
+    <Suspense fallback={homeFallback}>
+      <CustomerHome />
+    </Suspense>
+  );
 };
 
 export default Home;

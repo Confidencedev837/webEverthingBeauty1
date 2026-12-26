@@ -33,7 +33,9 @@ import {
   Volume2,
   VolumeX,
   CheckCircle2,
-  BadgeCheck
+  BadgeCheck,
+  MoreHorizontal,
+  Eye
 } from 'lucide-react';
 import { Agent, Service, VerificationStatus, UserRole } from '../types';
 import { smoothScrollTo } from '../components/SmoothScroll';
@@ -78,6 +80,20 @@ export function getInitialsSvg(name: string) {
     : 'A';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="#6C35A6" /><text x="50%" y="50%" fill="white" font-family="sans-serif" font-size="38" font-weight="bold" text-anchor="middle" dominant-baseline="central">${initials}</text></svg>`;
   return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+
+function formatCompactViews(count?: number): string {
+  const n = Math.max(0, Math.round(Number(count || 0)));
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(n);
+}
+
+function formatCompactNaira(price?: number): string {
+  const n = Math.max(0, Math.round(Number(price || 0)));
+  if (n >= 1_000_000) return `₦${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `₦${Math.round(n / 1_000).toLocaleString()}k`;
+  return `₦${n.toLocaleString()}`;
 }
 
 // 4 Profile Tabs
@@ -491,18 +507,16 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
       {/* 1. POST HEADER (Instagram Style) */}
       <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between border-b border-[#E9ECEF]/70 dark:border-[#222222]">
         <div className="flex items-center space-x-3 min-w-0">
-          {/* Avatar with Instagram Gradient Ring */}
-          <div className="w-10 h-10 rounded-full p-[2px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shrink-0">
-            <div className="w-full h-full p-0.5 bg-white dark:bg-[#141414] rounded-full overflow-hidden">
-              <img
-                src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
-                alt={agent.name}
-                className="w-full h-full rounded-full object-cover"
-                onError={(e) => {
-                  e.currentTarget.src = getInitialsSvg(agent.name);
-                }}
-              />
-            </div>
+          {/* Clean Circular Avatar with Subtle Hairline Ring */}
+          <div className="w-10 h-10 rounded-full aspect-square overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#1E1E1E] shrink-0">
+            <img
+              src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
+              alt={agent.name}
+              className="w-full h-full rounded-full object-cover"
+              onError={(e) => {
+                e.currentTarget.src = getInitialsSvg(agent.name);
+              }}
+            />
           </div>
 
           <div className="min-w-0">
@@ -1009,15 +1023,15 @@ const AgentProfile: React.FC = () => {
   };
 
   // Video reels items
-  const reelItems: { id: string; url: string; title: string; price?: number; service?: Service }[] = [];
+  const reelItems: { id: string; url: string; title: string; price?: number; viewsCount?: number; service?: Service }[] = [];
   services.forEach((s) => {
     if (isVideoUrl(s.image)) {
-      reelItems.push({ id: s.id, url: s.image, title: s.name, price: s.price, service: s });
+      reelItems.push({ id: s.id, url: s.image, title: s.name, price: s.price, viewsCount: s.viewsCount ?? 0, service: s });
     }
     if (s.gallery) {
       s.gallery.forEach((g, idx) => {
         if (g.type === 'video' || isVideoUrl(g.url)) {
-          reelItems.push({ id: `${s.id}-g-${idx}`, url: g.url, title: s.name, price: s.price, service: s });
+          reelItems.push({ id: `${s.id}-g-${idx}`, url: g.url, title: s.name, price: s.price, viewsCount: s.viewsCount ?? 0, service: s });
         }
       });
     }
@@ -1116,61 +1130,60 @@ const AgentProfile: React.FC = () => {
   return (
     <div className="min-h-screen bg-brand-background dark:bg-[#0D0D0D] text-[#1A1A1A] dark:text-white pb-20 pt-16 sm:pt-20 transition-colors duration-200">
 
-      {/* 1. MOBILE TOP NAVIGATION BAR (Clean, solid frosted bar, isolated from banner, opens custom ShareModal) */}
-      <div className="md:hidden sticky top-16 z-30 px-3.5 py-2 flex items-center justify-between border-b border-[#E9ECEF] dark:border-[#222222] bg-white/95 dark:bg-[#0D0D0D]/95 backdrop-blur-md shadow-xs">
+      {/* 1. MOBILE TOP NAVIGATION BAR (Clean Instagram-style header: minimal back, bold centered handle, share) */}
+      <div className="md:hidden sticky top-16 z-30 px-4 h-12 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] bg-brand-background/95 dark:bg-[#0D0D0D]/95 backdrop-blur-md">
         <button
+          type="button"
           onClick={() => {
             clearLastAgentId();
             markPendingScrollRestore('/agents');
             navigate('/agents?all=true');
           }}
           aria-label="Back to all beauty agents"
-          className="min-h-[44px] px-3 py-2 -ml-1 text-[#1A1A1A] dark:text-white bg-brand-surface/70 dark:bg-[#1A1A1A] border border-[#E6DCF2] dark:border-[#2C2438] rounded-2xl hover:border-brand-interactive/50 active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1.5 text-xs font-bold shrink-0"
+          className="w-11 h-11 -ml-2.5 flex items-center justify-center text-[#111111] dark:text-white rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0"
         >
-          <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-          <span>All Beauty Agents</span>
+          <ChevronLeft className="w-6 h-6 stroke-[2.2]" />
         </button>
 
-        {/* Clean Handle without check icon (as requested: "REMOVE THE CHECK ICON AT THE TOP") */}
-        <div
-          className="flex items-center space-x-1 min-w-0 px-2 cursor-pointer"
+        <button
+          type="button"
           onClick={() => smoothScrollTo(0, { duration: 1.0 })}
+          className="flex items-center justify-center min-w-0 px-2 cursor-pointer"
         >
-          <span className="font-bold text-xs sm:text-sm tracking-tight truncate max-w-[200px]">
+          <span className="font-bold text-[17px] tracking-tight text-[#111111] dark:text-white truncate max-w-[220px]">
             {cleanHandle}
           </span>
-        </div>
+        </button>
 
-        {/* Share Button (triggers custom ShareModal) */}
         <button
+          type="button"
           onClick={() => setIsShareModalOpen(true)}
           aria-label="Share profile"
-          className="p-1.5 -mr-1 text-[#1A1A1A] dark:text-white rounded-xl hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+          className="w-11 h-11 -mr-2.5 flex items-center justify-center text-[#111111] dark:text-white rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0"
           title="Share profile"
         >
-          <Share2 className="w-4 h-4" />
+          <Share2 className="w-5 h-5 stroke-[2]" />
         </button>
       </div>
 
-      {/* 2. PROFILE HERO HEADER CONTAINER WITH BACKGROUND BANNER */}
-      <div className="relative overflow-hidden border-b border-[#E9ECEF]/80 dark:border-[#222222]/80">
+      {/* 2. PROFILE HERO HEADER CONTAINER (Clean solid surface on phones, subtle banner wash on desktop) */}
+      <div className="relative overflow-hidden md:border-b md:border-[#E9ECEF]/80 md:dark:border-[#222222]/80">
 
-        {/* Background Banner Image */}
-        <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
+        {/* Desktop-Only Subtle Banner Backdrop */}
+        <div className="hidden md:block absolute inset-0 pointer-events-none z-0 overflow-hidden">
           <img
             src={bannerImgUrl}
             alt=""
-            className="w-full h-full object-cover object-center opacity-65 dark:opacity-60 scale-105 transition-opacity duration-500"
+            className="w-full h-full object-cover object-center opacity-55 dark:opacity-50 scale-105 transition-opacity duration-500"
             onError={(e) => {
               e.currentTarget.src = 'https://images.unsplash.com/photo-1560066984-138dadb4c035?q=80&w=1600';
             }}
           />
-          {/* Calibrated Translucent Glass Scrim: keeps the banner image visible behind without obscuring text */}
-          <div className="absolute inset-0 bg-gradient-to-b from-brand-background/40 via-brand-background/70 to-brand-background dark:from-[#0D0D0D]/40 dark:via-[#0D0D0D]/70 dark:to-[#0D0D0D] backdrop-blur-[1px]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-brand-background/45 via-brand-background/75 to-brand-background dark:from-[#0D0D0D]/45 dark:via-[#0D0D0D]/75 dark:to-[#0D0D0D] backdrop-blur-[1px]" />
         </div>
 
         {/* Profile Content */}
-        <div className="relative z-10 max-w-5xl lg:max-w-6xl mx-auto px-3.5 sm:px-4 md:px-8 lg:px-12 pt-3 sm:pt-5 pb-4 sm:pb-6">
+        <div className="relative z-10 max-w-5xl lg:max-w-6xl mx-auto px-4 md:px-8 lg:px-12 pt-4 sm:pt-5 pb-3 sm:pb-6">
 
           {/* Desktop Breadcrumb Navigation */}
           <div className="hidden md:flex items-center gap-3 text-sm font-bold text-[#6C757D] dark:text-[#A0A0A0] mb-6">
@@ -1196,21 +1209,17 @@ const AgentProfile: React.FC = () => {
           {/* ======================================================== */}
           <section className="hidden md:flex items-start space-x-10 lg:space-x-16 mb-8 pb-8 border-b border-[#E9ECEF] dark:border-[#222222]">
 
-            {/* PC Big Avatar: Round circle with brand Instagram gradient ring */}
+            {/* PC Big Avatar: Clean circular portrait with restrained hairline ring */}
             <div className="relative shrink-0 flex flex-col items-center">
-              <div className="w-36 h-36 lg:w-44 lg:h-44 aspect-square p-1 rounded-full bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shadow-2xl hover:shadow-[0_0_25px_rgba(244,63,94,0.4)] transition-all">
-                <div className="w-full h-full p-1 bg-white dark:bg-[#0D0D0D] rounded-full aspect-square">
-                  <div className="w-full h-full rounded-full overflow-hidden aspect-square">
-                    <img
-                      src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
-                      alt={agent.name}
-                      onError={(e) => {
-                        e.currentTarget.src = getInitialsSvg(agent.name);
-                      }}
-                      className="w-full h-full rounded-full object-cover object-center block shadow-inner"
-                    />
-                  </div>
-                </div>
+              <div className="w-36 h-36 lg:w-44 lg:h-44 aspect-square rounded-full overflow-hidden ring-[1.5px] ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#191621] shadow-md">
+                <img
+                  src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
+                  alt={agent.name}
+                  onError={(e) => {
+                    e.currentTarget.src = getInitialsSvg(agent.name);
+                  }}
+                  className="w-full h-full rounded-full object-cover object-center block"
+                />
               </div>
             </div>
 
@@ -1257,7 +1266,7 @@ const AgentProfile: React.FC = () => {
                     </button>
                   ) : (
                     <Link
-                      to="/agent-dashboard"
+                      to="/agent/dashboard?tab=profile"
                       className="tactile-3d h-11 px-6 rounded-2xl text-sm font-black bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive shadow-sm"
                     >
                       <span>Edit Profile</span>
@@ -1297,44 +1306,47 @@ const AgentProfile: React.FC = () => {
                 </div>
               </div>
 
-              {/* Middle Row: Large Desktop Stats */}
-              <div className="flex items-center space-x-12 text-base lg:text-lg">
+              {/* Middle Row: Open Unboxed Desktop Stats (Zero Pills) */}
+              <div className="flex items-center gap-10 text-base lg:text-lg">
                 <button
+                  type="button"
                   onClick={() => setActiveTab('services')}
-                  className="flex items-center space-x-2 cursor-pointer group"
+                  className="flex items-baseline gap-1.5 cursor-pointer group"
                 >
-                  <span className="font-black text-[#1A1A1A] dark:text-white group-hover:text-brand-interactive transition-colors">
+                  <span className="font-bold tabular-nums text-[#111111] dark:text-white group-hover:text-brand-interactive transition-colors">
                     {services.length}
                   </span>
-                  <span className="text-[#6C757D] dark:text-[#A0A0A0]">services</span>
+                  <span className="text-[15px] text-[#5E586B] dark:text-[#B4AFBF]">services</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     setActiveTab('community');
                     setCommunitySubTab('followers');
                   }}
-                  className="flex items-center space-x-2 cursor-pointer group px-3 py-1.5 rounded-xl hover:bg-brand-surface dark:hover:bg-white/5 transition-all"
+                  className="flex items-baseline gap-1.5 cursor-pointer group"
                 >
-                  <span className="font-black text-brand-interactive">
+                  <span className="font-bold tabular-nums text-[#111111] dark:text-white group-hover:text-brand-interactive transition-colors">
                     <AnimatedStatCount value={counts.followers} />
                   </span>
-                  <span className="text-[#6C757D] dark:text-[#A0A0A0] group-hover:text-brand-interactive transition-colors">
+                  <span className="text-[15px] text-[#5E586B] dark:text-[#B4AFBF] group-hover:text-brand-interactive transition-colors">
                     followers
                   </span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     setActiveTab('community');
                     setCommunitySubTab('following');
                   }}
-                  className="flex items-center space-x-2 cursor-pointer group"
+                  className="flex items-baseline gap-1.5 cursor-pointer group"
                 >
-                  <span className="font-black text-[#1A1A1A] dark:text-white group-hover:text-brand-interactive transition-colors">
+                  <span className="font-bold tabular-nums text-[#111111] dark:text-white group-hover:text-brand-interactive transition-colors">
                     <AnimatedStatCount value={counts.following} />
                   </span>
-                  <span className="text-[#6C757D] dark:text-[#A0A0A0]">following</span>
+                  <span className="text-[15px] text-[#5E586B] dark:text-[#B4AFBF]">following</span>
                 </button>
               </div>
 
@@ -1390,83 +1402,96 @@ const AgentProfile: React.FC = () => {
           </section>
 
           {/* ========================================================== */}
-          {/* MOBILE (PHONE) PROFILE HEADER (md:hidden) */}
+          {/* MOBILE (PHONE) PROFILE HEADER — Clean Editorial Instagram Scale */}
           {/* ========================================================== */}
           <section className="md:hidden">
 
-            {/* Row 1: Full Avatar (Uncovered) + 3 Stats */}
-            <div className="flex items-center justify-between mb-3.5 pt-1">
+            {/* Row 1: Large Clean Circular Avatar + Handle + Open Unboxed Stats */}
+            <div className="flex items-center gap-5 mb-4 pt-1">
 
-              {/* Phone Avatar: 100% visible, complete round circle with brand Instagram gradient ring */}
-              <div className="relative shrink-0 aspect-square">
-                <div className="w-20 h-20 sm:w-24 sm:h-24 aspect-square rounded-full p-[3px] bg-gradient-to-tr from-[#32104D] via-[#6C35A6] to-[#F43F5E] shadow-[0_4px_20px_rgba(108,53,166,0.3)] shrink-0">
-                  <div className="w-full h-full p-0.5 bg-white dark:bg-[#0D0D0D] rounded-full aspect-square">
-                    <div className="w-full h-full rounded-full overflow-hidden aspect-square">
-                      <img
-                        src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
-                        alt={agent.name}
-                        onError={(e) => {
-                          e.currentTarget.src = getInitialsSvg(agent.name);
-                        }}
-                        className="w-full h-full rounded-full object-cover object-center block"
-                      />
-                    </div>
-                  </div>
-                </div>
+              {/* Generous Circular Portrait with Whisper-Subtle Ring (Zero Thick Cluttered Border) */}
+              <div className="w-[92px] h-[92px] sm:w-[104px] sm:h-[104px] aspect-square rounded-full overflow-hidden ring-[1.5px] ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#191621] shrink-0">
+                <img
+                  src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
+                  alt={agent.name}
+                  onError={(e) => {
+                    e.currentTarget.src = getInitialsSvg(agent.name);
+                  }}
+                  className="w-full h-full rounded-full object-cover object-center block"
+                />
               </div>
 
-              {/* Phone Stats Row: 100% visible, unclipped */}
-              <div className="flex-1 ml-4 sm:ml-6 flex items-center justify-around text-center">
-                <button
-                  onClick={() => setActiveTab('services')}
-                  className="flex flex-col items-center group cursor-pointer transition-all duration-150 active:scale-90 hover:scale-105"
-                >
-                  <span className="text-sm sm:text-base font-black tracking-tight text-[#1A1A1A] dark:text-white">
-                    {services.length}
+              {/* Right Column: Handle + Open Pronounced Left-Aligned Stats (Zero Pills) */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-2.5">
+                  <span className="text-[16px] sm:text-[17px] font-bold tracking-tight text-[#111111] dark:text-white truncate">
+                    {cleanHandle}
                   </span>
-                  <span className="text-[10px] sm:text-xs text-[#6C757D] dark:text-[#A0A0A0]">
-                    Services
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsShareModalOpen(true)}
+                    aria-label="More profile options"
+                    className="p-1 text-[#6C6578] dark:text-[#9A95A6] hover:text-[#111111] dark:hover:text-white active:scale-95 transition-all cursor-pointer shrink-0"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                </div>
 
-                <button
-                  onClick={() => {
-                    setActiveTab('community');
-                    setCommunitySubTab('followers');
-                  }}
-                  className="flex flex-col items-center px-2 py-1 rounded-xl hover:bg-brand-surface dark:hover:bg-white/5 transition-all duration-150 active:scale-90 hover:scale-105 group cursor-pointer"
-                >
-                  <span className="text-sm sm:text-base font-black tracking-tight text-brand-interactive">
-                    <AnimatedStatCount value={counts.followers} />
-                  </span>
-                  <span className="text-[10px] sm:text-xs text-[#6C757D] dark:text-[#A0A0A0]">
-                    Followers
-                  </span>
-                </button>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('services')}
+                    className="text-left cursor-pointer active:opacity-70 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded"
+                  >
+                    <span className="block text-[18px] sm:text-[19px] font-bold leading-tight tracking-tight tabular-nums text-[#111111] dark:text-white">
+                      {services.length}
+                    </span>
+                    <span className="block text-[13px] sm:text-[13.5px] font-normal leading-snug text-[#4E485B] dark:text-[#D5D1DE] mt-0.5">
+                      services
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => {
-                    setActiveTab('community');
-                    setCommunitySubTab('following');
-                  }}
-                  className="flex flex-col items-center group cursor-pointer transition-all duration-150 active:scale-90 hover:scale-105"
-                >
-                  <span className="text-sm sm:text-base font-black tracking-tight text-[#1A1A1A] dark:text-white">
-                    <AnimatedStatCount value={counts.following} />
-                  </span>
-                  <span className="text-[10px] sm:text-xs text-[#6C757D] dark:text-[#A0A0A0]">
-                    Following
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('community');
+                      setCommunitySubTab('followers');
+                    }}
+                    className="text-left cursor-pointer active:opacity-70 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded"
+                  >
+                    <span className="block text-[18px] sm:text-[19px] font-bold leading-tight tracking-tight tabular-nums text-[#111111] dark:text-white">
+                      <AnimatedStatCount value={counts.followers} />
+                    </span>
+                    <span className="block text-[13px] sm:text-[13.5px] font-normal leading-snug text-[#4E485B] dark:text-[#D5D1DE] mt-0.5">
+                      followers
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('community');
+                      setCommunitySubTab('following');
+                    }}
+                    className="text-left cursor-pointer active:opacity-70 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded"
+                  >
+                    <span className="block text-[18px] sm:text-[19px] font-bold leading-tight tracking-tight tabular-nums text-[#111111] dark:text-white">
+                      <AnimatedStatCount value={counts.following} />
+                    </span>
+                    <span className="block text-[13px] sm:text-[13.5px] font-normal leading-snug text-[#4E485B] dark:text-[#D5D1DE] mt-0.5">
+                      following
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Row 2: Name + X/Instagram Blue Verified Tick + Unboxed Meta & Bio */}
-            <div className="mb-3.5 space-y-1.5">
-              <div className="flex items-center gap-1 flex-wrap">
-                <span className="text-base font-black text-[#1A1A1A] dark:text-white">
+            {/* Row 2: Name + Verified Badge, Specialty, Comfortable Readable Bio & Social Proof */}
+            <div className="mb-4 space-y-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="text-[16px] sm:text-[17px] font-bold text-[#111111] dark:text-white leading-snug tracking-tight">
                   {agent.name}
-                </span>
+                </h1>
                 {agent.verificationStatus === VerificationStatus.VERIFIED && (
                   <BadgeCheck
                     className="w-[18px] h-[18px] text-[#1D9BF0] shrink-0"
@@ -1476,99 +1501,142 @@ const AgentProfile: React.FC = () => {
                     aria-label="Verified beauty agent"
                   />
                 )}
-                <span className="text-xs text-[#6C757D] dark:text-[#A0A0A0] font-medium ml-1">
-                  · {agent.specialty || 'Beauty Agent'}
-                </span>
               </div>
 
-              {/* Clean unboxed inline metadata (no card/pill boxes) */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                {agent.rating > 0 && (
-                  <span className="inline-flex items-center text-amber-500 dark:text-amber-400 font-bold">
-                    <Star className="w-3 h-3 fill-current mr-0.5" />
-                    {agent.rating.toFixed(1)}
-                    {agent.reviews > 0 && (
-                      <span className="ml-0.5 text-[#6C757D] dark:text-[#A0A0A0] font-medium">
-                        ({agent.reviews})
-                      </span>
-                    )}
-                  </span>
-                )}
+              <p className="text-[14px] font-medium text-[#6C6578] dark:text-[#9A95A6] leading-snug">
+                {agent.specialty || 'Beauty Agent'}
+              </p>
 
-                {agent.location && (
-                  <span className="inline-flex items-center text-[#5E586B] dark:text-[#B8B4C4] font-medium">
-                    <MapPin className="w-3 h-3 mr-0.5 text-brand-interactive shrink-0" />
-                    {agent.location}
-                  </span>
-                )}
-
-                {agent.experience > 0 && (
-                  <span className="inline-flex items-center text-[#5E586B] dark:text-[#B8B4C4] font-medium">
-                    <Award className="w-3 h-3 mr-0.5 text-brand-interactive shrink-0" />
-                    {agent.experience}+ yrs
-                  </span>
-                )}
-              </div>
-
-              {/* Clean unboxed bio directly on the page */}
-              <p className="pt-1 text-xs sm:text-sm font-medium leading-relaxed text-[#1A1A1A] dark:text-[#E8E6F0]">
+              {/* Comfortable Mobile Bio Reading Size (Sweet Spot: 14.5px) */}
+              <p className="pt-1 text-[14.5px] sm:text-[15px] font-normal leading-[1.48] text-[#191521] dark:text-[#F2EFF8]">
                 {agent.bio && agent.bio.trim() !== ''
                   ? agent.bio
                   : 'Certified Beauty Agent providing on-demand appointments, editorial styling, and custom glam.'}
               </p>
+
+              {/* Unboxed Inline Metadata (Rating · Location · Experience) */}
+              {(agent.rating > 0 || agent.location || agent.experience > 0) && (
+                <div className="pt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13.5px]">
+                  {agent.rating > 0 && (
+                    <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold tabular-nums">
+                      <Star className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span>{agent.rating.toFixed(1)}</span>
+                      {agent.reviews > 0 && (
+                        <span className="text-[#6C6578] dark:text-[#9A95A6] font-normal">
+                          ({agent.reviews})
+                        </span>
+                      )}
+                    </span>
+                  )}
+
+                  {agent.location && (
+                    <span className="inline-flex items-center gap-1 text-[#5E586B] dark:text-[#B8B4C4] font-medium">
+                      <MapPin className="w-3.5 h-3.5 text-brand-interactive dark:text-brand-accent shrink-0" />
+                      <span>{agent.location}</span>
+                    </span>
+                  )}
+
+                  {agent.experience > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[#5E586B] dark:text-[#B8B4C4] font-medium">
+                      <Award className="w-3.5 h-3.5 text-brand-interactive dark:text-brand-accent shrink-0" />
+                      <span>{agent.experience}+ yrs</span>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Instagram-Style Community Social Proof Row */}
+              {followers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('community');
+                    setCommunitySubTab('followers');
+                  }}
+                  className="pt-2 flex items-center gap-2.5 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded"
+                >
+                  <div className="flex items-center -space-x-2 shrink-0">
+                    {followers.slice(0, 2).map((person) => (
+                      <img
+                        key={person.id}
+                        src={person.avatar && person.avatar.trim() !== '' ? person.avatar : getInitialsSvg(person.name)}
+                        alt={person.name}
+                        onError={(e) => {
+                          e.currentTarget.src = getInitialsSvg(person.name);
+                        }}
+                        className="w-6 h-6 rounded-full aspect-square object-cover ring-2 ring-brand-background dark:ring-[#0D0D0D]"
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[13.5px] text-[#5E586B] dark:text-[#B8B4C4] leading-snug truncate">
+                    Followed by{' '}
+                    <span className="font-semibold text-[#111111] dark:text-white group-hover:text-brand-interactive dark:group-hover:text-brand-accent transition-colors">
+                      {followers[0].handle || followers[0].name}
+                    </span>
+                    {followers.length > 1 && (
+                      <>
+                        {' '}and{' '}
+                        <span className="font-semibold text-[#111111] dark:text-white">
+                          {followers.length - 1} {followers.length === 2 ? 'other' : 'others'}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                </button>
+              )}
             </div>
 
-            {/* Row 3: Action Buttons with physical 3D tactile perspective skew & sideways jiggle */}
-            <div className="flex items-center gap-2.5 mb-4">
+            {/* Row 3: Crisp Action Row — Primary Book Now + Secondary Follow + Compact Message Icon */}
+            <div className="flex items-center gap-2 mb-2">
+              <button
+                type="button"
+                onClick={handleBookNowClick}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-brand-interactive hover:bg-[#5B2B8E] text-white text-[14px] font-bold flex items-center justify-center gap-1.5 active:scale-[0.97] transition-all cursor-pointer"
+              >
+                <Calendar className="w-4 h-4 shrink-0" />
+                <span>Book Now</span>
+              </button>
+
               {!isOwnProfile ? (
                 <button
+                  type="button"
                   onClick={() => handleToggleFollow(agent.id)}
                   disabled={followBusy === agent.id}
-                  className={`tactile-3d flex-1 py-3 px-4 min-h-[48px] rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center space-x-2 disabled:opacity-60 cursor-pointer ${isAgentFollowed
-                    ? 'bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-rose-500/50 hover:text-rose-500 shadow-sm'
-                    : 'bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white shadow-[0_4px_16px_rgba(108,53,166,0.35)] hover:shadow-[0_6px_22px_rgba(108,53,166,0.5)] border-t border-white/20'
+                  className={`flex-1 min-h-[42px] px-4 rounded-xl text-[14px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 active:scale-[0.97] transition-all cursor-pointer ${isAgentFollowed
+                    ? 'bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030]'
+                    : 'bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030]'
                     }`}
                 >
                   {isAgentFollowed ? (
                     <>
-                      <UserCheck className="w-4 h-4" />
+                      <UserCheck className="w-4 h-4 text-brand-interactive dark:text-brand-accent shrink-0" />
                       <span>Following</span>
                     </>
                   ) : (
                     <>
-                      <UserPlus className="w-4 h-4" />
+                      <UserPlus className="w-4 h-4 text-brand-interactive dark:text-brand-accent shrink-0" />
                       <span>Follow</span>
                     </>
                   )}
                 </button>
               ) : (
                 <Link
-                  to="/agent-dashboard"
-                  className="tactile-3d flex-1 py-3 px-4 min-h-[48px] rounded-2xl text-xs sm:text-sm font-black bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center justify-center shadow-sm"
+                  to="/agent/dashboard?tab=profile"
+                  className="flex-1 min-h-[42px] px-4 rounded-xl text-[14px] font-bold bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030] flex items-center justify-center active:scale-[0.97] transition-all"
                 >
                   <span>Edit Profile</span>
                 </Link>
               )}
 
-              {/* Book Now Button with generous padding and physical 3D tactile feedback */}
-              <button
-                onClick={handleBookNowClick}
-                className="tactile-3d flex-1 py-3 px-4 min-h-[48px] rounded-2xl text-xs sm:text-sm font-black bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive hover:text-brand-interactive flex items-center justify-center space-x-2 shadow-sm cursor-pointer"
-              >
-                <Calendar className="w-4 h-4 text-brand-interactive" />
-                <span>Book Now</span>
-              </button>
-
-              {/* Protected In-App Permanent Chat Button (Phone) */}
               {!isOwnProfile && (
                 <button
                   type="button"
                   onClick={handleOpenSpecialistChat}
-                  className="tactile-3d w-12 h-12 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center justify-center shrink-0 hover:border-brand-interactive hover:text-brand-interactive shadow-sm cursor-pointer"
+                  className="w-[42px] h-[42px] rounded-xl bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030] flex items-center justify-center shrink-0 active:scale-95 transition-all cursor-pointer"
                   title={`Message ${agent.name}`}
                   aria-label={`Message ${agent.name}`}
                 >
-                  <MessageCircle className="w-4 h-4 text-brand-interactive" />
+                  <MessageCircle className="w-[18px] h-[18px]" />
                 </button>
               )}
             </div>
@@ -1591,22 +1659,23 @@ const AgentProfile: React.FC = () => {
 
             {/* TAB 1: SERVICES (LayoutGrid) */}
             <button
+              type="button"
               onClick={() => setActiveTab('services')}
-              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-all duration-150 active:scale-95 hover:scale-105 cursor-pointer ${activeTab === 'services'
-                ? 'text-brand-interactive font-black'
+              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-colors duration-150 active:scale-95 cursor-pointer ${activeTab === 'services'
+                ? 'text-[#111111] dark:text-white font-bold'
                 : 'text-[#8E8E8E] dark:text-[#767676] hover:text-[#1A1A1A] dark:hover:text-white'
                 }`}
               title="Services"
               aria-selected={activeTab === 'services'}
             >
-              <LayoutGrid className="w-5 h-5 sm:w-5.5 sm:h-5.5 shrink-0" />
-              <span className="hidden md:inline text-xs font-black uppercase tracking-widest">
+              <LayoutGrid className="w-[22px] h-[22px] shrink-0" />
+              <span className="hidden md:inline text-[13px] font-bold">
                 Services
               </span>
               {activeTab === 'services' && (
                 <motion.div
                   layoutId="profileTabSlider"
-                  className="absolute bottom-0 left-2 right-2 sm:left-4 sm:right-4 h-[3px] bg-brand-interactive rounded-full shadow-[0_0_10px_rgba(108,53,166,0.5)]"
+                  className="absolute bottom-0 left-3 right-3 sm:left-5 sm:right-5 h-[2px] bg-[#111111] dark:bg-white rounded-full"
                   transition={{ type: 'spring', stiffness: 500, damping: 32 }}
                 />
               )}
@@ -1614,22 +1683,23 @@ const AgentProfile: React.FC = () => {
 
             {/* TAB 2: REELS (Film) */}
             <button
+              type="button"
               onClick={() => setActiveTab('reels')}
-              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-all duration-150 active:scale-95 hover:scale-105 cursor-pointer ${activeTab === 'reels'
-                ? 'text-brand-interactive font-black'
+              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-colors duration-150 active:scale-95 cursor-pointer ${activeTab === 'reels'
+                ? 'text-[#111111] dark:text-white font-bold'
                 : 'text-[#8E8E8E] dark:text-[#767676] hover:text-[#1A1A1A] dark:hover:text-white'
                 }`}
               title="Reels"
               aria-selected={activeTab === 'reels'}
             >
-              <Film className="w-5 h-5 sm:w-5.5 sm:h-5.5 shrink-0" />
-              <span className="hidden md:inline text-xs font-black uppercase tracking-widest">
+              <Film className="w-[22px] h-[22px] shrink-0" />
+              <span className="hidden md:inline text-[13px] font-bold">
                 Reels
               </span>
               {activeTab === 'reels' && (
                 <motion.div
                   layoutId="profileTabSlider"
-                  className="absolute bottom-0 left-2 right-2 sm:left-4 sm:right-4 h-[3px] bg-brand-interactive rounded-full shadow-[0_0_10px_rgba(108,53,166,0.5)]"
+                  className="absolute bottom-0 left-3 right-3 sm:left-5 sm:right-5 h-[2px] bg-[#111111] dark:bg-white rounded-full"
                   transition={{ type: 'spring', stiffness: 500, damping: 32 }}
                 />
               )}
@@ -1637,22 +1707,23 @@ const AgentProfile: React.FC = () => {
 
             {/* TAB 3: COMMUNITY / FOLLOWERS (Users) */}
             <button
+              type="button"
               onClick={() => setActiveTab('community')}
-              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-all duration-150 active:scale-95 hover:scale-105 cursor-pointer ${activeTab === 'community'
-                ? 'text-brand-interactive font-black'
+              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-colors duration-150 active:scale-95 cursor-pointer ${activeTab === 'community'
+                ? 'text-[#111111] dark:text-white font-bold'
                 : 'text-[#8E8E8E] dark:text-[#767676] hover:text-[#1A1A1A] dark:hover:text-white'
                 }`}
               title="Community"
               aria-selected={activeTab === 'community'}
             >
-              <Users className="w-5 h-5 sm:w-5.5 sm:h-5.5 shrink-0" />
-              <span className="hidden md:inline text-xs font-black uppercase tracking-widest">
+              <Users className="w-[22px] h-[22px] shrink-0" />
+              <span className="hidden md:inline text-[13px] font-bold">
                 Community
               </span>
               {activeTab === 'community' && (
                 <motion.div
                   layoutId="profileTabSlider"
-                  className="absolute bottom-0 left-2 right-2 sm:left-4 sm:right-4 h-[3px] bg-brand-interactive rounded-full shadow-[0_0_10px_rgba(108,53,166,0.5)]"
+                  className="absolute bottom-0 left-3 right-3 sm:left-5 sm:right-5 h-[2px] bg-[#111111] dark:bg-white rounded-full"
                   transition={{ type: 'spring', stiffness: 500, damping: 32 }}
                 />
               )}
@@ -1660,22 +1731,23 @@ const AgentProfile: React.FC = () => {
 
             {/* TAB 4: LIKED (Heart) */}
             <button
+              type="button"
               onClick={() => setActiveTab('liked')}
-              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-all duration-150 active:scale-95 hover:scale-105 cursor-pointer ${activeTab === 'liked'
-                ? 'text-rose-500 font-black'
+              className={`relative py-3 sm:py-3.5 flex flex-col md:flex-row items-center justify-center space-y-1 md:space-y-0 md:space-x-2 transition-colors duration-150 active:scale-95 cursor-pointer ${activeTab === 'liked'
+                ? 'text-rose-500 font-bold'
                 : 'text-[#8E8E8E] dark:text-[#767676] hover:text-rose-500'
                 }`}
               title="Liked"
               aria-selected={activeTab === 'liked'}
             >
-              <Heart className={`w-5 h-5 sm:w-5.5 sm:h-5.5 shrink-0 ${activeTab === 'liked' ? 'fill-current' : ''}`} />
-              <span className="hidden md:inline text-xs font-black uppercase tracking-widest">
+              <Heart className={`w-[22px] h-[22px] shrink-0 ${activeTab === 'liked' ? 'fill-current' : ''}`} />
+              <span className="hidden md:inline text-[13px] font-bold">
                 Liked
               </span>
               {activeTab === 'liked' && (
                 <motion.div
                   layoutId="profileTabSlider"
-                  className="absolute bottom-0 left-2 right-2 sm:left-4 sm:right-4 h-[3px] bg-rose-500 rounded-full shadow-[0_0_10px_rgba(244,63,94,0.5)]"
+                  className="absolute bottom-0 left-3 right-3 sm:left-5 sm:right-5 h-[2px] bg-rose-500 rounded-full"
                   transition={{ type: 'spring', stiffness: 500, damping: 32 }}
                 />
               )}
@@ -1715,11 +1787,8 @@ const AgentProfile: React.FC = () => {
                           <div>
                             <div className="flex items-center space-x-2 flex-wrap">
                               <h3 className="text-sm sm:text-base font-black text-[#1A1A1A] dark:text-white">
-                                Choose Your Service
+                                Choose your service
                               </h3>
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-brand-interactive text-white">
-                                Booking Toolkit
-                              </span>
                             </div>
                             <p className="text-xs sm:text-sm text-[#4A4A4A] dark:text-[#CCCCCC] mt-0.5 font-medium leading-relaxed">
                               Explore {agent.name.split(' ')[0]}'s services below. Tap <span className="font-bold text-brand-interactive">"Book This Service"</span> on any post to schedule your appointment.
@@ -1740,47 +1809,71 @@ const AgentProfile: React.FC = () => {
 
                 {services.length > 0 ? (
                   <>
-                    {/* View Switcher & Category Filter Bar */}
-                    <div className="flex items-center justify-between gap-3 mb-5 pb-3 border-b border-[#E9ECEF]/70 dark:border-[#222222]/70">
-                      {/* Categories (horizontal scrollable) */}
-                      <div className="flex items-center space-x-1.5 overflow-x-auto no-scrollbar py-1">
-                        {serviceCategories.map((cat) => (
-                          <button
-                            key={cat}
-                            onClick={() => setSelectedCategoryFilter(cat)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${selectedCategoryFilter === cat
-                              ? 'bg-brand-interactive text-white shadow-sm'
-                              : 'bg-brand-surface dark:bg-[#1A1A1A] text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
-                              }`}
-                          >
-                            {cat === 'all' ? `All Services (${services.length})` : cat}
-                          </button>
-                        ))}
+                    {/* Unboxed Editorial Category Filter & View Switcher (Zero Pills, Pure Typographic Hierarchy) */}
+                    <div className="flex items-end justify-between gap-4 mb-3 md:mb-5 border-b border-black/[0.07] dark:border-white/[0.08]">
+                      {/* Categories: open horizontal typographic tabs with animated hairline underline */}
+                      <div className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar">
+                        {serviceCategories.map((cat) => {
+                          const isActive = selectedCategoryFilter === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setSelectedCategoryFilter(cat)}
+                              className={`relative pb-3 text-[13.5px] sm:text-[14px] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${isActive
+                                  ? 'font-bold text-[#111111] dark:text-white'
+                                  : 'font-medium text-[#7D758C] dark:text-[#8E889B] hover:text-[#111111] dark:hover:text-white'
+                                }`}
+                            >
+                              {cat === 'all' ? (
+                                <>
+                                  <span>All Services</span>
+                                  <span className="ml-1.5 text-[12px] font-medium tabular-nums opacity-65">
+                                    {services.length}
+                                  </span>
+                                </>
+                              ) : (
+                                <span>{cat}</span>
+                              )}
+                              {isActive && (
+                                <motion.span
+                                  layoutId="agentProfileCategoryUnderline"
+                                  transition={{ type: 'spring', stiffness: 480, damping: 32 }}
+                                  className="absolute inset-x-0 bottom-0 h-[2px] bg-[#111111] dark:bg-white rounded-full"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
 
-                      {/* View Mode Toggle: Grid vs Post Feed */}
-                      <div className="flex items-center space-x-1 bg-brand-surface dark:bg-[#1A1A1A] p-1 rounded-xl border border-[#E9ECEF] dark:border-[#262626] shrink-0">
+                      {/* Unboxed View Switcher: Bare Crisp Icons (Zero Segmented Pill Shell) */}
+                      <div className="flex items-center gap-3 pb-2.5 shrink-0">
                         <button
-                          onClick={() => setServiceViewMode('feed')}
-                          className={`p-1.5 rounded-lg text-xs font-black flex items-center space-x-1.5 transition-all cursor-pointer ${serviceViewMode === 'feed'
-                            ? 'bg-brand-interactive text-white shadow-sm'
-                            : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
+                          type="button"
+                          onClick={() => setServiceViewMode('grid')}
+                          aria-label="Grid view"
+                          aria-pressed={serviceViewMode === 'grid'}
+                          title="Grid view"
+                          className={`p-1 transition-colors cursor-pointer active:scale-90 ${serviceViewMode === 'grid'
+                              ? 'text-[#111111] dark:text-white'
+                              : 'text-[#8E889B] dark:text-[#666075] hover:text-[#111111] dark:hover:text-white'
                             }`}
-                          title="Instagram Post Feed"
                         >
-                          <Rows3 className="w-4 h-4" />
-                          <span className="hidden sm:inline">Posts</span>
+                          <LayoutGrid className="w-[18px] h-[18px]" />
                         </button>
                         <button
-                          onClick={() => setServiceViewMode('grid')}
-                          className={`p-1.5 rounded-lg text-xs font-black flex items-center space-x-1.5 transition-all cursor-pointer ${serviceViewMode === 'grid'
-                            ? 'bg-brand-interactive text-white shadow-sm'
-                            : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
+                          type="button"
+                          onClick={() => setServiceViewMode('feed')}
+                          aria-label="Feed view"
+                          aria-pressed={serviceViewMode === 'feed'}
+                          title="Feed view"
+                          className={`p-1 transition-colors cursor-pointer active:scale-90 ${serviceViewMode === 'feed'
+                              ? 'text-[#111111] dark:text-white'
+                              : 'text-[#8E889B] dark:text-[#666075] hover:text-[#111111] dark:hover:text-white'
                             }`}
-                          title="Grid View"
                         >
-                          <LayoutGrid className="w-4 h-4" />
-                          <span className="hidden sm:inline">Grid</span>
+                          <Rows3 className="w-[18px] h-[18px]" />
                         </button>
                       </div>
                     </div>
@@ -1812,8 +1905,8 @@ const AgentProfile: React.FC = () => {
                         ))}
                       </div>
                     ) : (
-                      /* Mode 2: 3-Column Square Grid */
-                      <div className="grid grid-cols-3 gap-0 -mx-3.5 sm:-mx-4 md:mx-0 md:gap-6 lg:gap-8">
+                      /* Mode 2: Modern Instagram Tall Portrait 3:4 Grid (Zero Pills, Razor-Thin Dividers) */
+                      <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 lg:gap-5">
                         {filteredServices.map((service) => {
                           const isVideo = isVideoUrl(service.image);
                           const isLiked = likedIds.includes(service.id);
@@ -1821,7 +1914,7 @@ const AgentProfile: React.FC = () => {
                           const galleryVideos = (service.gallery || []).filter(
                             (item) => item.type === 'video' || isVideoUrl(item.url)
                           );
-                          const videoCount = galleryVideos.length + (isVideo ? 1 : 0);
+                          const hasMultipleSlides = (service.gallery?.length || 0) > 1;
                           const firstVideoUrl = isVideo
                             ? service.image
                             : galleryVideos[0]?.url || null;
@@ -1830,7 +1923,7 @@ const AgentProfile: React.FC = () => {
                           return (
                             <div
                               key={service.id}
-                              className="group relative aspect-square bg-gray-100 dark:bg-[#181818] overflow-hidden md:rounded-2xl md:shadow-md md:border md:border-[#E9ECEF] dark:md:border-[#222222] cursor-pointer"
+                              className="group relative aspect-[3/4] bg-brand-surface dark:bg-[#161616] overflow-hidden md:rounded-2xl cursor-pointer"
                               onClick={() => {
                                 setServiceViewMode('feed');
                                 setTimeout(() => {
@@ -1848,7 +1941,7 @@ const AgentProfile: React.FC = () => {
                                 <img
                                   src={service.image}
                                   alt={service.name}
-                                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                                  className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
                                   loading="lazy"
                                   onError={(e) => {
                                     e.currentTarget.src = getInitialsSvg(service.name);
@@ -1856,76 +1949,84 @@ const AgentProfile: React.FC = () => {
                                 />
                               ) : (
                                 <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-brand-surface dark:bg-[#1E1E1E]">
-                                  <span className="text-[10px] md:text-sm font-black text-brand-interactive line-clamp-2">
+                                  <span className="text-[11px] md:text-sm font-bold text-brand-interactive line-clamp-2">
                                     {service.name}
                                   </span>
                                 </div>
                               )}
 
-                              {/* Video Slate Indicator - Top Left */}
-                              {videoCount > 1 ? (
-                                <div className="absolute top-1.5 left-1.5 md:top-3 md:left-3 px-1.5 py-0.5 md:px-2 md:py-1 rounded-md md:rounded-xl bg-black/75 text-white backdrop-blur-md pointer-events-none z-10 flex items-center space-x-1 text-[9px] md:text-xs font-black border border-white/20 shadow-md">
-                                  <Layers className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 text-brand-interactive" />
-                                  <span>{videoCount}</span>
-                                </div>
-                              ) : hasAnyVideo ? (
-                                <div className="absolute top-1.5 left-1.5 md:top-3 md:left-3 p-1 md:p-1.5 rounded-md md:rounded-xl bg-black/60 text-white backdrop-blur-sm pointer-events-none z-10 shadow-md">
-                                  <Play className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 fill-current" />
-                                </div>
-                              ) : null}
-
-                              {/* Top-Right Quick Actions: Like & Favorite */}
-                              <div className="absolute top-1.5 right-1.5 md:top-3 md:right-3 flex items-center space-x-1 md:space-x-1.5 z-10">
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleToggleLike(service.id, e)}
-                                  className="p-1.5 md:p-2 rounded-lg md:rounded-xl bg-black/50 text-white backdrop-blur-sm hover:scale-110 active:scale-95 transition-transform cursor-pointer"
-                                  title={isLiked ? 'Unlike' : 'Like'}
+                              {/* Minimal Top-Right Instagram Glyph (Pure White Icon, Zero Box/Pill) */}
+                              {(hasAnyVideo || hasMultipleSlides) && (
+                                <div
+                                  aria-hidden="true"
+                                  className="absolute top-2 right-2 md:top-3 md:right-3 text-white pointer-events-none z-10 drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)]"
                                 >
-                                  <Heart
-                                    className={`w-3.5 h-3.5 md:w-4 md:h-4 ${isLiked ? 'text-rose-500 fill-rose-500' : 'text-white'}`}
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleToggleFavorite(service.id, e)}
-                                  className="p-1.5 md:p-2 rounded-lg md:rounded-xl bg-black/50 text-white backdrop-blur-sm hover:scale-110 active:scale-95 transition-transform cursor-pointer"
-                                  title={isFavorite ? 'Remove from Favorites' : 'Save to Favorites'}
+                                  {hasAnyVideo ? (
+                                    <Play className="w-4 h-4 md:w-[18px] md:h-[18px] fill-white stroke-[1.8]" />
+                                  ) : (
+                                    <Layers className="w-4 h-4 md:w-[18px] md:h-[18px] stroke-[2]" />
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Subtle Bottom Scrim: Quiet Views Left + Distinct Emerald Green Price Watermark Right */}
+                              <div
+                                aria-hidden="true"
+                                className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/28 to-transparent pointer-events-none"
+                              />
+                              <div className="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3 flex items-end justify-between gap-1.5 pointer-events-none z-10">
+                                <span
+                                  aria-label={`${service.viewsCount ?? 0} views`}
+                                  className="inline-flex items-center gap-1 text-[11px] md:text-[12.5px] font-medium text-white/90 tabular-nums leading-none drop-shadow-[0_1px_5px_rgba(0,0,0,0.9)]"
                                 >
-                                  <Bookmark
-                                    className={`w-3.5 h-3.5 md:w-4 md:h-4 ${isFavorite ? 'text-amber-500 fill-amber-500' : 'text-white'}`}
-                                  />
-                                </button>
-                              </div>
-
-                              {/* Price Overlay */}
-                              <div className="absolute bottom-1.5 left-1.5 md:bottom-3 md:left-3 px-2 py-0.5 md:px-3 md:py-1 rounded-md md:rounded-xl bg-black/80 backdrop-blur-md text-[10px] md:text-xs font-black text-white shadow-sm pointer-events-none">
-                                ₦{service.price >= 1000000 ? `${(service.price / 1000000).toFixed(1).replace(/\.0$/, '')}M` : service.price >= 1000 ? `${Math.round(service.price / 1000).toLocaleString()}k` : Math.round(service.price).toLocaleString()}
-                              </div>
-
-                              {/* PC Hover Overlay */}
-                              <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition-opacity duration-300 p-4 lg:p-6 hidden md:flex flex-col justify-between text-white pointer-events-auto">
-                                <span className="text-xs font-black uppercase tracking-wider text-brand-accent line-clamp-1">
-                                  {service.category}
+                                  <Eye className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0 opacity-90" />
+                                  <span>{formatCompactViews(service.viewsCount)}</span>
                                 </span>
-                                <div>
-                                  <h4 className="text-base lg:text-lg font-bold line-clamp-2 mb-3">
-                                    {service.name}
-                                  </h4>
-                                  <div className="flex items-center space-x-2">
+                                <span className="text-[12px] md:text-[14.5px] font-bold tracking-tight text-emerald-300 tabular-nums leading-none drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)] shrink-0">
+                                  {formatCompactNaira(service.price)}
+                                </span>
+                              </div>
+
+                              {/* PC Hover Overlay (Clean Unboxed Editorial Info + Quick Actions) */}
+                              <div className="absolute inset-0 bg-black/68 opacity-0 group-hover:opacity-100 transition-opacity duration-250 p-4 lg:p-5 hidden md:flex flex-col justify-between text-white pointer-events-auto z-20">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-white/80 line-clamp-1">
+                                    {service.category}
+                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
                                     <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setServiceViewMode('feed');
-                                        setTimeout(() => {
-                                          document.getElementById(`post-service-${service.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                        }, 60);
-                                      }}
-                                      className="flex-1 py-2 bg-brand-surface text-[#1A1A1A] rounded-xl text-xs font-black hover:bg-white transition-all text-center cursor-pointer shadow-md flex items-center justify-center space-x-1"
+                                      type="button"
+                                      onClick={(e) => handleToggleLike(service.id, e)}
+                                      className="p-1 text-white hover:scale-110 active:scale-95 transition-transform cursor-pointer"
+                                      title={isLiked ? 'Unlike' : 'Like'}
                                     >
-                                      <span>View Post</span>
+                                      <Heart
+                                        className={`w-4 h-4 ${isLiked ? 'text-rose-500 fill-rose-500' : 'text-white'}`}
+                                      />
                                     </button>
                                     <button
+                                      type="button"
+                                      onClick={(e) => handleToggleFavorite(service.id, e)}
+                                      className="p-1 text-white hover:scale-110 active:scale-95 transition-transform cursor-pointer"
+                                      title={isFavorite ? 'Remove from Favorites' : 'Save to Favorites'}
+                                    >
+                                      <Bookmark
+                                        className={`w-4 h-4 ${isFavorite ? 'text-amber-400 fill-amber-400' : 'text-white'}`}
+                                      />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <p className="text-sm font-bold text-white/95 tabular-nums mb-1">
+                                    ₦{service.price.toLocaleString()}
+                                  </p>
+                                  <h4 className="text-[15px] lg:text-base font-bold line-clamp-2 mb-3 leading-snug">
+                                    {service.name}
+                                  </h4>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         if (!user) {
@@ -1935,10 +2036,23 @@ const AgentProfile: React.FC = () => {
                                         }
                                         navigate(`/book/${service.id}`);
                                       }}
-                                      className="px-3 py-2 bg-brand-interactive hover:bg-brand-interactive/90 rounded-xl text-xs font-bold text-white transition-colors cursor-pointer shadow-md"
+                                      className="flex-1 py-2.5 bg-brand-interactive hover:bg-[#5B2B8E] rounded-xl text-xs font-bold text-white transition-colors cursor-pointer"
                                       title="Book Appointment"
                                     >
                                       Book Now
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setServiceViewMode('feed');
+                                        setTimeout(() => {
+                                          document.getElementById(`post-service-${service.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                        }, 60);
+                                      }}
+                                      className="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                                    >
+                                      View
                                     </button>
                                   </div>
                                 </div>
@@ -1965,16 +2079,16 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
               >
                 {reelItems.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-0 -mx-3.5 sm:-mx-4 md:mx-0 md:gap-6 lg:gap-8">
+                  <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 lg:gap-5">
                     {reelItems.map((reel) => (
                       <div
                         key={reel.id}
                         onClick={() => {
                           if (reel.service) {
-                            navigate(`/services/${reel.service.id}`);
+                            navigate(`/services/${reel.service.slug || reel.service.id}`);
                           }
                         }}
-                        className="group relative aspect-[9/16] md:aspect-square bg-black overflow-hidden md:rounded-2xl md:shadow-md cursor-pointer"
+                        className="group relative aspect-[9/16] md:aspect-[3/4] bg-black overflow-hidden md:rounded-2xl cursor-pointer"
                       >
                         <video
                           src={reel.url}
@@ -1982,16 +2096,32 @@ const AgentProfile: React.FC = () => {
                           loop
                           autoPlay
                           playsInline
-                          className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
+                          className="w-full h-full object-cover opacity-95 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500"
                         />
-                        <div className="absolute top-2 right-2 md:top-3 md:right-3 p-1.5 rounded-lg md:rounded-xl bg-black/60 text-white backdrop-blur-sm">
-                          <Film className="w-3.5 h-3.5 md:w-5 md:h-5" />
+                        <div
+                          aria-hidden="true"
+                          className="absolute top-2 right-2 md:top-3 md:right-3 text-white pointer-events-none drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)]"
+                        >
+                          <Play className="w-4 h-4 md:w-[18px] md:h-[18px] fill-white stroke-[1.8]" />
                         </div>
-                        <div className="absolute inset-x-0 bottom-0 p-2 md:p-4 bg-gradient-to-t from-black/90 via-black/40 to-transparent text-white">
-                          <p className="text-[10px] md:text-sm font-bold line-clamp-1">{reel.title}</p>
-                          <span className="text-[9px] md:text-xs font-black text-white bg-black/50 px-2 py-0.5 rounded-md border border-white/20">
-                            ₦{(reel.price ?? 0).toLocaleString()}
-                          </span>
+                        <div className="absolute inset-x-0 bottom-0 p-2 md:p-3.5 bg-gradient-to-t from-black/85 via-black/35 to-transparent text-white pointer-events-none">
+                          <p className="hidden sm:block text-xs md:text-sm font-semibold line-clamp-1 leading-snug mb-1 drop-shadow-sm">
+                            {reel.title}
+                          </p>
+                          <div className="flex items-end justify-between gap-1.5">
+                            <span
+                              aria-label={`${reel.viewsCount ?? 0} views`}
+                              className="inline-flex items-center gap-1 text-[11px] md:text-[12.5px] font-medium text-white/90 tabular-nums leading-none drop-shadow-[0_1px_5px_rgba(0,0,0,0.9)]"
+                            >
+                              <Eye className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0 opacity-90" />
+                              <span>{formatCompactViews(reel.viewsCount)}</span>
+                            </span>
+                            {typeof reel.price === 'number' && reel.price > 0 && (
+                              <span className="text-[12px] md:text-[14px] font-bold tracking-tight text-emerald-300 tabular-nums leading-none drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)] shrink-0">
+                                {formatCompactNaira(reel.price)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -2012,25 +2142,35 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
                 className="max-w-2xl mx-auto space-y-4 pt-2"
               >
-                {/* Sub-Tabs: Followers vs Following */}
-                <div className="flex items-center space-x-2 border-b border-[#E9ECEF] dark:border-[#222222] pb-3">
+                {/* Sub-Tabs: Clean Unboxed Followers vs Following Underline Tabs */}
+                <div className="flex items-center gap-6 border-b border-[#E9ECEF] dark:border-[#222222]">
                   <button
+                    type="button"
                     onClick={() => setCommunitySubTab('followers')}
-                    className={`px-4 py-2 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${communitySubTab === 'followers'
-                      ? 'bg-brand-interactive text-white shadow-md'
-                      : 'bg-brand-surface dark:bg-[#1E1E1E] text-[#6C757D] dark:text-[#A0A0A0]'
+                    className={`relative pb-3 text-[14px] font-bold transition-colors cursor-pointer ${communitySubTab === 'followers'
+                      ? 'text-[#111111] dark:text-white'
+                      : 'text-[#6C6578] dark:text-[#9A95A6] hover:text-[#111111] dark:hover:text-white'
                       }`}
                   >
-                    Followers ({counts.followers})
+                    <span>Followers</span>{' '}
+                    <span className="tabular-nums opacity-75">{counts.followers}</span>
+                    {communitySubTab === 'followers' && (
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#111111] dark:bg-white rounded-full" />
+                    )}
                   </button>
                   <button
+                    type="button"
                     onClick={() => setCommunitySubTab('following')}
-                    className={`px-4 py-2 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${communitySubTab === 'following'
-                      ? 'bg-brand-interactive text-white shadow-md'
-                      : 'bg-brand-surface dark:bg-[#1E1E1E] text-[#6C757D] dark:text-[#A0A0A0]'
+                    className={`relative pb-3 text-[14px] font-bold transition-colors cursor-pointer ${communitySubTab === 'following'
+                      ? 'text-[#111111] dark:text-white'
+                      : 'text-[#6C6578] dark:text-[#9A95A6] hover:text-[#111111] dark:hover:text-white'
                       }`}
                   >
-                    Following ({counts.following})
+                    <span>Following</span>{' '}
+                    <span className="tabular-nums opacity-75">{counts.following}</span>
+                    {communitySubTab === 'following' && (
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#111111] dark:bg-white rounded-full" />
+                    )}
                   </button>
                 </div>
 
@@ -2110,37 +2250,55 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
               >
                 {likedServices.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-0 -mx-3.5 sm:-mx-4 md:mx-0 md:gap-6 lg:gap-8">
+                  <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 lg:gap-5">
                     {likedServices.map((service) => (
                       <div
                         key={service.id}
-                        className="group relative aspect-square bg-gray-100 dark:bg-[#181818] overflow-hidden md:rounded-2xl md:shadow-md md:border md:border-[#E9ECEF] dark:md:border-[#222222] cursor-pointer"
+                        className="group relative aspect-[3/4] bg-brand-surface dark:bg-[#161616] overflow-hidden md:rounded-2xl cursor-pointer"
                         onClick={() => navigate(`/services/${service.slug || service.id}`)}
                       >
                         <img
                           src={service.image || getInitialsSvg(service.name)}
                           alt={service.name}
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105"
                           loading="lazy"
                           onError={(e) => {
                             e.currentTarget.src = getInitialsSvg(service.name);
                           }}
                         />
 
-                        {/* Red Love / Heart Icon on top-right */}
-                        <div className="absolute top-1.5 right-1.5 md:top-3 md:right-3 p-1.5 md:p-2 rounded-lg md:rounded-xl bg-black/60 backdrop-blur-md text-rose-500 shadow-md">
-                          <Heart className="w-3.5 h-3.5 md:w-5 md:h-5 fill-current" />
+                        {/* Pure Drop-Shadowed Heart Glyph Top-Right (Zero Box/Pill) */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute top-2 right-2 md:top-3 md:right-3 text-rose-500 pointer-events-none drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)]"
+                        >
+                          <Heart className="w-4 h-4 md:w-[18px] md:h-[18px] fill-current" />
                         </div>
 
-                        {/* Price badge */}
-                        <div className="absolute bottom-1.5 left-1.5 md:bottom-3 md:left-3 px-2 py-0.5 md:px-3 md:py-1 rounded-md md:rounded-xl bg-black/80 backdrop-blur-md text-[10px] md:text-xs font-black text-white shadow-sm">
-                          ₦{service.price >= 1000 ? `${(service.price / 1000).toFixed(0)}k` : service.price}
+                        {/* Subtle Bottom Scrim: Views Left + Distinct Emerald Green Price Watermark Right */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/28 to-transparent pointer-events-none"
+                        />
+                        <div className="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3 flex items-end justify-between gap-1.5 pointer-events-none">
+                          <span
+                            aria-label={`${service.viewsCount ?? 0} views`}
+                            className="inline-flex items-center gap-1 text-[11px] md:text-[12.5px] font-medium text-white/90 tabular-nums leading-none drop-shadow-[0_1px_5px_rgba(0,0,0,0.9)]"
+                          >
+                            <Eye className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0 opacity-90" />
+                            <span>{formatCompactViews(service.viewsCount)}</span>
+                          </span>
+                          <span className="text-[12px] md:text-[14.5px] font-bold tracking-tight text-emerald-300 tabular-nums leading-none drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)] shrink-0">
+                            {formatCompactNaira(service.price)}
+                          </span>
                         </div>
 
-                        {/* PC Hover Overlay */}
-                        <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition-opacity duration-300 p-4 lg:p-6 hidden md:flex flex-col justify-end text-white">
-                          <p className="text-base font-bold line-clamp-1">{service.name}</p>
-                          <span className="text-xs text-white font-black bg-black/50 px-2 py-0.5 rounded-md border border-white/20">₦{service.price.toLocaleString()}</span>
+                        {/* PC Hover Overlay (Pill-Free) */}
+                        <div className="absolute inset-0 bg-black/68 opacity-0 group-hover:opacity-100 transition-opacity duration-250 p-4 lg:p-5 hidden md:flex flex-col justify-end text-white">
+                          <p className="text-[15px] font-bold line-clamp-1 leading-snug">{service.name}</p>
+                          <span className="text-sm font-bold text-emerald-300 tabular-nums mt-0.5">
+                            ₦{service.price.toLocaleString()}
+                          </span>
                         </div>
                       </div>
                     ))}

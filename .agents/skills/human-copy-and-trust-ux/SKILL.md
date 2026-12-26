@@ -24,7 +24,7 @@ Apply these standards whenever crafting user-facing text, safety flows, emails/s
   - Never use browser `window.confirm()` or `alert()`.
 - **Discreet internal rules**: Never expose internal moderation or storage mechanics to users (e.g., `"Permanent Platform Record"`, `"booking evidence"`, `"stored permanently"`).
 - **Phone privacy**: Never show specialist phone numbers, `tel:` links, or `wa.me` direct-contact links to customers, and never display banners/pills announcing that phone numbers are hidden. In-app chat is the sole contact channel.
-- **Visible inline feedback & z-layer safety**: Surface validation errors directly inline on the card/field (especially inside modals/sheets), AND keep `useSnackbar()` at `z-[9999]` so toasts never hide behind overlays.
+- **Always use Snackbar for errors (zero scroll-up banners)**: Always surface form validation, auth, rate-limit, and API error feedback through `useSnackbar()` (`showSnackbar(..., 'error')`, rendered fixed at `z-[9999]` above every modal, sheet, and drawer) so users immediately see why an action did not go through without scrolling up. Never place red error alert banners at the top of a form where mobile/scrolled users miss them.
 - **Photo/document upload verification UX**: Every upload control (Government ID, live selfie, portfolio media) must:
   1. Validate real image content (magic bytes, file size cap, decoded minimum resolution) instead of trusting extensions.
   2. Block duplicate identical uploads when two distinct photos are required (e.g., uploading the same photo for both ID and live selfie).

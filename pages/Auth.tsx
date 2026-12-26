@@ -1,26 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  User as UserIcon,
-  Briefcase,
   Mail,
-  Phone,
   Lock,
-  MapPin,
-  Scissors,
   Check,
   CheckCircle2,
   ArrowRight,
-  ArrowLeft,
-  Calendar,
   AlertCircle,
   Eye,
   EyeOff,
   KeyRound,
   ChevronLeft,
-  Store,
-  ShieldCheck,
-  FileText
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getPublicAppOrigin } from '../constants';
@@ -29,22 +19,55 @@ import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
 import { supabase } from '../lib/supabase';
 import { humanizeError } from '../services/errorFormatter';
-import { CANONICAL_SERVICE_CATEGORIES } from '../constants';
 import {
   setPostAuthRedirect,
   consumePostAuthRedirect,
   sanitizeInternalRedirect
 } from '../services/navigationState';
 import LoadingState from '../components/LoadingState';
-import DobInput from '../components/DobInput';
 import { validateAdultDob } from '../services/safetyService';
-import GoogleOnboardingFlow, { GoogleOnboardingValues } from '../components/auth/GoogleOnboardingFlow';
+import GuidedSignupOnboarding, { GuidedSignupValues } from '../components/auth/GuidedSignupOnboarding';
+import { useSnackbar } from '../components/Snackbar';
+import {
+  checkAuthRateLimit,
+  clearLoginRateLimit,
+  formatRetryWait,
+} from '../services/rateLimitService';
 
 type AuthView = 'login' | 'signup' | 'forgot' | 'onboarding';
 
-const NIGERIAN_STATES = ['Lagos', 'Ibadan'];
+const SIGNUP_DRAFT_KEY = 'eb_guided_signup_draft_v2';
 
-const POPULAR_SPECIALTIES = CANONICAL_SERVICE_CATEGORIES;
+interface SavedSignupDraft {
+  userType?: 'customer' | 'agent';
+  fullName?: string;
+  brandName?: string;
+  phone?: string;
+  location?: string;
+  specificArea?: string;
+  specialization?: string;
+  yearsExp?: string;
+  serviceDelivery?: 'doorstep' | 'in_shop';
+}
+
+function readSignupDraft(): SavedSignupDraft {
+  try {
+    const raw = sessionStorage.getItem(SIGNUP_DRAFT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as SavedSignupDraft;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function clearSignupDraft(): void {
+  try {
+    sessionStorage.removeItem(SIGNUP_DRAFT_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24">
@@ -86,18 +109,51 @@ const Auth: React.FC = () => {
   const authSubmittingRef = useRef(false);
   const hasNavigatedRef = useRef(false);
   const navigate = useNavigate();
+  const { showSnackbar, dismissSnackbar } = useSnackbar();
   const [searchParams] = useSearchParams();
   const queryRedirect = sanitizeInternalRedirect(searchParams.get('redirect'));
   const isOnboardingPreview = searchParams.get('preview') === 'onboarding';
+  const initialDraft = useRef<SavedSignupDraft>(readSignupDraft()).current;
+  const queryRole = searchParams.get('role');
+  const queryMode = searchParams.get('mode');
 
-  const [view, setView] = useState<AuthView>(isOnboardingPreview ? 'onboarding' : 'login');
-  const [userType, setUserType] = useState<'customer' | 'agent'>('customer');
-  const [agentStep, setAgentStep] = useState<1 | 2>(1);
+  const [view, setView] = useState<AuthView>(
+    isOnboardingPreview ? 'onboarding' : queryMode === 'signup' ? 'signup' : 'login'
+  );
+  const [userType, setUserType] = useState<'customer' | 'agent'>(
+    queryRole === 'agent'
+      ? 'agent'
+      : queryRole === 'customer'
+        ? 'customer'
+        : initialDraft.userType === 'agent'
+          ? 'agent'
+          : 'customer'
+  );
 
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [forgotSuccess, setForgotSuccess] = useState(false);
+  const [rateLimitCooldown, setRateLimitCooldown] = useState(0);
+
+  // Tick down active auth cooldown every second
+  useEffect(() => {
+    if (rateLimitCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setRateLimitCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [rateLimitCooldown]);
+
+  const notifyAuthError = (message: string) => {
+    setErrorMsg(message);
+    showSnackbar(message, 'error', { key: 'auth-error' });
+  };
+
+  const clearAuthError = () => {
+    setErrorMsg(null);
+    dismissSnackbar('auth-error');
+  };
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -107,19 +163,54 @@ const Auth: React.FC = () => {
   const [termsErrorFlash, setTermsErrorFlash] = useState(false);
 
   const isLogin = view === 'login';
-  const [fullName, setFullName] = useState('');
-  const [brandName, setBrandName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [location, setLocation] = useState('Lagos');
-  const [specificArea, setSpecificArea] = useState('');
-  const [specialization, setSpecialization] = useState('');
-  const [yearsExp, setYearsExp] = useState('3');
-  const [serviceDelivery, setServiceDelivery] = useState<'doorstep' | 'in_shop'>('doorstep');
+  const [fullName, setFullName] = useState(initialDraft.fullName || '');
+  const [brandName, setBrandName] = useState(initialDraft.brandName || '');
+  const [phone, setPhone] = useState(initialDraft.phone || '');
+  const [location, setLocation] = useState(initialDraft.location || 'Lagos');
+  const [specificArea, setSpecificArea] = useState(initialDraft.specificArea || '');
+  const [specialization, setSpecialization] = useState(initialDraft.specialization || '');
+  const [yearsExp, setYearsExp] = useState(initialDraft.yearsExp || '2');
+  const [serviceDelivery, setServiceDelivery] = useState<'doorstep' | 'in_shop'>(
+    initialDraft.serviceDelivery || 'doorstep'
+  );
   const [bio, setBio] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
 
   const [submitProgress, setSubmitProgress] = useState(0);
   const [submitSuccess, setSubmitSuccess] = useState(false);
+
+  // Persist non-sensitive onboarding draft in sessionStorage (never passwords or tokens)
+  useEffect(() => {
+    if (view !== 'signup' && view !== 'onboarding') return;
+    try {
+      const draft: SavedSignupDraft = {
+        userType,
+        fullName,
+        brandName,
+        phone,
+        location,
+        specificArea,
+        specialization,
+        yearsExp,
+        serviceDelivery,
+      };
+      sessionStorage.setItem(SIGNUP_DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // Ignore private browsing quota errors
+    }
+  }, [view, userType, fullName, brandName, phone, location, specificArea, specialization, yearsExp, serviceDelivery]);
+
+  // Sync query params (?mode=signup&role=agent) when navigating within the mounted /auth route
+  useEffect(() => {
+    if (isOnboardingPreview) return;
+    if (queryMode === 'signup') setView('signup');
+    else if (queryMode === 'login') setView('login');
+    if (queryRole === 'agent' || queryRole === 'customer') {
+      setUserType(queryRole);
+    }
+  }, [queryMode, queryRole, isOnboardingPreview]);
 
   // Persist explicit ?redirect= query target so even full-page Google OAuth returns to the intended action
   useEffect(() => {
@@ -197,7 +288,7 @@ const Auth: React.FC = () => {
   const requireTermsAcceptance = (): boolean => {
     if (acceptedTermsRef.current) return true;
     setTermsErrorFlash(true);
-    setErrorMsg('Please agree to the Terms of Service and Privacy Policy to continue.');
+    notifyAuthError('Please agree to the Terms of Service and Privacy Policy to continue.');
     return false;
   };
 
@@ -223,20 +314,30 @@ const Auth: React.FC = () => {
           if (!response?.credential) return;
           if (!acceptedTermsRef.current) {
             setTermsErrorFlash(true);
-            setErrorMsg('Please agree to the Terms of Service and Privacy Policy to continue.');
+            notifyAuthError('Please agree to the Terms of Service and Privacy Policy to continue.');
             return;
           }
-          localStorage.setItem('eb_pending_terms_consent', '1');
-          setErrorMsg(null);
+          const rl = await checkAuthRateLimit('google_auth');
+          if (!rl.allowed) {
+            if (rl.retryAfterSeconds > 0) setRateLimitCooldown(rl.retryAfterSeconds);
+            notifyAuthError(rl.error || 'Too many sign-in attempts. Please wait a bit and try again.');
+            return;
+          }
+          try {
+            localStorage.setItem('eb_pending_terms_consent', '1');
+          } catch {
+            // Ignore restricted storage environments
+          }
+          clearAuthError();
           setGoogleLoading(true);
           try {
             const res = await signInWithGoogleIdToken(response.credential, userTypeRef.current);
             if (!res.success) {
-              setErrorMsg(humanizeError(res.error, 'Failed to authenticate with Google.'));
+              notifyAuthError(humanizeError(res.error, 'Failed to authenticate with Google.'));
               setGoogleLoading(false);
             }
           } catch (err: any) {
-            setErrorMsg(humanizeError(err, 'An error occurred during Google sign-in.'));
+            notifyAuthError(humanizeError(err, 'An error occurred during Google sign-in.'));
             setGoogleLoading(false);
           }
         },
@@ -252,88 +353,94 @@ const Auth: React.FC = () => {
       });
     };
 
-    if (isLogin || (!isLogin && agentStep === 1)) {
+    if (isLogin) {
       initGis();
     }
-  }, [isLogin, agentStep, signInWithGoogleIdToken]);
+  }, [isLogin, signInWithGoogleIdToken]);
 
   const handleGoogleAuth = async () => {
     if (!requireTermsAcceptance()) return;
-    localStorage.setItem('eb_pending_terms_consent', '1');
-    setErrorMsg(null);
+    const rl = await checkAuthRateLimit('google_auth');
+    if (!rl.allowed) {
+      if (rl.retryAfterSeconds > 0) setRateLimitCooldown(rl.retryAfterSeconds);
+      notifyAuthError(rl.error || 'Too many Google sign-in attempts. Please wait a bit and try again.');
+      return;
+    }
+    try {
+      localStorage.setItem('eb_pending_terms_consent', '1');
+    } catch {
+      // Ignore restricted storage environments
+    }
+    clearAuthError();
     setGoogleLoading(true);
     try {
       const res = await signInWithGoogle(userType);
       if (!res.success) {
-        setErrorMsg(humanizeError(res.error, 'Failed to authenticate with Google.'));
+        notifyAuthError(humanizeError(res.error, 'Failed to authenticate with Google.'));
         setGoogleLoading(false);
       }
     } catch (err: any) {
-      setErrorMsg(humanizeError(err, 'An error occurred during Google sign-in.'));
+      notifyAuthError(humanizeError(err, 'An error occurred during Google sign-in.'));
       setGoogleLoading(false);
     }
   };
 
-  const validateAgentStep1 = () => {
-    if (!fullName.trim()) {
-      setErrorMsg('Please enter your legal full name.');
-      return false;
-    }
-    if (!email.trim() || !email.includes('@')) {
-      setErrorMsg('Please enter a valid email address.');
-      return false;
-    }
-    if (!phone.trim()) {
-      setErrorMsg('Please enter your active WhatsApp phone number.');
-      return false;
-    }
-    const dobCheck = validateAdultDob(dateOfBirth);
-    if (!dobCheck.valid) {
-      setErrorMsg(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
-      return false;
-    }
-    if (password.length < 6) {
-      setErrorMsg('Password must be at least 6 characters.');
-      return false;
-    }
-    setErrorMsg(null);
-    return true;
-  };
-
-  const handleAgentStep1Continue = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireTermsAcceptance()) return;
-    if (validateAgentStep1()) {
-      setAgentStep(2);
-    }
-  };
-
-  const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-
-    if (!requireTermsAcceptance()) return;
-
-    if (!isLogin && userType === 'agent' && agentStep === 1) {
-      if (validateAgentStep1()) {
-        setAgentStep(2);
-      }
+  /** Direct Google launch from Step 1 of Guided Signup (new Google users agree to Terms on the final onboarding step). */
+  const handleGoogleOnboardingLaunch = async () => {
+    const rl = await checkAuthRateLimit('google_auth');
+    if (!rl.allowed) {
+      if (rl.retryAfterSeconds > 0) setRateLimitCooldown(rl.retryAfterSeconds);
+      notifyAuthError(rl.error || 'Too many Google sign-in attempts. Please wait a bit and try again.');
       return;
     }
+    clearAuthError();
+    setGoogleLoading(true);
+    try {
+      const res = await signInWithGoogle(userType);
+      if (!res.success) {
+        notifyAuthError(humanizeError(res.error, 'Failed to authenticate with Google.'));
+        setGoogleLoading(false);
+      }
+    } catch (err: any) {
+      notifyAuthError(humanizeError(err, 'An error occurred during Google sign-in.'));
+      setGoogleLoading(false);
+    }
+  };
 
-    if (!isLogin && userType === 'agent') {
-      if (!specialization.trim()) {
-        setErrorMsg('Please select or specify your primary craft specialization.');
+  const handleAuth = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (authSubmittingRef.current) return;
+    if (rateLimitCooldown > 0) {
+      notifyAuthError(`Too many attempts. Please wait ${formatRetryWait(rateLimitCooldown)} and try again.`);
+      return;
+    }
+    clearAuthError();
+
+    if (!isLogin) {
+      if (!requireTermsAcceptance()) return;
+      try {
+        localStorage.setItem('eb_pending_terms_consent', '1');
+      } catch {
+        // Ignore private browsing storage limits
+      }
+      if (userType === 'agent' && !specialization.trim()) {
+        notifyAuthError('Please select your primary beauty category.');
+        return;
+      }
+      const dobCheck = validateAdultDob(dateOfBirth);
+      if (!dobCheck.valid) {
+        notifyAuthError(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
         return;
       }
     }
 
-    if (!isLogin && userType === 'customer') {
-      const dobCheck = validateAdultDob(dateOfBirth);
-      if (!dobCheck.valid) {
-        setErrorMsg(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
-        return;
+    const rateCheck = await checkAuthRateLimit(isLogin ? 'login' : 'signup', email);
+    if (!rateCheck.allowed) {
+      if (rateCheck.retryAfterSeconds > 0) {
+        setRateLimitCooldown(rateCheck.retryAfterSeconds);
       }
+      notifyAuthError(rateCheck.error || 'Too many attempts. Please wait a bit and try again.');
+      return;
     }
 
     authSubmittingRef.current = true;
@@ -353,8 +460,9 @@ const Auth: React.FC = () => {
 
     try {
       if (isLogin) {
-        const res = await signIn(email, password);
+        const res = await signIn(email.trim(), password);
         if (res.success) {
+          clearLoginRateLimit();
           clearInterval(progressInterval);
           setSubmitProgress(100);
           setSubmitSuccess(true);
@@ -365,19 +473,22 @@ const Auth: React.FC = () => {
         } else {
           clearInterval(progressInterval);
           setSubmitProgress(0);
-          setErrorMsg(humanizeError(res.error, 'Failed to sign in. Please verify your credentials.'));
+          notifyAuthError(humanizeError(res.error, 'Failed to sign in. Please verify your credentials.'));
           authSubmittingRef.current = false;
           setLoading(false);
         }
       } else {
-        const formattedLocation = specificArea.trim()
-          ? `${specificArea.trim()}, ${location}`
+        const trimmedArea = specificArea.trim();
+        const formattedLocation = trimmedArea
+          ? trimmedArea.toLowerCase().includes(location.toLowerCase())
+            ? trimmedArea
+            : `${trimmedArea}, ${location}`
           : location;
         const formattedName = brandName.trim()
           ? `${fullName.trim()} (${brandName.trim()})`
           : fullName.trim();
 
-        const res = await signUp(email, password, {
+        const res = await signUp(email.trim(), password, {
           fullName: formattedName,
           userType,
           phone: phone.trim(),
@@ -386,10 +497,13 @@ const Auth: React.FC = () => {
           yearsExp: userType === 'agent' ? parseInt(yearsExp) || 0 : undefined,
           serviceType: userType === 'agent' ? serviceDelivery : undefined,
           bio: userType === 'agent' ? bio.trim() : undefined,
-          dateOfBirth
+          dateOfBirth,
+          avatarFile,
+          bannerFile,
         });
 
         if (res.success) {
+          clearSignupDraft();
           void sendWelcomeEmail({
             email: email.trim(),
             name: formattedName,
@@ -405,7 +519,7 @@ const Auth: React.FC = () => {
         } else {
           clearInterval(progressInterval);
           setSubmitProgress(0);
-          setErrorMsg(humanizeError(res.error, 'Failed to register account.'));
+          notifyAuthError(humanizeError(res.error, 'Failed to register account.'));
           authSubmittingRef.current = false;
           setLoading(false);
         }
@@ -413,17 +527,19 @@ const Auth: React.FC = () => {
     } catch (err: any) {
       clearInterval(progressInterval);
       setSubmitProgress(0);
-      setErrorMsg(humanizeError(err, 'An unexpected authentication error occurred.'));
+      notifyAuthError(humanizeError(err, 'An unexpected authentication error occurred.'));
       authSubmittingRef.current = false;
       setLoading(false);
     }
   };
 
-  // Step-wise Onboarding Submission for Google Users
-  const handleOnboardingChange = (patch: Partial<GoogleOnboardingValues>) => {
+  // Unified change handler for GuidedSignupOnboarding (both email signup and Google onboarding)
+  const handleGuidedChange = (patch: Partial<GuidedSignupValues>) => {
     if (patch.userType !== undefined) setUserType(patch.userType);
     if (patch.fullName !== undefined) setFullName(patch.fullName);
     if (patch.brandName !== undefined) setBrandName(patch.brandName);
+    if (patch.email !== undefined) setEmail(patch.email);
+    if (patch.password !== undefined) setPassword(patch.password);
     if (patch.phone !== undefined) setPhone(patch.phone);
     if (patch.location !== undefined) setLocation(patch.location);
     if (patch.specificArea !== undefined) setSpecificArea(patch.specificArea);
@@ -433,27 +549,35 @@ const Auth: React.FC = () => {
     if (patch.bio !== undefined) setBio(patch.bio);
     if (patch.dateOfBirth !== undefined) setDateOfBirth(patch.dateOfBirth);
     if (patch.acceptedTerms !== undefined) setAcceptedTerms(patch.acceptedTerms);
+    if (patch.avatarFile !== undefined) setAvatarFile(patch.avatarFile);
+    if (patch.bannerFile !== undefined) setBannerFile(patch.bannerFile);
   };
 
   const handleCompleteOnboarding = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (authSubmittingRef.current) return;
     if (!requireTermsAcceptance()) return;
+    try {
+      localStorage.setItem('eb_pending_terms_consent', '1');
+    } catch {
+      // Ignore private browsing storage limits
+    }
     if (!fullName.trim()) {
-      setErrorMsg('Please enter your full name.');
+      notifyAuthError('Please enter your full name.');
       return;
     }
     const cleanedPhone = phone.replace(/\s+/g, '');
     if (!/^0\d{10}$/.test(cleanedPhone)) {
-      setErrorMsg('Please enter an 11-digit Nigerian phone number starting with 0.');
+      notifyAuthError('Please enter an 11-digit Nigerian phone number starting with 0.');
       return;
     }
     const dobCheck = validateAdultDob(dateOfBirth);
     if (!dobCheck.valid) {
-      setErrorMsg(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
+      notifyAuthError(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
       return;
     }
     if (userType === 'agent' && !specialization.trim()) {
-      setErrorMsg('Please select or specify your beauty craft specialization.');
+      notifyAuthError('Please select or specify your beauty craft specialization.');
       return;
     }
 
@@ -474,8 +598,11 @@ const Auth: React.FC = () => {
     }, 60);
 
     try {
-      const formattedLocation = specificArea.trim()
-        ? `${specificArea.trim()}, ${location}`
+      const trimmedArea = specificArea.trim();
+      const formattedLocation = trimmedArea
+        ? trimmedArea.toLowerCase().includes(location.toLowerCase())
+          ? trimmedArea
+          : `${trimmedArea}, ${location}`
         : location;
       const formattedName = brandName.trim()
         ? `${fullName.trim()} (${brandName.trim()})`
@@ -490,10 +617,13 @@ const Auth: React.FC = () => {
         yearsExp: userType === 'agent' ? parseInt(yearsExp) || 0 : undefined,
         serviceType: userType === 'agent' ? serviceDelivery : undefined,
         bio: userType === 'agent' ? bio.trim() : undefined,
-        dateOfBirth
+        dateOfBirth,
+        avatarFile,
+        bannerFile,
       });
 
       if (res.success) {
+        clearSignupDraft();
         if (user?.email) {
           void sendWelcomeEmail({
             email: user.email,
@@ -513,14 +643,14 @@ const Auth: React.FC = () => {
       } else {
         clearInterval(progressInterval);
         setSubmitProgress(0);
-        setErrorMsg(humanizeError(res.error, 'Failed to complete profile.'));
+        notifyAuthError(humanizeError(res.error, 'Failed to complete profile.'));
         authSubmittingRef.current = false;
         setLoading(false);
       }
     } catch (err: any) {
       clearInterval(progressInterval);
       setSubmitProgress(0);
-      setErrorMsg(humanizeError(err, 'An unexpected error occurred.'));
+      notifyAuthError(humanizeError(err, 'An unexpected error occurred.'));
       authSubmittingRef.current = false;
       setLoading(false);
     }
@@ -529,24 +659,30 @@ const Auth: React.FC = () => {
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!forgotEmail.trim()) {
-      setErrorMsg('Please enter your email address');
+      notifyAuthError('Please enter your email address.');
+      return;
+    }
+    const rl = await checkAuthRateLimit('reset_password', forgotEmail);
+    if (!rl.allowed) {
+      if (rl.retryAfterSeconds > 0) setRateLimitCooldown(rl.retryAfterSeconds);
+      notifyAuthError(rl.error || 'Too many password reset requests. Please wait a bit and try again.');
       return;
     }
     setLoading(true);
-    setErrorMsg(null);
+    clearAuthError();
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
         redirectTo: `${getPublicAppOrigin()}/reset-password`,
       });
       if (error) {
-        setErrorMsg(humanizeError(error, 'Failed to send password reset email.'));
+        notifyAuthError(humanizeError(error, 'Failed to send password reset email.'));
         setLoading(false);
         return;
       }
       setLoading(false);
       setForgotSuccess(true);
     } catch (err: any) {
-      setErrorMsg(humanizeError(err, 'Failed to send password reset email.'));
+      notifyAuthError(humanizeError(err, 'Failed to send password reset email.'));
       setLoading(false);
     }
   };
@@ -606,7 +742,7 @@ const Auth: React.FC = () => {
       </div>
 
       {/* Interactive Form Side */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-6 sm:p-12 md:p-16 overflow-y-auto">
+      <div className="w-full lg:w-1/2 flex items-start sm:items-center justify-center px-4 py-6 sm:p-10 md:p-14 overflow-y-auto">
         <div className="w-full max-w-lg">
           <AnimatePresence mode="wait">
             {/* ── FORGOT PASSWORD VIEW ── */}
@@ -666,19 +802,12 @@ const Auth: React.FC = () => {
                       </p>
                     </div>
 
-                    {errorMsg && (
-                      <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-2xl flex items-center space-x-3 text-red-600 dark:text-red-400 text-sm">
-                        <AlertCircle className="w-5 h-5 shrink-0" />
-                        <span>{errorMsg}</span>
-                      </div>
-                    )}
-
                     <form onSubmit={handleForgotPassword} className="space-y-6">
                       <Input
                         icon={<Mail />}
                         label="Email Address"
                         type="email"
-                        placeholder="yourname@gmail.com"
+                        placeholder="Enter your email"
                         value={forgotEmail}
                         onChange={(e) => setForgotEmail(e.target.value)}
                         required
@@ -703,20 +832,23 @@ const Auth: React.FC = () => {
               </motion.div>
             )}
 
-            {/* ── STEP-WISE ONBOARDING VIEW (FOR GOOGLE USERS) ── */}
-            {view === 'onboarding' && (
+            {/* ── UNIFIED STEP-BY-STEP ONBOARDING (BOTH EMAIL SIGNUP & GOOGLE ONBOARDING) ── */}
+            {(view === 'signup' || view === 'onboarding') && (
               <motion.div
-                key="onboarding"
-                initial={{ opacity: 0, y: 16 }}
+                key={view}
+                initial={{ opacity: 0, y: 14 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -16 }}
-                transition={{ duration: 0.28 }}
+                exit={{ opacity: 0, y: -14 }}
+                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
               >
-                <GoogleOnboardingFlow
+                <GuidedSignupOnboarding
+                  mode={view === 'onboarding' ? 'google' : 'email'}
                   values={{
                     userType,
                     fullName,
                     brandName,
+                    email,
+                    password,
                     phone,
                     location,
                     specificArea,
@@ -726,49 +858,46 @@ const Auth: React.FC = () => {
                     bio,
                     dateOfBirth,
                     acceptedTerms,
+                    avatarFile,
+                    bannerFile,
                   }}
-                  onChange={handleOnboardingChange}
-                  onSubmit={() => handleCompleteOnboarding()}
+                  onChange={handleGuidedChange}
+                  onSubmit={() => (view === 'onboarding' ? handleCompleteOnboarding() : handleAuth())}
+                  onSwitchToLogin={() => {
+                    setView('login');
+                    setErrorMsg(null);
+                  }}
+                  onGoogleClick={() => void handleGoogleOnboardingLaunch()}
+                  googleLoading={googleLoading}
+                  googleEmail={user?.email || undefined}
+                  googleAvatarUrl={user?.user_metadata?.avatar_url || undefined}
                   loading={loading}
                   submitProgress={submitProgress}
                   submitSuccess={submitSuccess}
-                  errorMsg={errorMsg}
-                  onClearError={() => setErrorMsg(null)}
+                  errorMsg={null}
+                  onClearError={clearAuthError}
                   termsErrorFlash={termsErrorFlash}
-                  previewMode={isOnboardingPreview && (!user || Boolean(profile?.user_type))}
+                  previewMode={view === 'onboarding' && isOnboardingPreview && (!user || Boolean(profile?.user_type))}
                   onPreviewExit={() => navigate('/auth', { replace: true })}
                 />
               </motion.div>
             )}
 
-            {/* ── STANDARD LOGIN / SIGNUP VIEW ── */}
-            {view !== 'forgot' && view !== 'onboarding' && (
+            {/* ── STRAIGHTFORWARD SIGN-IN VIEW ── */}
+            {view === 'login' && (
               <motion.div
-                key={view}
+                key="login"
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -16 }}
-                transition={{ duration: 0.3 }}
+                transition={{ duration: 0.28 }}
               >
-                {/* Header with grounded, realistic, role-tailored text */}
                 <div className="text-center mb-6">
                   <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-black text-[#1A1A1A] dark:text-white mb-2.5 tracking-tight">
-                    {isLogin
-                      ? 'Welcome Back'
-                      : userType === 'agent'
-                        ? agentStep === 1
-                          ? 'Join Our Verified Beauty Agents'
-                          : 'Your Beauty Agent Profile'
-                        : 'Experience Doorstep Beauty'}
+                    Welcome back
                   </h2>
                   <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] font-medium max-w-sm mx-auto leading-relaxed">
-                    {isLogin
-                      ? 'Continue to your appointments, favorite Beauty Agents, and saved looks.'
-                      : userType === 'agent'
-                        ? agentStep === 1
-                          ? 'Step 1 of 2: Create your Beauty Agent login and WhatsApp contact.'
-                          : 'Step 2 of 2: Tell customers about your craft, location, and coverage.'
-                        : 'Book verified Beauty Agents delivered straight to your home or studio in Lagos and Ibadan.'}
+                    Continue to your appointments, favorite Beauty Agents, and saved looks.
                   </p>
                 </div>
 
@@ -806,551 +935,176 @@ const Auth: React.FC = () => {
                   </div>
                 )}
 
-                {errorMsg && !bannedNotice && (
-                  <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-2xl flex items-center space-x-3 text-red-600 dark:text-red-400 text-sm">
-                    <AlertCircle className="w-5 h-5 shrink-0" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
-
-                {/* Role Switcher for Signup */}
-                {!isLogin && (
-                  <div className="relative flex p-1.5 bg-brand-surface dark:bg-[#1A1A1A] rounded-2xl shadow-inner border border-[#E9ECEF] dark:border-[#2D2D2D] mb-5">
-                    <div
-                      className={`absolute inset-1.5 w-[calc(50%-6px)] bg-brand-interactive rounded-xl transition-all duration-300 shadow-md ${userType === 'agent' ? 'translate-x-full' : ''
-                        }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserType('customer');
-                        setAgentStep(1);
-                        setErrorMsg(null);
-                      }}
-                      className={`relative z-10 flex-1 flex items-center justify-center space-x-2 py-3 rounded-xl transition-colors font-bold text-xs sm:text-sm cursor-pointer ${userType === 'customer' ? 'text-white' : 'text-[#6C757D]'
-                        }`}
-                    >
-                      <UserIcon className="w-4 h-4" />
-                      <span>Customer</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserType('agent');
-                        setErrorMsg(null);
-                      }}
-                      className={`relative z-10 flex-1 flex items-center justify-center space-x-2 py-3 rounded-xl transition-colors font-bold text-xs sm:text-sm cursor-pointer ${userType === 'agent' ? 'text-white' : 'text-[#6C757D]'
-                        }`}
-                    >
-                      <Briefcase className="w-4 h-4" />
-                      <span>Beauty Agent</span>
-                    </button>
-                  </div>
-                )}
-
-                {/* Clean Big-Company Terms & Privacy Consent (required for Google & Email) */}
-                {(isLogin || (!isLogin && agentStep === 1)) && (
-                  <label
-                    className={`mb-4 flex items-start gap-2.5 px-3 py-2.5 rounded-2xl cursor-pointer select-none transition-colors border ${termsErrorFlash && !acceptedTerms
-                      ? 'border-amber-500 bg-amber-500/10'
-                      : 'border-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
+                {/* Google Sign In Button + Synced Terms Consent directly below */}
+                <div className="relative w-full">
+                  <button
+                    type="button"
+                    onClick={handleGoogleAuth}
+                    disabled={googleLoading}
+                    className={`tactile-3d w-full py-3.5 sm:py-4 px-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 text-[#1A1A1A] dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-3 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-70 ${!acceptedTerms ? 'opacity-85' : ''
                       }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={acceptedTerms}
-                      onChange={(e) => {
-                        setAcceptedTerms(e.target.checked);
-                        if (e.target.checked && errorMsg?.includes('Terms of Service')) {
-                          setErrorMsg(null);
-                        }
-                      }}
-                      className="mt-0.5 w-4 h-4 rounded border-[#CFC2E2] dark:border-white/25 text-brand-interactive focus:ring-brand-interactive cursor-pointer shrink-0"
-                    />
-                    <span className="text-xs text-[#5E566B] dark:text-[#A9A2B8] leading-snug">
-                      I agree to the{' '}
-                      <a
-                        href="/terms"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="font-semibold text-brand-interactive hover:underline"
-                      >
-                        Terms of Service
-                      </a>{' '}
-                      and{' '}
-                      <a
-                        href="/privacy"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="font-semibold text-brand-interactive hover:underline"
-                      >
-                        Privacy Policy
-                      </a>
-                      {!isLogin && userType === 'agent' && (
-                        <>
-                          {' '}and{' '}
-                          <a
-                            href="/partner-agreement"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="font-semibold text-brand-interactive hover:underline"
-                          >
-                            Partner Agreement
-                          </a>
-                        </>
-                      )}
-                      .
+                    {googleLoading ? (
+                      <div className="w-5 h-5 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <GoogleIcon />
+                        <span>Sign in with Google</span>
+                      </>
+                    )}
+                  </button>
+                  <div
+                    ref={googleBtnOverlayRef}
+                    aria-hidden="true"
+                    className={`absolute inset-0 opacity-0 overflow-hidden flex items-center justify-center ${acceptedTerms ? 'cursor-pointer' : 'pointer-events-none'
+                      }`}
+                  />
+                </div>
+
+                <label
+                  className={`mt-2.5 flex items-start gap-2.5 px-3 py-2.5 rounded-2xl cursor-pointer select-none transition-colors border ${termsErrorFlash && !acceptedTerms
+                    ? 'border-amber-500 bg-amber-500/10'
+                    : 'border-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
+                    }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={acceptedTerms}
+                    onChange={(e) => {
+                      setAcceptedTerms(e.target.checked);
+                      if (e.target.checked && errorMsg?.includes('Terms of Service')) {
+                        setErrorMsg(null);
+                      }
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded border-[#CFC2E2] dark:border-white/25 text-brand-interactive focus:ring-brand-interactive cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs text-[#5E566B] dark:text-[#A9A2B8] leading-snug">
+                    I agree to the{' '}
+                    <a
+                      href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-semibold text-brand-interactive hover:underline"
+                    >
+                      Terms of Service
+                    </a>{' '}
+                    and{' '}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-semibold text-brand-interactive hover:underline"
+                    >
+                      Privacy Policy
+                    </a>
+                    .
+                  </span>
+                </label>
+
+                <div className="relative my-5">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-[#E9ECEF] dark:border-[#262626]" />
+                  </div>
+                  <div className="relative flex justify-center text-xs">
+                    <span className="bg-brand-background dark:bg-[#0D0D0D] px-4 text-[#888] font-semibold">
+                      Or continue with email
                     </span>
-                  </label>
-                )}
-
-                {/* Google Sign In Button (Shown on Login and on Step 1 of Signup) */}
-                {(isLogin || (!isLogin && agentStep === 1)) && (
-                  <>
-                    <div className="relative w-full">
-                      <button
-                        type="button"
-                        onClick={handleGoogleAuth}
-                        disabled={googleLoading}
-                        className={`tactile-3d w-full py-3.5 sm:py-4 px-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-brand-interactive/50 text-[#1A1A1A] dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-3 shadow-sm hover:shadow transition-all cursor-pointer disabled:opacity-70 ${!acceptedTerms ? 'opacity-80' : ''
-                          }`}
-                      >
-                        {googleLoading ? (
-                          <div className="w-5 h-5 border-2 border-brand-interactive/30 border-t-brand-interactive rounded-full animate-spin" />
-                        ) : (
-                          <>
-                            <GoogleIcon />
-                            <span>
-                              {isLogin
-                                ? 'Sign in with Google'
-                                : userType === 'agent'
-                                  ? 'Join as Agent with Google'
-                                  : 'Sign up with Google'}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                      <div
-                        ref={googleBtnOverlayRef}
-                        aria-hidden="true"
-                        className={`absolute inset-0 opacity-0 overflow-hidden flex items-center justify-center ${acceptedTerms ? 'cursor-pointer' : 'pointer-events-none'
-                          }`}
-                      />
-                    </div>
-
-                    {/* Divider */}
-                    <div className="relative my-5">
-                      <div className="absolute inset-0 flex items-center">
-                        <div className="w-full border-t border-[#E9ECEF] dark:border-[#262626]" />
-                      </div>
-                      <div className="relative flex justify-center text-xs uppercase tracking-wider">
-                        <span className="bg-brand-background dark:bg-[#0D0D0D] px-4 text-[#888] font-bold">
-                          Or continue with email
-                        </span>
-                      </div>
-                    </div>
-                  </>
-                )}
+                  </div>
+                </div>
 
                 <form onSubmit={handleAuth} className="space-y-4">
-                  {/* ================= CUSTOMER SIGNUP: FAST 1-STEP ================= */}
-                  {!isLogin && userType === 'customer' && (
-                    <>
-                      <Input
-                        icon={<UserIcon />}
-                        label="Full Name"
-                        placeholder="e.g. Chinelo Adebayo"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        required
-                      />
-                      <Input
-                        icon={<Mail />}
-                        label="Email Address"
-                        type="email"
-                        placeholder="yourname@gmail.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                      />
-                      <Input
-                        icon={<Phone />}
-                        label="WhatsApp Phone Number"
-                        type="tel"
-                        placeholder="+234 800 000 0000"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        required
-                      />
+                  <Input
+                    icon={<Mail className="w-4 h-4" />}
+                    label="Email address"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="Enter your email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
 
-                      <DobInput value={dateOfBirth} onChange={setDateOfBirth} />
-
-                      <div className="space-y-2">
-                        <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                          <span className="text-brand-interactive"><MapPin className="w-4 h-4" /></span>
-                          <span>City / State</span>
-                        </label>
-                        <select
-                          value={location}
-                          onChange={(e) => setLocation(e.target.value)}
-                          className="w-full p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none transition-all font-semibold text-sm appearance-none text-[#1A1A1A] dark:text-white"
-                        >
-                          {NIGERIAN_STATES.map((state) => (
-                            <option key={state} value={state}>{state}</option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <PasswordInput
-                          label="Password"
-                          placeholder="••••••••"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          show={showPassword}
-                          onToggle={() => setShowPassword((v) => !v)}
-                          required
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {/* ================= BEAUTY AGENT SIGNUP: 2-STEP WIZARD ================= */}
-                  {!isLogin && userType === 'agent' && (
-                    <>
-                      {/* Step Indicator */}
-                      <div className="flex items-center justify-between px-1 mb-2">
-                        <span className="text-xs font-black uppercase tracking-wider text-brand-interactive">
-                          Step {agentStep} of 2
-                        </span>
-                        <div className="flex space-x-1.5">
-                          <div className={`h-1.5 w-8 rounded-full ${agentStep >= 1 ? 'bg-brand-interactive' : 'bg-black/10 dark:bg-white/10'}`} />
-                          <div className={`h-1.5 w-8 rounded-full ${agentStep === 2 ? 'bg-brand-interactive' : 'bg-black/10 dark:bg-white/10'}`} />
-                        </div>
-                      </div>
-
-                      {/* AGENT STEP 1: IDENTITY & CREDENTIALS */}
-                      {agentStep === 1 && (
-                        <motion.div
-                          key="agent-step-1"
-                          initial={{ opacity: 0, x: -10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: 10 }}
-                          className="space-y-4"
-                        >
-                          <Input
-                            icon={<UserIcon />}
-                            label="Personal Full Name"
-                            placeholder="e.g. Amaka Okafor"
-                            value={fullName}
-                            onChange={(e) => setFullName(e.target.value)}
-                            required
-                          />
-
-                          <Input
-                            icon={<Briefcase />}
-                            label="Brand / Business Name (Optional)"
-                            placeholder="e.g. Glitz Glam Studio"
-                            value={brandName}
-                            onChange={(e) => setBrandName(e.target.value)}
-                          />
-
-                          <Input
-                            icon={<Mail />}
-                            label="Email Address"
-                            type="email"
-                            placeholder="yourname@gmail.com"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            required
-                          />
-
-                          <Input
-                            icon={<Phone />}
-                            label="WhatsApp Phone Number"
-                            type="tel"
-                            placeholder="+234 800 000 0000"
-                            value={phone}
-                            onChange={(e) => setPhone(e.target.value)}
-                            required
-                          />
-
-                          <DobInput value={dateOfBirth} onChange={setDateOfBirth} />
-
-                          <div className="space-y-1">
-                            <PasswordInput
-                              label="Create Password"
-                              placeholder="••••••••"
-                              value={password}
-                              onChange={(e) => setPassword(e.target.value)}
-                              show={showPassword}
-                              onToggle={() => setShowPassword((v) => !v)}
-                              required
-                            />
-                          </div>
-                        </motion.div>
-                      )}
-
-                      {/* AGENT STEP 2: LOCATION, CRAFT & COVERAGE */}
-                      {agentStep === 2 && (
-                        <motion.div
-                          key="agent-step-2"
-                          initial={{ opacity: 0, x: 10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -10 }}
-                          className="space-y-4"
-                        >
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-2">
-                              <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                                <span className="text-brand-interactive"><MapPin className="w-4 h-4" /></span>
-                                <span>Operating State</span>
-                              </label>
-                              <select
-                                value={location}
-                                onChange={(e) => setLocation(e.target.value)}
-                                className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm appearance-none text-[#1A1A1A] dark:text-white"
-                              >
-                                {NIGERIAN_STATES.map((state) => (
-                                  <option key={state} value={state}>{state}</option>
-                                ))}
-                              </select>
-                            </div>
-
-                            <div className="space-y-2">
-                              <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                                <span className="text-brand-interactive"><MapPin className="w-4 h-4" /></span>
-                                <span>Area / District</span>
-                              </label>
-                              <input
-                                type="text"
-                                value={specificArea}
-                                onChange={(e) => setSpecificArea(e.target.value)}
-                                placeholder="e.g. Lekki Phase 1, Bodija"
-                                className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="space-y-2">
-                            <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                              <span className="text-brand-interactive"><Scissors className="w-4 h-4" /></span>
-                              <span>Primary Craft / Specialization</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={specialization}
-                              onChange={(e) => setSpecialization(e.target.value)}
-                              placeholder="e.g. Bridal Makeup, Knotless Braids, Fade Cuts"
-                              className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                              required
-                            />
-                            <div className="flex flex-wrap gap-1.5 pt-1">
-                              {POPULAR_SPECIALTIES.map((spec) => (
-                                <button
-                                  key={spec}
-                                  type="button"
-                                  onClick={() => setSpecialization(spec)}
-                                  className="px-2.5 py-1 rounded-xl bg-brand-surface dark:bg-[#222] border border-[#E9ECEF] dark:border-[#333] hover:border-brand-interactive text-[11px] font-bold text-[#1A1A1A] dark:text-white cursor-pointer"
-                                >
-                                  {spec}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-2">
-                              <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                                <span className="text-brand-interactive"><Calendar className="w-4 h-4" /></span>
-                                <span>Years of Exp.</span>
-                              </label>
-                              <select
-                                value={yearsExp}
-                                onChange={(e) => setYearsExp(e.target.value)}
-                                className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                              >
-                                <option value="1">1 year</option>
-                                <option value="2">2 years</option>
-                                <option value="3">3 years</option>
-                                <option value="5">5+ years</option>
-                                <option value="8">8+ years</option>
-                                <option value="10">10+ years</option>
-                              </select>
-                            </div>
-
-                            <div className="space-y-2">
-                              <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                                <span className="text-brand-interactive"><Store className="w-4 h-4" /></span>
-                                <span>Service Delivery</span>
-                              </label>
-                              <select
-                                value={serviceDelivery}
-                                onChange={(e) => setServiceDelivery(e.target.value as 'doorstep' | 'in_shop')}
-                                className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-sm text-[#1A1A1A] dark:text-white"
-                              >
-                                <option value="doorstep">Doorstep (Travel to Customer)</option>
-                                <option value="in_shop">Studio / Salon Visit</option>
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="space-y-2">
-                            <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
-                              <span className="text-brand-interactive"><FileText className="w-4 h-4" /></span>
-                              <span>Short Bio / Customer Pitch</span>
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={bio}
-                              onChange={(e) => setBio(e.target.value)}
-                              placeholder="Tell customers about your technique, hygiene standards, and style..."
-                              className="w-full p-3.5 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none font-semibold text-xs sm:text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
-                            />
-                          </div>
-                        </motion.div>
-                      )}
-                    </>
-                  )}
-
-                  {/* ================= LOGIN FORM ================= */}
-                  {isLogin && (
-                    <>
-                      <Input
-                        icon={<Mail />}
-                        label="Email Address"
-                        type="email"
-                        placeholder="yourname@gmail.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                      />
-
-                      <div className="space-y-1">
-                        <PasswordInput
-                          label="Password"
-                          placeholder="••••••••"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          show={showPassword}
-                          onToggle={() => setShowPassword((v) => !v)}
-                          required
-                        />
-                        <div className="text-right pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setView('forgot');
-                              setErrorMsg(null);
-                            }}
-                            className="text-xs text-brand-interactive font-black hover:underline cursor-pointer"
-                          >
-                            Forgot password?
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {/* ================= BUTTON CONTROLS ================= */}
-                  {!isLogin && userType === 'agent' && agentStep === 1 ? (
-                    <button
-                      type="button"
-                      onClick={handleAgentStep1Continue}
-                      className="tactile-3d w-full py-4 bg-brand-interactive text-white rounded-2xl font-black text-sm sm:text-base hover:bg-brand-interactive/90 transition-all shadow-lg shadow-brand-interactive/30 flex items-center justify-center space-x-2.5 cursor-pointer"
-                    >
-                      <span>Continue to Beauty Agent Profile</span>
-                      <ArrowRight className="w-5 h-5" />
-                    </button>
-                  ) : (
-                    <div className="flex items-center space-x-3 pt-2">
-                      {!isLogin && userType === 'agent' && agentStep === 2 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAgentStep(1);
-                            setErrorMsg(null);
-                          }}
-                          disabled={loading}
-                          className="tactile-3d px-5 py-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] text-xs font-bold text-[#1A1A1A] dark:text-white flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
-                        >
-                          <ArrowLeft className="w-4 h-4" />
-                          <span>Back</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={loading}
-                        className={`tactile-3d relative overflow-hidden flex-1 py-4 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${submitSuccess
-                          ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
-                          : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
-                          }`}
-                      >
-                        {loading && !submitSuccess && (
-                          <div
-                            className="absolute bottom-0 left-0 h-1.5 bg-white/70 transition-all duration-150 ease-out"
-                            style={{ width: `${submitProgress}%` }}
-                          />
-                        )}
-
-                        {submitSuccess ? (
-                          <motion.div
-                            initial={{ scale: 0.6, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            transition={{ type: 'spring', stiffness: 500, damping: 20 }}
-                            className="flex items-center space-x-2 text-white font-black"
-                          >
-                            <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center">
-                              <Check className="w-4 h-4 stroke-[3.5] text-white" />
-                            </div>
-                            <span>
-                              {isLogin
-                                ? 'Welcome Back!'
-                                : userType === 'agent'
-                                  ? 'Agent Account Ready!'
-                                  : 'Account Created!'}
-                            </span>
-                          </motion.div>
-                        ) : loading ? (
-                          <div className="flex items-center space-x-2 text-white">
-                            <CheckCircle2 className="w-5 h-5 stroke-[2.2] animate-spin" />
-                            <span>
-                              {isLogin ? 'Signing In...' : 'Creating Account...'} {submitProgress}%
-                            </span>
-                          </div>
-                        ) : (
-                          <>
-                            <span>
-                              {isLogin
-                                ? 'Sign In Now'
-                                : userType === 'agent'
-                                  ? 'Complete Beauty Agent Registration'
-                                  : 'Create My Account'}
-                            </span>
-                            <ArrowRight className="w-5 h-5" />
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="text-center pt-3">
-                    <p className="text-[#6C757D] font-medium text-sm">
-                      {isLogin ? "Don't have an account yet?" : 'Already a registered member?'}
+                  <div className="space-y-1">
+                    <PasswordInput
+                      label="Password"
+                      autoComplete="current-password"
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      show={showPassword}
+                      onToggle={() => setShowPassword((v) => !v)}
+                      required
+                    />
+                    <div className="text-right pt-1">
                       <button
                         type="button"
                         onClick={() => {
-                          setView(isLogin ? 'signup' : 'login');
-                          setAgentStep(1);
+                          setView('forgot');
                           setErrorMsg(null);
                         }}
-                        className="ml-2 text-brand-interactive font-black hover:underline cursor-pointer"
+                        className="text-xs text-brand-interactive font-bold hover:underline cursor-pointer"
                       >
-                        {isLogin ? 'Sign Up' : 'Sign In'}
+                        Forgot password?
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className={`tactile-3d relative overflow-hidden w-full min-h-[52px] py-4 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center space-x-2.5 cursor-pointer disabled:opacity-90 transition-all duration-300 ${submitSuccess
+                        ? 'bg-emerald-600 text-white shadow-xl shadow-emerald-600/30'
+                        : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/30 hover:bg-brand-interactive/90'
+                        }`}
+                    >
+                      {loading && !submitSuccess && (
+                        <div
+                          className="absolute bottom-0 left-0 h-1.5 bg-white/70 transition-all duration-150 ease-out"
+                          style={{ width: `${submitProgress}%` }}
+                        />
+                      )}
+
+                      {submitSuccess ? (
+                        <motion.div
+                          initial={{ scale: 0.6, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ type: 'spring', stiffness: 500, damping: 20 }}
+                          className="flex items-center space-x-2 text-white font-bold"
+                        >
+                          <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center">
+                            <Check className="w-4 h-4 stroke-[3.5] text-white" />
+                          </div>
+                          <span>Welcome Back</span>
+                        </motion.div>
+                      ) : loading ? (
+                        <div className="flex items-center space-x-2 text-white">
+                          <CheckCircle2 className="w-5 h-5 stroke-[2.2] animate-spin" />
+                          <span>Signing In... {submitProgress}%</span>
+                        </div>
+                      ) : (
+                        <>
+                          <span>Sign In</span>
+                          <ArrowRight className="w-5 h-5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="text-center pt-3">
+                    <p className="text-[#6C757D] font-medium text-sm">
+                      New to Everything Beauty?
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setView('signup');
+                          setErrorMsg(null);
+                        }}
+                        className="ml-2 text-brand-interactive font-bold hover:underline cursor-pointer"
+                      >
+                        Create Account
                       </button>
                     </p>
                   </div>
@@ -1368,49 +1122,53 @@ const Input: React.FC<{
   icon: React.ReactNode;
   label: string;
   type?: string;
+  autoComplete?: string;
   placeholder?: string;
   value?: string;
   onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   required?: boolean;
-}> = ({ icon, label, type = 'text', placeholder, value, onChange, required }) => (
-  <div className="space-y-2">
-    <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
+}> = ({ icon, label, type = 'text', autoComplete, placeholder, value, onChange, required }) => (
+  <div className="space-y-1.5">
+    <label className="text-xs sm:text-[13px] font-semibold text-[#5E586B] dark:text-[#A9A2B8] flex items-center space-x-2">
       <span className="text-brand-interactive">{icon}</span>
       <span>{label}</span>
     </label>
     <input
       type={type}
+      autoComplete={autoComplete}
       placeholder={placeholder}
       value={value}
       onChange={onChange}
       required={required}
-      className="w-full p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none transition-all font-semibold text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
+      className="w-full min-h-[52px] p-4 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none transition-all font-semibold text-base sm:text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
     />
   </div>
 );
 
 const PasswordInput: React.FC<{
   label: string;
+  autoComplete?: string;
   placeholder?: string;
   value?: string;
   onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   show: boolean;
   onToggle: () => void;
   required?: boolean;
-}> = ({ label, placeholder, value, onChange, show, onToggle, required }) => (
-  <div className="space-y-2">
-    <label className="text-xs font-black text-[#6C757D] flex items-center space-x-2 tracking-[0.15em] uppercase">
+}> = ({ label, autoComplete, placeholder, value, onChange, show, onToggle, required }) => (
+  <div className="space-y-1.5">
+    <label className="text-xs sm:text-[13px] font-semibold text-[#5E586B] dark:text-[#A9A2B8] flex items-center space-x-2">
       <span className="text-brand-interactive"><Lock className="w-4 h-4" /></span>
       <span>{label}</span>
     </label>
     <div className="relative">
       <input
         type={show ? 'text' : 'password'}
+        autoComplete={autoComplete}
         placeholder={placeholder}
         value={value}
         onChange={onChange}
         required={required}
-        className="w-full p-4 pr-12 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none transition-all font-semibold text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
+        className="w-full min-h-[52px] p-4 pr-12 bg-brand-surface dark:bg-[#1A1A1A] border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive rounded-2xl outline-none transition-all font-semibold text-base sm:text-sm text-[#1A1A1A] dark:text-white placeholder:text-[#888]"
       />
       <button
         type="button"

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -83,6 +84,17 @@ serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const limitedSafety = await enforceRateLimit({
+      bucket: `safety:${mode}:user:10m`,
+      identifier: caller.id,
+      maxHits: 6,
+      windowSeconds: 600,
+      message: "Your safety alert has already been sent. Our team is reviewing it — if you are in immediate danger, call 112 or 767.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedSafety) return limitedSafety;
 
     // MODE A: Specialist submitted private ID + selfie + guarantor for Admin Verification
     if (mode === "verification_submitted") {

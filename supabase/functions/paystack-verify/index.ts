@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -73,6 +74,17 @@ serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const limitedVerify = await enforceRateLimit({
+      bucket: "paystack:verify:user:5m",
+      identifier: caller.id,
+      maxHits: 15,
+      windowSeconds: 300,
+      message: "Too many payment checks in a short time. Please wait a minute and try again.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedVerify) return limitedVerify;
 
     // Resolve booking via payment_transactions first, falling back to bookings.payment_reference or body.bookingId
     const { data: txRow } = await admin

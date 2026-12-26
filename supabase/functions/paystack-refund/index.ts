@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -178,6 +179,17 @@ serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
+    const limitedRefund = await enforceRateLimit({
+      bucket: "paystack:refund:user:15m",
+      identifier: caller.id,
+      maxHits: 6,
+      windowSeconds: 900,
+      message: "Too many refund requests in a short time. Please wait a few minutes before retrying.",
+      corsHeaders,
+      adminClient: admin,
+    });
+    if (limitedRefund) return limitedRefund;
+
     const { data: booking, error: bookingErr } = await admin
       .from("bookings")
       .select(`
@@ -186,8 +198,8 @@ serve(async (req: Request) => {
         agent_id,
         service_id,
         status,
-        booking_date,
-        booking_time,
+        date,
+        time,
         total_amount,
         amount_paid_kobo,
         payment_status,
@@ -259,8 +271,8 @@ serve(async (req: Request) => {
           );
         }
 
-        const dateMatch = String(booking.booking_date || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        const timeMatch = String(booking.booking_time || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+        const dateMatch = String(booking.date || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const timeMatch = String(booking.time || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
         if (dateMatch && timeMatch) {
           let hour = Number(timeMatch[1]);
           const minute = Number(timeMatch[2]);
@@ -298,6 +310,9 @@ serve(async (req: Request) => {
         (booking.amount_paid_kobo > 0 ? booking.amount_paid_kobo : Number(booking.total_amount || 0) * 100) / 100
       ).toLocaleString("en-NG");
 
+      const isCustomerCancel =
+        caller.id === booking.customer_id && caller.id !== booking.agent_id;
+
       // Record immutable chat evidence that customer's full escrow refund is unlocked
       if (booking.customer_id && booking.agent_id && booking.customer_id !== booking.agent_id) {
         const { data: threadRow } = await admin
@@ -320,11 +335,11 @@ serve(async (req: Request) => {
               thread_id: threadRow.id,
               booking_id: booking.id,
               service_id: booking.service_id,
-              sender_id: booking.agent_id,
-              sender_role: "AGENT",
+              sender_id: isCustomerCancel ? booking.customer_id : booking.agent_id,
+              sender_role: isCustomerCancel ? "CUSTOMER" : "AGENT",
               sender_name: "Everything Beauty Escrow",
               message_type: "system",
-              message: `Booking declined. Your full refund of NGN ${refundNgn} is ready in your dashboard for instant bank transfer (including OPay, PalmPay, Kuda, or any Nigerian bank).`,
+              message: `${isCustomerCancel ? "Booking cancelled" : "Booking declined"}. Your full refund of NGN ${refundNgn} is ready in your dashboard for instant bank transfer (including OPay, PalmPay, Kuda, or any Nigerian bank).`,
               client_message_id: `refund_unlocked_${booking.id}`,
             },
             { onConflict: "sender_id,client_message_id", ignoreDuplicates: true }
@@ -345,8 +360,10 @@ serve(async (req: Request) => {
         category: "refund_unlocked",
         categoryLabel: "Refund unlocked",
         severity: "warning",
-        title: `Paid booking declined — ₦${refundNgn} refund unlocked (${shortCode})`,
-        message: `${agentName} declined paid booking ${shortCode} for ${serviceName}. Customer ${customerName} now has an unlocked full refund of ₦${refundNgn} ready to claim from their dashboard.`,
+        title: `${isCustomerCancel ? "Paid booking cancelled" : "Paid booking declined"} — ₦${refundNgn} refund unlocked (${shortCode})`,
+        message: isCustomerCancel
+          ? `${customerName} cancelled paid booking ${shortCode} for ${serviceName} (with ${agentName}) more than 4 hours ahead. Their full refund of ₦${refundNgn} is ready to claim from their dashboard.`
+          : `${agentName} declined paid booking ${shortCode} for ${serviceName}. Customer ${customerName} now has an unlocked full refund of ₦${refundNgn} ready to claim from their dashboard.`,
         bookingId: booking.id,
         agentId: booking.agent_id,
         customerId: booking.customer_id,
@@ -355,7 +372,7 @@ serve(async (req: Request) => {
         agentName,
         amountNgn: numericRefundNgn,
         extraNote: "Awaiting customer bank claim in Wallet & Transactions",
-        metadata: { trigger: "unlock_on_decline", triggeredBy: caller.id },
+        metadata: { trigger: isCustomerCancel ? "customer_cancel_4h_plus" : "unlock_on_decline", triggeredBy: caller.id },
       });
 
       return new Response(

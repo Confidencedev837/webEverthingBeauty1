@@ -10,6 +10,33 @@ let cachedShellHtml = '';
 let cachedShellAt = 0;
 const SHELL_TTL_MS = 60_000;
 
+const SHARE_RATE_WINDOW_MS = 60_000;
+const SHARE_RATE_MAX_HITS = 60;
+const shareIpHits = new Map<string, number[]>();
+
+function isShareRateLimited(req: any): boolean {
+  const xff = String(req?.headers?.['x-forwarded-for'] || '');
+  const ip =
+    String(req?.headers?.['cf-connecting-ip'] || '').trim() ||
+    xff.split(',')[0]?.trim() ||
+    String(req?.headers?.['x-real-ip'] || '').trim() ||
+    'unknown';
+  const now = Date.now();
+  const cutoff = now - SHARE_RATE_WINDOW_MS;
+  const recent = (shareIpHits.get(ip) || []).filter((ts) => ts > cutoff);
+  if (recent.length >= SHARE_RATE_MAX_HITS) {
+    shareIpHits.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  shareIpHits.set(ip, recent);
+  if (shareIpHits.size > 2000) {
+    const first = shareIpHits.keys().next().value;
+    if (first) shareIpHits.delete(first);
+  }
+  return false;
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -203,6 +230,12 @@ export default async function handler(req: any, res: any) {
   const id = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
   const userAgent = String(req.headers?.['user-agent'] || '');
   const isBot = isLinkPreviewCrawler(userAgent);
+
+  if (!isBot && isShareRateLimited(req)) {
+    res.setHeader('Retry-After', '60');
+    res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
+    return;
+  }
 
   let resolvedPath = type === 'agent' ? `/${id}` : `/services/${id}`;
   let title = 'Everything Beauty — Verified Nigerian Beauty Agents';

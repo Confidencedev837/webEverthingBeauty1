@@ -100,7 +100,18 @@ export function humanizeError(
     ) {
         return 'Your internet connection looks weak or offline. Please check your network and try again.';
     }
-    if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    if (/^rate limit exceeded:\s*/i.test(message)) {
+        return message.replace(/^rate limit exceeded:\s*/i, '').trim();
+    }
+    if (lower.includes('too many attempts') && message.length <= 180) {
+        return message;
+    }
+    if (
+        lower.includes('rate limit') ||
+        lower.includes('too many requests') ||
+        lower.includes('over_email_send_rate_limit') ||
+        lower.includes('over_request_rate_limit')
+    ) {
         return 'Too many tries at once. Please wait a minute and try again.';
     }
     if (lower.includes('edge function') || lower.includes('non-2xx')) {
@@ -108,8 +119,9 @@ export function humanizeError(
     }
 
     // Scrub any remaining developer or infrastructure jargon before showing to users
+    // Keep patterns strictly technical so normal English phrases like "Privacy Policy" or "not found" are never censored
     const looksLikeDevError =
-        /\b(relation|column|syntax error|null value|pgrst|postgrest|supabase|uuid|schema|migration|database|payload|webhook|jwt|typeerror|referenceerror|undefined|cannot read|stack|cors|socket|rpc|trigger|constraint|violates|http \d{3}|status code|nuban|nibss|nip|tls|server configuration|method not allowed|bucket|storage|mime|rls|policy|forbidden|unauthorized|not found|internal server|timeout|econn|enotfound)\b/i.test(
+        /\b(relation\s+"|column\s+"|syntax error|null value in column|pgrst\d*|postgrest|supabase|invalid input syntax for type uuid|schema\s+"|migration|database error|webhook|jwt|typeerror|referenceerror|cannot read propert|stack trace|cors|econnrefused|enotfound|etimedout|rpc\b|violates .* constraint|violates row-level security|rls policy|security policy|http [45]\d{2}|status code [45]\d{2}|nuban|nibss|nip|tls|server configuration|method not allowed|storage bucket|storage api|internal server error|gateway timeout|statement timeout)\b/i.test(
             message
         );
 

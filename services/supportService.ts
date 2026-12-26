@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { Booking, BookingStatus } from '../types';
+import { consumeClientRateLimit } from './rateLimitService';
 
 export interface SupportThread {
   id: string;
@@ -98,6 +99,18 @@ export async function sendSupportMessage(params: {
   try {
     const clean = params.message.trim();
     if (!clean) return null;
+
+    if (params.senderRole === 'USER') {
+      const limit = consumeClientRateLimit({
+        bucket: `support:msg:${params.senderId}`,
+        maxHits: 12,
+        windowSeconds: 300,
+        actionLabel: 'send support messages',
+      });
+      if (!limit.allowed) {
+        return null;
+      }
+    }
 
     const { data, error } = await supabase
       .from('support_messages')
