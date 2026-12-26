@@ -255,6 +255,8 @@ const ServiceDetail: React.FC = () => {
             serviceImage: realService.image,
             metric: 'views',
             count: newCount,
+            viewerLocation: currentUser?.address,
+            serviceLocation: realService.agentLocation,
           });
         }
       });
@@ -1023,7 +1025,7 @@ const ServiceDetail: React.FC = () => {
                         }
                         setIsInquiryChatOpen(true);
                       }}
-                      className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-[#1C1C22] hover:bg-brand-interactive hover:text-white text-[#1A1A1A] dark:text-white border border-[#E2D8EE] dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer shadow-sm"
+                      className="shrink-0 min-h-[42px] px-5 py-2 rounded-full bg-white dark:bg-[#1C1C22] hover:bg-brand-interactive hover:text-white text-[#1A1A1A] dark:text-white border border-[#E2D8EE] dark:border-white/10 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer shadow-sm"
                     >
                       <MessageSquare className="w-4 h-4 text-brand-interactive group-hover:text-current shrink-0" />
                       <span>Message Beauty Agent</span>
@@ -1035,11 +1037,11 @@ const ServiceDetail: React.FC = () => {
               {/* Description - Glassmorphic like Client Reviews */}
               {service.description && (
                 <div className="mb-8">
-                  <div className="text-[11px] sm:text-xs font-black uppercase tracking-[0.22em] text-brand-interactive dark:text-brand-accent mb-2.5">
-                    Description
+                  <div className="text-xs font-semibold text-brand-interactive dark:text-brand-accent mb-2.5">
+                    About this service
                   </div>
-                  <div className="glass-panel p-6 sm:p-7">
-                    <p className={`text-base sm:text-lg lg:text-[19px] leading-relaxed font-normal text-[#2A2A2A] dark:text-[#E2DCE8] tracking-normal ${isDescExpanded ? '' : 'line-clamp-3 sm:line-clamp-4'}`}>
+                  <div className="glass-panel p-6 sm:p-7 overflow-hidden">
+                    <p className={`text-base sm:text-lg lg:text-[19px] leading-relaxed font-normal text-[#2A2A2A] dark:text-[#E2DCE8] tracking-normal break-words [overflow-wrap:anywhere] ${isDescExpanded ? '' : 'line-clamp-3 sm:line-clamp-4'}`}>
                       {service.description}
                     </p>
                     {service.description.length > 150 && (

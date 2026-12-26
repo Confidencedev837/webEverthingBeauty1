@@ -72,10 +72,11 @@ const FooterGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname } = useLocation();
   const isKnownStatic = PUBLIC_MARKETING_ROUTES.has(pathname);
   const isServiceOrBooking = pathname.startsWith('/services/') || pathname.startsWith('/book/') || pathname.startsWith('/booking/');
+  const isServicesFeed = pathname === '/services';
   const isHiddenPrefix = FOOTER_HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-  // Hide footer on root specialist handle pages (e.g. /lashmagicbykim) too
+  // Hide footer on continuous Services discovery feed and root specialist handle pages (e.g. /lashmagicbykim)
   const isRootHandle = !isKnownStatic && !isServiceOrBooking && !isHiddenPrefix && /^\/[^/]+$/.test(pathname);
-  return isHiddenPrefix || isRootHandle ? null : <>{children}</>;
+  return isHiddenPrefix || isServicesFeed || isRootHandle ? null : <>{children}</>;
 };
 
 /**

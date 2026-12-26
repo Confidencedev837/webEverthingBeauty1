@@ -13,7 +13,110 @@ const PUBLIC_EMAIL_TEMPLATES = new Set<EmailTemplateType>([
   "WELCOME_AGENT",
 ]);
 
+const SOCIAL_SIGNAL_TEMPLATES = new Set<EmailTemplateType>([
+  "SOCIAL_PROFILE_VIEW",
+  "SOCIAL_SERVICE_LIKE",
+  "SOCIAL_SERVICE_MILESTONE",
+]);
+
 const SUPPORT_INBOX_EMAIL = "ebeautyuniversal@gmail.com";
+
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  if (!ip) return true;
+  if (ip === "::1" || ip === "127.0.0.1" || ip.startsWith("10.") || ip.startsWith("192.168.")) {
+    return true;
+  }
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+  return false;
+}
+
+/** Strips house numbers & street prefixes so ONLY broad neighborhood + city appear in social emails. */
+function extractBroadArea(rawHint?: unknown): string | null {
+  if (typeof rawHint !== "string") return null;
+  const cleaned = rawHint
+    .replace(/,\s*Nigeria$/i, "")
+    .replace(/^\d+[A-Za-z]?\s+/, "")
+    .trim();
+  if (!cleaned || cleaned.length < 3) return null;
+
+  const parts = cleaned
+    .split(",")
+    .map((p) => p.trim())
+    .filter(
+      (p) =>
+        p.length >= 2 &&
+        !/^\d/.test(p) &&
+        !/^plot\b|^house\b|^flat\b|^block\b|^no\.?\s*\d/i.test(p)
+    );
+  if (parts.length === 0) return null;
+  const tail = parts.slice(-2);
+  const area = tail.join(", ");
+  if (area.length < 3 || area.length > 64) return null;
+  return area;
+}
+
+/**
+ * Resolves a broad, privacy-safe visitor area (e.g. "Ikeja, Lagos" or "Ibadan, Oyo")
+ * from sanitized saved-area hint, Vercel/Cloudflare proxy geo headers, or transient IP lookup.
+ * Raw IP addresses are never persisted or included in emails.
+ */
+async function resolveViewerAreaForEmail(req: Request, rawHint?: unknown): Promise<string | null> {
+  const fromHint = extractBroadArea(rawHint);
+  if (fromHint) return fromHint;
+
+  const vercelCity = decodeURIComponent(req.headers.get("x-vercel-ip-city") || "").trim();
+  const vercelRegion = decodeURIComponent(req.headers.get("x-vercel-ip-country-region") || "").trim();
+  const cfCity = (req.headers.get("cf-ipcity") || "").trim();
+
+  const headerCity = vercelCity || cfCity;
+  if (headerCity) {
+    const regionMap: Record<string, string> = {
+      LA: "Lagos",
+      OY: "Oyo",
+      OG: "Ogun",
+      OS: "Osun",
+      ON: "Ondo",
+      EK: "Ekiti",
+      FC: "Abuja",
+      RI: "Rivers",
+    };
+    const regionLabel = regionMap[vercelRegion.toUpperCase()] || "";
+    return regionLabel && !headerCity.toLowerCase().includes(regionLabel.toLowerCase())
+      ? `${headerCity}, ${regionLabel}`
+      : headerCity;
+  }
+
+  const ip = extractClientIp(req);
+  if (!isPrivateOrLoopbackIp(ip)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1600);
+    try {
+      const res = await fetch(
+        `https://ipwho.is/${encodeURIComponent(ip)}?fields=success,city,region,country`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const geo = (await res.json()) as {
+          success?: boolean;
+          city?: string;
+          region?: string;
+        };
+        if (geo?.success && geo.city) {
+          const city = geo.city.trim();
+          const region = (geo.region || "").replace(/\s+State$/i, "").trim();
+          return region && region.toLowerCase() !== city.toLowerCase()
+            ? `${city}, ${region}`
+            : city;
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -566,12 +669,12 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               Confirming arrival records your live safety timestamp, notifies your customer, and unlocks your 1-tap Safety Card to share with your Emergency Contact.
             </div>
             ${renderDetailRows([
-              { label: "Service", value: data.serviceName },
-              { label: "Customer", value: data.customerName },
-              { label: "Scheduled", value: data.time },
-              { label: "Address", value: data.address },
-              { label: "Reference", value: ref },
-            ])}
+            { label: "Service", value: data.serviceName },
+            { label: "Customer", value: data.customerName },
+            { label: "Scheduled", value: data.time },
+            { label: "Address", value: data.address },
+            { label: "Reference", value: ref },
+          ])}
           `,
           ctaLabel: "Yes, I've Arrived & Started",
           ctaUrl: `${APP_URL}/agent/dashboard?tab=bookings${bookingIdStr ? `&checkin=${encodeURIComponent(bookingIdStr)}` : ""}`,
@@ -594,10 +697,9 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           heading: isAgentRecip ? "Just checking in on your arrival" : "Has your beauty agent arrived yet?",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.recipientName || "there")},</p>
-            <p style="margin:0 0 14px;">${
-              isAgentRecip
-                ? `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your customer")}</strong> passed 35 minutes without an arrival check-in. If you have arrived, tap below to confirm; if you are delayed or need help, message your customer or Support right away.`
-                : `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your beauty agent")}</strong> hasn't been marked as started yet. Open your dashboard to let us know if they are with you, or tap Support if you need help.`
+            <p style="margin:0 0 14px;">${isAgentRecip
+              ? `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your customer")}</strong> passed 35 minutes without an arrival check-in. If you have arrived, tap below to confirm; if you are delayed or need help, message your customer or Support right away.`
+              : `Your <strong>${escapeHtml(data.time || "")}</strong> appointment for <strong>${escapeHtml(data.serviceName || "your service")}</strong> with <strong>${escapeHtml(data.otherName || "your beauty agent")}</strong> hasn't been marked as started yet. Open your dashboard to let us know if they are with you, or tap Support if you need help.`
             }</p>
           `,
           ctaLabel: isAgentRecip ? "Confirm Arrival & Start" : "Open Your Dashboard",
@@ -617,10 +719,9 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           heading: "Checking in on your session",
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.recipientName || "there")},</p>
-            <p style="margin:0 0 14px;">Your session for <strong>${escapeHtml(data.serviceName || "your appointment")}</strong> with <strong>${escapeHtml(data.otherName || "")}</strong> was scheduled to wrap up a little while ago. If everything is finished, ${
-              isAgentRecip
-                ? "tap <strong>Service Completed — Request Code</strong> in your dashboard so your 2-hour payout countdown starts right away."
-                : "you can share your 4-digit completion code once you are happy with the result."
+            <p style="margin:0 0 14px;">Your session for <strong>${escapeHtml(data.serviceName || "your appointment")}</strong> with <strong>${escapeHtml(data.otherName || "")}</strong> was scheduled to wrap up a little while ago. If everything is finished, ${isAgentRecip
+              ? "tap <strong>Service Completed — Request Code</strong> in your dashboard so your 2-hour payout countdown starts right away."
+              : "you can share your 4-digit completion code once you are happy with the result."
             }</p>
             <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
               Still working? No rush—just keep your Safety Shield handy, or tap Support anytime if anything feels off.
@@ -661,20 +762,20 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
               ${escapeHtml(data.message || "A safety alert was triggered during an active appointment.")}
             </div>
             ${renderDetailRows([
-              { label: "Booking ref", value: data.shortCode || ref },
-              { label: "Triggered by", value: `${data.reporterName || "—"} (${data.reporterRole || "—"})` },
-              { label: "Reporter phone", value: data.reporterPhone },
-              { label: "Reporter emergency contact", value: data.reporterEmergency },
-              { label: "Other party", value: data.otherName },
-              { label: "Other party phone", value: data.otherPhone },
-              { label: "Service", value: data.serviceName },
-              { label: "Venue type", value: data.venueLabel },
-              { label: "Exact address", value: data.address },
-              { label: "Beauty Agent guarantor", value: data.specialistGuarantor },
-              { label: "Paystack reference", value: data.paymentReference },
-              { label: "Live GPS link", value: safeMapsUrl || "Not available" },
-              { label: "Additional note", value: data.notes },
-            ])}
+            { label: "Booking ref", value: data.shortCode || ref },
+            { label: "Triggered by", value: `${data.reporterName || "—"} (${data.reporterRole || "—"})` },
+            { label: "Reporter phone", value: data.reporterPhone },
+            { label: "Reporter emergency contact", value: data.reporterEmergency },
+            { label: "Other party", value: data.otherName },
+            { label: "Other party phone", value: data.otherPhone },
+            { label: "Service", value: data.serviceName },
+            { label: "Venue type", value: data.venueLabel },
+            { label: "Exact address", value: data.address },
+            { label: "Beauty Agent guarantor", value: data.specialistGuarantor },
+            { label: "Paystack reference", value: data.paymentReference },
+            { label: "Live GPS link", value: safeMapsUrl || "Not available" },
+            { label: "Additional note", value: data.notes },
+          ])}
           `,
           ctaLabel: safeMapsUrl ? "Open Live GPS Location" : "Open Admin Safety Alerts",
           ctaUrl: safeMapsUrl || `${APP_URL}/admin/dashboard?tab=alerts`,
@@ -690,12 +791,12 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           ? `<div style="margin:18px 0 8px;">
                <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Recent dashboard alerts</div>
                ${lines
-                 .slice(0, 6)
-                 .map(
-                   (line: string) =>
-                     `<div style="border-left:2px solid #F59E0B;padding:2px 0 2px 12px;margin-bottom:6px;font-size:13px;color:#3F3A4C;">${escapeHtml(String(line))}</div>`
-                 )
-                 .join("")}
+            .slice(0, 6)
+            .map(
+              (line: string) =>
+                `<div style="border-left:2px solid #F59E0B;padding:2px 0 2px 12px;margin-bottom:6px;font-size:13px;color:#3F3A4C;">${escapeHtml(String(line))}</div>`
+            )
+            .join("")}
              </div>`
           : `<p style="margin:14px 0 0;font-size:13px;color:#6E657A;">No unresolved alerts logged recently.</p>`;
 
@@ -708,17 +809,17 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             <p style="margin:0 0 12px;">Hi Everything Beauty Admin,</p>
             <p style="margin:0 0 14px;">Here is your live platform summary for <strong>${escapeHtml(data.dateLabel || "today")}</strong>:</p>
             ${renderDetailRows([
-              { label: "New bookings (24h)", value: String(data.bookings24h ?? 0) },
-              { label: "Active visits in progress", value: String(data.activeInProgress ?? 0) },
-              { label: "Gross paid volume", value: formatNaira(data.grossPaidNgn) || "₦0" },
-              { label: "Active in escrow", value: formatNaira(data.activeEscrowNgn) || "₦0" },
-              { label: "Booking Protection fees (commission)", value: formatNaira(data.commissionEarnedNgn) || "₦0" },
-              { label: "Released payouts", value: formatNaira(data.payoutsReleasedNgn) || "₦0" },
-              { label: "Total refunded", value: formatNaira(data.refundsTotalNgn) || "₦0" },
-              { label: "Unread dashboard alerts", value: String(data.unreadAlertsCount ?? 0) },
-              { label: "Open safety incidents", value: String(data.openIncidentsCount ?? 0) },
-              { label: "Pending beauty agent verifications", value: String(data.pendingVerificationsCount ?? 0) },
-            ])}
+            { label: "New bookings (24h)", value: String(data.bookings24h ?? 0) },
+            { label: "Active visits in progress", value: String(data.activeInProgress ?? 0) },
+            { label: "Gross paid volume", value: formatNaira(data.grossPaidNgn) || "₦0" },
+            { label: "Active in escrow", value: formatNaira(data.activeEscrowNgn) || "₦0" },
+            { label: "Booking Protection fees (commission)", value: formatNaira(data.commissionEarnedNgn) || "₦0" },
+            { label: "Released payouts", value: formatNaira(data.payoutsReleasedNgn) || "₦0" },
+            { label: "Total refunded", value: formatNaira(data.refundsTotalNgn) || "₦0" },
+            { label: "Unread dashboard alerts", value: String(data.unreadAlertsCount ?? 0) },
+            { label: "Open safety incidents", value: String(data.openIncidentsCount ?? 0) },
+            { label: "Pending beauty agent verifications", value: String(data.pendingVerificationsCount ?? 0) },
+          ])}
             ${alertsHtml}
           `,
           ctaLabel: "Open Admin Dashboard",
@@ -874,12 +975,12 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.name || "there")},</p>
             <p style="margin:0 0 14px;">Our operations team just sent a ${escapeHtml(kindLabel)} of <strong>${escapeHtml(amountLabel)}</strong> directly to your bank account.</p>
             ${renderDetailRows([
-              { label: "Amount", value: amountLabel },
-              { label: "Bank", value: data.bankName },
-              { label: "Account", value: data.maskedAccount },
-              { label: "Note", value: data.reason },
-              { label: "Reference", value: data.reference },
-            ])}
+            { label: "Amount", value: amountLabel },
+            { label: "Bank", value: data.bankName },
+            { label: "Account", value: data.maskedAccount },
+            { label: "Note", value: data.reason },
+            { label: "Reference", value: data.reference },
+          ])}
             <p style="margin:12px 0 0;color:#5E586B;">Nigerian bank transfers typically arrive within minutes. Reply to this email if you need any assistance.</p>
           `,
           ctaLabel: "Open Everything Beauty",
@@ -1013,26 +1114,48 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
     }
 
     case "SOCIAL_PROFILE_VIEW": {
-      const viewerLabel = data.viewerLocation
-        ? `Someone in ${data.viewerLocation}`
+      const cleanArea = extractBroadArea(data.viewerLocation);
+      const subject = cleanArea
+        ? `Someone in ${cleanArea} just checked out your profile`
+        : "Someone just checked out your profile on Everything Beauty";
+      const heading = cleanArea
+        ? `Eyes on your profile in ${cleanArea}`
+        : "Your profile just got a fresh look";
+      const preheader = cleanArea
+        ? `A potential customer in ${cleanArea} just opened your Everything Beauty page — see your studio activity.`
+        : "A potential customer just looked through your Everything Beauty profile.";
+      const viewerPhrase = cleanArea
+        ? `Someone browsing from <strong>${escapeHtml(cleanArea)}</strong>`
         : "A potential customer";
+      const localTip = cleanArea
+        ? `Customers in ${escapeHtml(cleanArea)} usually compare two or three Beauty Agents before booking. Keeping your availability open and photos fresh makes it easy for them to pick you.`
+        : "Customers usually compare two or three Beauty Agents before booking. Keeping your availability open and photos fresh makes it easy for them to pick you.";
+
       return {
-        subject: `${viewerLabel} checked out your studio`,
+        subject,
         html: renderEmailShell({
-          preheader: "Your profile is getting attention on Everything Beauty.",
-          heading: "Someone just viewed your profile",
+          preheader,
+          heading,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0;"><strong>${escapeHtml(viewerLabel)}</strong> recently looked at your profile${data.serviceName ? ` while browsing <strong>${escapeHtml(data.serviceName)}</strong>` : ""}. Keeping your photos fresh and your hours updated helps turn views into bookings.</p>
+            <p style="margin:0 0 14px;">${viewerPhrase} just checked out your profile${data.serviceName ? ` while looking at <strong>${escapeHtml(data.serviceName)}</strong>` : ""} on Everything Beauty.</p>
+            <div style="border-left:3px solid #6C35A6;padding:6px 0 6px 16px;margin:10px 0 14px;font-size:14px;line-height:1.6;color:#191421;">
+              ${localTip}
+            </div>
+            ${renderDetailRows([
+            { label: "Visitor area", value: cleanArea || "Nearby" },
+            { label: "Viewed", value: data.serviceName || "Your studio profile" },
+          ])}
           `,
-          ctaLabel: "Open Studio Dashboard",
-          ctaUrl: `${APP_URL}/agent/dashboard`,
+          ctaLabel: "Check Your Studio Activity",
+          ctaUrl: `${APP_URL}/agent/dashboard?tab=insights`,
         }),
       };
     }
 
     case "SOCIAL_SERVICE_LIKE": {
-      const locationText = String(data.viewerLocation || data.serviceLocation || "").trim() || "your area";
+      const cleanArea = extractBroadArea(data.viewerLocation) || extractBroadArea(data.serviceLocation);
+      const locationText = cleanArea || "your area";
       const serviceTitle = String(data.serviceName || "").trim();
       const safeServiceImg = sanitizeHttpUrl(data.serviceImage);
       const likesNum = Number(data.likesCount || 0);
@@ -1052,20 +1175,27 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
 
       return {
         subject: serviceTitle
-          ? `Your post "${serviceTitle}" is getting love`
-          : "Your work is getting noticed",
+          ? cleanArea
+            ? `Someone in ${cleanArea} just liked "${serviceTitle}"`
+            : `Your post "${serviceTitle}" just got a new like`
+          : cleanArea
+            ? `Someone in ${cleanArea} just liked your work`
+            : "Your work is getting noticed",
         html: renderEmailShell({
-          preheader: `Someone in ${locationText} just liked your post — your work is picking up momentum.`,
-          heading: "Your work is getting noticed",
+          preheader: `Someone in ${locationText} just liked your post — see who is eyeing your work.`,
+          heading: cleanArea
+            ? `Your work caught eyes in ${cleanArea}`
+            : "Your work is getting noticed",
           mediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
             <p style="margin:0 0 14px;">A customer in <strong>${escapeHtml(locationText)}</strong> just liked ${serviceTitle ? `<strong>${escapeHtml(serviceTitle)}</strong>` : "your service"}.</p>
             <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
-              You are building real momentum — beauty agents who stay active and keep 3 to 5 hashtags on their listings turn likes into bookings fastest.
+              You are building real momentum — Beauty Agents who stay active and share their link on WhatsApp status turn likes into paid bookings fastest.
             </div>
             ${renderDetailRows([
             { label: "Service", value: serviceTitle },
+            { label: "Viewer area", value: cleanArea || "" },
             { label: "Likes so far", value: likesNum > 0 ? String(likesNum) : "" },
             { label: "Saves so far", value: savesNum > 0 ? String(savesNum) : "" },
           ])}
@@ -1142,22 +1272,22 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
 
       const otherPosts = Array.isArray(data.otherPosts)
         ? (data.otherPosts as Array<{ name?: string; views?: number; likes?: number; saves?: number }>).filter(
-            (p) => p && typeof p.name === "string"
-          )
+          (p) => p && typeof p.name === "string"
+        )
         : [];
       const otherPostsHtml =
         otherPosts.length > 0
           ? `<div style="margin:16px 0 0;padding-top:14px;border-top:1px solid #EAE2F3;">
                <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Also getting attention</div>
                ${otherPosts
-                 .map((p) => {
-                   const bits: string[] = [];
-                   if (p.views) bits.push(`${p.views} views`);
-                   if (p.likes) bits.push(`${p.likes} likes`);
-                   if (p.saves) bits.push(`${p.saves} saves`);
-                   return `<p style="margin:0 0 6px;font-size:13px;color:#5E586B;"><strong style="color:#191421;">${escapeHtml(p.name || "")}</strong> — ${escapeHtml(bits.join(" · ") || "Active")}</p>`;
-                 })
-                 .join("")}
+            .map((p) => {
+              const bits: string[] = [];
+              if (p.views) bits.push(`${p.views} views`);
+              if (p.likes) bits.push(`${p.likes} likes`);
+              if (p.saves) bits.push(`${p.saves} saves`);
+              return `<p style="margin:0 0 6px;font-size:13px;color:#5E586B;"><strong style="color:#191421;">${escapeHtml(p.name || "")}</strong> — ${escapeHtml(bits.join(" · ") || "Active")}</p>`;
+            })
+            .join("")}
              </div>`
           : "";
 
@@ -1195,6 +1325,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
         metric === "saves" ? "save" : metric === "likes" ? "like" : "view";
       const metricLabel = count === 1 ? metricSingular : metric;
       const serviceTitle = String(data.serviceName || "your service").trim();
+      const cleanArea = extractBroadArea(data.viewerLocation) || extractBroadArea(data.serviceLocation);
       const safeServiceImg = sanitizeHttpUrl(data.serviceImage);
       const mediaHtml = safeServiceImg
         ? `
@@ -1214,28 +1345,37 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           ? "People save posts they plan to come back and book — you are moving in the right direction."
           : metric === "likes"
             ? "Customers love your work. Keeping your weekly hours fresh makes it easy for them to book you."
-            : "Customers nearby are discovering your work. Adding 3 to 5 hashtags or one fresh photo helps turn views into bookings.";
+            : "Customers nearby are discovering your work. Sharing your profile link on WhatsApp status helps turn views into bookings.";
 
       return {
         subject:
           metric === "saves"
-            ? `Someone saved "${serviceTitle}" to book later`
-            : `Your service hit ${count} ${metricLabel}`,
+            ? cleanArea
+              ? `Someone in ${cleanArea} saved "${serviceTitle}" to book later`
+              : `Someone saved "${serviceTitle}" to book later`
+            : cleanArea
+              ? `Your "${serviceTitle}" just hit ${count} ${metricLabel} in ${cleanArea}`
+              : `Your service hit ${count} ${metricLabel}`,
         html: renderEmailShell({
-          preheader: `${serviceTitle} just reached ${count} ${metricLabel} on Everything Beauty.`,
+          preheader: cleanArea
+            ? `${serviceTitle} just reached ${count} ${metricLabel} — fresh interest from ${cleanArea}.`
+            : `${serviceTitle} just reached ${count} ${metricLabel} on Everything Beauty.`,
           heading:
             metric === "saves"
-              ? `${count} ${metricLabel} — customers want to come back`
+              ? cleanArea
+                ? `Saved to book later in ${cleanArea}`
+                : `${count} ${metricLabel} — customers want to come back`
               : `${count} ${metricLabel} and growing`,
           mediaHtml,
           bodyHtml: `
             <p style="margin:0 0 12px;">Hi ${escapeHtml(data.agentName || "there")},</p>
-            <p style="margin:0 0 14px;"><strong>${escapeHtml(serviceTitle)}</strong> just reached <strong>${count} ${metricLabel}</strong> on Everything Beauty.</p>
+            <p style="margin:0 0 14px;"><strong>${escapeHtml(serviceTitle)}</strong> just reached <strong>${count} ${metricLabel}</strong>${cleanArea ? ` with fresh interest from <strong>${escapeHtml(cleanArea)}</strong>` : ""} on Everything Beauty.</p>
             <div style="border-left:3px solid #F59E0B;padding:4px 0 4px 16px;font-size:14px;line-height:1.6;color:#191421;margin:8px 0 6px;">
               ${escapeHtml(encouragement)}
             </div>
             ${renderDetailRows([
             { label: "Service", value: serviceTitle },
+            { label: "Viewer area", value: cleanArea || "" },
             { label: "Views", value: Number(data.viewsCount || 0) > 0 ? String(data.viewsCount) : "" },
             { label: "Likes", value: Number(data.likesCount || 0) > 0 ? String(data.likesCount) : "" },
             { label: "Saves", value: Number(data.savesCount || 0) > 0 ? String(data.savesCount) : "" },
@@ -1356,15 +1496,64 @@ serve(async (req: Request) => {
     const adminClient =
       supabaseUrl && serviceRoleKey
         ? createClient(supabaseUrl, serviceRoleKey, {
-            auth: { autoRefreshToken: false, persistSession: false },
-          })
+          auth: { autoRefreshToken: false, persistSession: false },
+        })
         : null;
+
+    const isSocialSignal = Boolean(payload.template && SOCIAL_SIGNAL_TEMPLATES.has(payload.template));
 
     if (!isInternalService) {
       const ipHash = await hashIdentifier(`ip:${extractClientIp(req)}`);
 
-      // Unauthenticated callers can only submit contact form messages (strictly to our inbox) or welcome emails
-      if (!callerUserId) {
+      if (isSocialSignal) {
+        // Social engagement alerts (profile views, likes, saves) work for both guests and signed-in visitors,
+        // but NEVER allow arbitrary client-supplied "to" addresses — recipient MUST resolve from an agent user ID in DB.
+        payload.to = undefined;
+        if (!payload.recipientUserId || !/^[0-9a-f-]{32,40}$/i.test(payload.recipientUserId)) {
+          return new Response(
+            JSON.stringify({ success: false, error: "Valid recipientUserId is required." }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+        if (callerUserId && callerUserId === payload.recipientUserId) {
+          return new Response(
+            JSON.stringify({ success: true, skipped: "self_activity" }),
+            { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        // Only allow social engagement alerts to target real Beauty Agent accounts (never customer inboxes)
+        if (adminClient) {
+          const { data: targetRow } = await adminClient
+            .from("profiles")
+            .select("user_type")
+            .eq("id", payload.recipientUserId)
+            .maybeSingle();
+          if (targetRow?.user_type !== "agent") {
+            return new Response(
+              JSON.stringify({ success: true, skipped: "non_agent_target" }),
+              { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+        }
+
+        const limitedSocialIp = await enforceRateLimit({
+          bucket: "email:social:ip:10m",
+          identifier: ipHash,
+          maxHits: 12,
+          windowSeconds: 600,
+          corsHeaders,
+          adminClient,
+        });
+        if (limitedSocialIp) return limitedSocialIp;
+
+        // Resolve broad visitor neighborhood/city server-side (geo headers -> IP lookup -> sanitized saved area)
+        const resolvedArea = await resolveViewerAreaForEmail(req, payload.data?.viewerLocation);
+        if (resolvedArea) {
+          payload.data = { ...(payload.data || {}), viewerLocation: resolvedArea };
+        }
+      } else if (!callerUserId) {
+        // Unauthenticated callers can only submit contact form messages (strictly to our inbox) or welcome emails
         if (!payload.template || !PUBLIC_EMAIL_TEMPLATES.has(payload.template)) {
           return new Response(
             JSON.stringify({ success: false, error: "Authentication required to send this email." }),
@@ -1438,17 +1627,49 @@ serve(async (req: Request) => {
     // Per-recipient cap for public/client calls so no single inbox can be spammed
     if (!isInternalService && payload.template !== "CONTACT_MESSAGE") {
       const primaryRecipientHash = await hashIdentifier(`rcpt:${recipients[0]}`);
-      const isWelcome =
-        payload.template === "WELCOME_CLIENT" || payload.template === "WELCOME_AGENT";
-      const limitedRcpt = await enforceRateLimit({
-        bucket: isWelcome ? "email:welcome_rcpt:24h" : "email:rcpt:10m",
-        identifier: primaryRecipientHash,
-        maxHits: isWelcome ? 2 : 10,
-        windowSeconds: isWelcome ? 86400 : 600,
-        corsHeaders,
-        adminClient,
-      });
-      if (limitedRcpt) return limitedRcpt;
+      if (isSocialSignal) {
+        // Allow immediate buzz alerts when visitors check out a Beauty Agent, capped at 4/hr and 8/day per inbox
+        const limitedHour = await enforceRateLimit({
+          bucket: "email:social_rcpt:1h",
+          identifier: primaryRecipientHash,
+          maxHits: 4,
+          windowSeconds: 3600,
+          corsHeaders,
+          adminClient,
+        });
+        if (limitedHour) {
+          return new Response(JSON.stringify({ success: true, skipped: "social_hourly_cap" }), {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        const limitedDay = await enforceRateLimit({
+          bucket: "email:social_rcpt:24h",
+          identifier: primaryRecipientHash,
+          maxHits: 8,
+          windowSeconds: 86400,
+          corsHeaders,
+          adminClient,
+        });
+        if (limitedDay) {
+          return new Response(JSON.stringify({ success: true, skipped: "social_daily_cap" }), {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      } else {
+        const isWelcome =
+          payload.template === "WELCOME_CLIENT" || payload.template === "WELCOME_AGENT";
+        const limitedRcpt = await enforceRateLimit({
+          bucket: isWelcome ? "email:welcome_rcpt:24h" : "email:rcpt:10m",
+          identifier: primaryRecipientHash,
+          maxHits: isWelcome ? 2 : 10,
+          windowSeconds: isWelcome ? 86400 : 600,
+          corsHeaders,
+          adminClient,
+        });
+        if (limitedRcpt) return limitedRcpt;
+      }
     }
 
     let finalSubject = payload.subject || "";

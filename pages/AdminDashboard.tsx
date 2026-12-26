@@ -164,11 +164,9 @@ const AdminDashboard: React.FC = () => {
   const [selectedSupportThread, setSelectedSupportThread] = useState<SupportThread | null>(null);
   const [agentPendingReject, setAgentPendingReject] = useState<Agent | null>(null);
   const [rejectReason, setRejectReason] = useState<string>('');
-  const [rejectFormError, setRejectFormError] = useState<string | null>(null);
   const [agentToEmail, setAgentToEmail] = useState<Agent | null>(null);
   const [directEmailSubject, setDirectEmailSubject] = useState<string>('');
   const [directEmailMessage, setDirectEmailMessage] = useState<string>('');
-  const [directEmailError, setDirectEmailError] = useState<string | null>(null);
   const [sendingDirectEmail, setSendingDirectEmail] = useState(false);
   const [lightboxMedia, setLightboxMedia] = useState<{ title: string; url: string } | null>(null);
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
@@ -176,7 +174,6 @@ const AdminDashboard: React.FC = () => {
   const [bookingQuery, setBookingQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [broadcastRecipients, setBroadcastRecipients] = useState<BroadcastRecipient[]>([]);
   const [broadcastAudience, setBroadcastAudience] = useState<BroadcastAudience>('all');
@@ -260,7 +257,6 @@ const AdminDashboard: React.FC = () => {
       if (!user || role !== UserRole.ADMIN) return;
       if (isManual) setRefreshing(true);
       else if (!snapshot) setLoading(true);
-      setError(null);
 
       try {
         const [
@@ -287,8 +283,11 @@ const AdminDashboard: React.FC = () => {
           fetchAdminManualTransfers(30),
         ]);
 
-        if (agentsRes.error) setError(agentsRes.error);
-        else setAgents(agentsRes.data);
+        if (agentsRes.error) {
+          showSnackbar(agentsRes.error, 'error', { key: 'admin-load-error' });
+        } else {
+          setAgents(agentsRes.data);
+        }
 
         if (threadsRes.data) setAuditThreads(threadsRes.data);
         setSnapshot(liveRes);
@@ -306,13 +305,15 @@ const AdminDashboard: React.FC = () => {
           setSignedKycUrls({});
         }
       } catch {
-        setError('Could not load live company data right now. Please refresh.');
+        showSnackbar('Could not load live company data right now. Please refresh.', 'error', {
+          key: 'admin-load-error',
+        });
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [user, role, snapshot]
+    [user, role, snapshot, showSnackbar]
   );
 
   useEffect(() => {
@@ -357,26 +358,25 @@ const AdminDashboard: React.FC = () => {
   const openDeclineModal = (agent: Agent) => {
     setAgentPendingReject(agent);
     setRejectReason('');
-    setRejectFormError(null);
   };
 
   const openDirectEmailModal = (agent: Agent) => {
     setAgentToEmail(agent);
-    setDirectEmailSubject(`A quick update on your Everything Beauty studio`);
+    setDirectEmailSubject(`A quick update on your Everything Beauty profile`);
     setDirectEmailMessage('');
-    setDirectEmailError(null);
   };
 
   const handleConfirmReject = async () => {
     if (!agentPendingReject) return;
     const trimmedReason = rejectReason.trim();
     if (trimmedReason.length < 10) {
-      setRejectFormError('Pick a reason above or write a brief note so the beauty agent knows what to fix.');
+      showSnackbar('Pick a reason above or write a brief note so the Beauty Agent knows what to fix.', 'error', {
+        key: 'admin-modal-error',
+      });
       return;
     }
 
     const target = agentPendingReject;
-    setRejectFormError(null);
     setProcessingId(target.id);
     const ok = await updateAgentVerification(target.id, 'rejected');
 
@@ -410,7 +410,9 @@ const AdminDashboard: React.FC = () => {
       );
     } else {
       setProcessingId(null);
-      setRejectFormError('Could not decline this application right now. Please try again.');
+      showSnackbar('Could not decline this application right now. Please try again.', 'error', {
+        key: 'admin-modal-error',
+      });
     }
   };
 
@@ -418,15 +420,16 @@ const AdminDashboard: React.FC = () => {
     e.preventDefault();
     if (!agentToEmail) return;
     if (!directEmailSubject.trim()) {
-      setDirectEmailError('Enter a clear email subject.');
+      showSnackbar('Enter a clear email subject.', 'error', { key: 'admin-modal-error' });
       return;
     }
     if (directEmailMessage.trim().length < 10) {
-      setDirectEmailError('Write a short message explaining what you need from this beauty agent.');
+      showSnackbar('Write a short message explaining what you need from this Beauty Agent.', 'error', {
+        key: 'admin-modal-error',
+      });
       return;
     }
 
-    setDirectEmailError(null);
     setSendingDirectEmail(true);
     const res = await sendAdminDirectEmailToSpecialist({
       agentId: agentToEmail.id,
@@ -437,7 +440,9 @@ const AdminDashboard: React.FC = () => {
     setSendingDirectEmail(false);
 
     if (!res.sent) {
-      setDirectEmailError(res.reason || 'Could not send that email right now. Please try again.');
+      showSnackbar(res.reason || 'Could not send that email right now. Please try again.', 'error', {
+        key: 'admin-modal-error',
+      });
       return;
     }
 
@@ -788,8 +793,8 @@ const AdminDashboard: React.FC = () => {
       },
       {
         id: 'users',
-        label: 'Beauty Agents',
-        mobileLabel: 'Pros',
+        label: 'Users & Agents',
+        mobileLabel: 'Users',
         icon: <Users className="w-[18px] h-[18px]" />,
       },
       {
@@ -868,11 +873,11 @@ const AdminDashboard: React.FC = () => {
   return (
     <LayoutGroup id="admin-ops-v2">
       <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] text-[#191521] dark:text-white pt-16 lg:pt-24 pb-24 lg:pb-16">
-        {/* Mobile Sticky Scrollable Tab Bar */}
-        <div className="lg:hidden sticky top-16 z-30 bg-[#FAF8FD]/90 dark:bg-[#0D0C11]/90 backdrop-blur-xl border-b border-[#E7DFF3] dark:border-white/[0.08]">
+        {/* Mobile Sticky Scrollable Tab Bar (Clean Unboxed Animated Underline) */}
+        <div className="lg:hidden sticky top-16 z-30 bg-[#FAF8FD]/95 dark:bg-[#0D0C11]/95 backdrop-blur-xl border-b border-[#E7DFF3] dark:border-white/[0.08]">
           <nav
             aria-label="Admin sections"
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-2xl mx-auto px-2 py-1.5"
+            className="flex items-center gap-4 overflow-x-auto no-scrollbar max-w-2xl mx-auto px-4 pt-1.5"
           >
             {navItems.map((item) => {
               const active = activeTab === item.id;
@@ -881,16 +886,9 @@ const AdminDashboard: React.FC = () => {
                   key={item.id}
                   type="button"
                   onClick={() => selectAdminTab(item.id)}
-                  className={`relative shrink-0 min-w-[68px] min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 px-2.5 cursor-pointer ${active ? 'text-brand-primary dark:text-white' : 'text-[#6D667B] dark:text-[#9690A6]'
+                  className={`relative shrink-0 min-h-[48px] pb-2 pt-1 flex flex-col items-center justify-center gap-1 px-1.5 cursor-pointer transition-colors ${active ? 'text-[#191521] dark:text-white' : 'text-[#6D667B] dark:text-[#9690A6]'
                     }`}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="admin-mobile-tab"
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      className="absolute inset-0.5 rounded-xl bg-brand-interactive/[0.12] dark:bg-brand-interactive/25"
-                    />
-                  )}
                   <span className="relative z-10 inline-flex items-center justify-center">
                     <span className={active ? 'text-brand-interactive dark:text-brand-accent' : ''}>
                       {item.icon}
@@ -901,9 +899,16 @@ const AdminDashboard: React.FC = () => {
                       </span>
                     )}
                   </span>
-                  <span className="relative z-10 text-[10.5px] font-semibold leading-none">
+                  <span className={`relative z-10 text-[11px] leading-none ${active ? 'font-bold' : 'font-medium'}`}>
                     {item.mobileLabel}
                   </span>
+                  {active && (
+                    <motion.span
+                      layoutId="admin-mobile-tab"
+                      transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 440, damping: 32 }}
+                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-brand-interactive dark:bg-brand-accent"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -971,18 +976,24 @@ const AdminDashboard: React.FC = () => {
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#191521] dark:text-white">
                   {activeTab === 'pulse'
                     ? 'Company Live Pulse'
-                    : activeTab === 'support'
-                      ? 'Support Desk'
-                      : activeTab === 'verification'
-                        ? 'Beauty Agent Verification'
-                        : activeTab === 'users'
-                          ? 'All Beauty Agents'
-                          : activeTab === 'broadcast'
-                            ? 'Email Broadcast'
-                            : 'Customer & Beauty Agent Chats'}
+                    : activeTab === 'alerts'
+                      ? 'Operations & Safety Alerts'
+                      : activeTab === 'support'
+                        ? 'Support Desk'
+                        : activeTab === 'verification'
+                          ? 'Beauty Agent Verification'
+                          : activeTab === 'users'
+                            ? 'Users & Beauty Agents'
+                            : activeTab === 'broadcast'
+                              ? 'Email Broadcast'
+                              : 'Customer & Beauty Agent Chats'}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                  Real-time bookings, Paystack escrow, refunds, signups, and customer support.
+                  {activeTab === 'alerts'
+                    ? 'Safety escalations, payout flags, refund events, and account notices.'
+                    : activeTab === 'users'
+                      ? 'Search accounts, review bans, send payouts, or email any member directly.'
+                      : 'Real-time bookings, Paystack escrow, refunds, signups, and customer support.'}
                 </p>
               </div>
 
@@ -1006,13 +1017,6 @@ const AdminDashboard: React.FC = () => {
                 </button>
               </div>
             </header>
-
-            {error && (
-              <div className="p-3.5 rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs sm:text-sm flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
 
             {/* TAB 1: LIVE PULSE (Stats + Unread Alert Strip + Booking Lookup + Chronological Activity Stream) */}
             {activeTab === 'pulse' && (
@@ -1871,8 +1875,9 @@ const AdminDashboard: React.FC = () => {
                                                   alt={`${agent.name} Government ID`}
                                                   className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                                                 />
-                                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-black/70 text-white text-[11px] font-semibold inline-flex items-center gap-1">
-                                                  <ZoomIn className="w-3 h-3" />
+                                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                                                <span className="absolute bottom-2.5 right-3 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                                                  <ZoomIn className="w-3.5 h-3.5" />
                                                   <span>Inspect Full Size</span>
                                                 </span>
                                               </button>
@@ -1902,8 +1907,9 @@ const AdminDashboard: React.FC = () => {
                                                   alt={`${agent.name} Live Selfie`}
                                                   className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                                                 />
-                                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-black/70 text-white text-[11px] font-semibold inline-flex items-center gap-1">
-                                                  <ZoomIn className="w-3 h-3" />
+                                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                                                <span className="absolute bottom-2.5 right-3 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                                                  <ZoomIn className="w-3.5 h-3.5" />
                                                   <span>Inspect Full Size</span>
                                                 </span>
                                               </button>
@@ -1941,27 +1947,40 @@ const AdminDashboard: React.FC = () => {
             {activeTab === 'users' && (
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-black/[0.08] dark:border-white/[0.09] sm:border-b-0">
                     {(
                       [
-                        { id: 'all', label: `All (${managedUsers.length})` },
-                        { id: 'agent', label: `Beauty Agents (${managedUsers.filter((u) => u.userType === 'agent').length})` },
-                        { id: 'customer', label: `Customers (${managedUsers.filter((u) => u.userType === 'customer').length})` },
-                        { id: 'banned', label: `Banned (${managedUsers.filter((u) => u.isBanned).length})` },
+                        { id: 'all', label: 'All', count: managedUsers.length },
+                        { id: 'agent', label: 'Beauty Agents', count: managedUsers.filter((u) => u.userType === 'agent').length },
+                        { id: 'customer', label: 'Customers', count: managedUsers.filter((u) => u.userType === 'customer').length },
+                        { id: 'banned', label: 'Banned', count: managedUsers.filter((u) => u.isBanned).length },
                       ] as const
-                    ).map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setUserFilter(f.id)}
-                        className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${userFilter === f.id
-                          ? 'bg-brand-interactive text-white'
-                          : 'bg-white dark:bg-white/[0.06] text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
-                          }`}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
+                    ).map((f) => {
+                      const active = userFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setUserFilter(f.id)}
+                          className={`relative pb-2.5 text-xs sm:text-[13px] whitespace-nowrap inline-flex items-baseline gap-1.5 transition-colors cursor-pointer ${active
+                            ? 'font-bold text-[#191521] dark:text-white'
+                            : 'font-medium text-[#6C6578] dark:text-[#9A95A6] hover:text-[#191521] dark:hover:text-white'
+                            }`}
+                        >
+                          <span>{f.label}</span>
+                          <span className="text-[11px] font-semibold tabular-nums opacity-70">
+                            {f.count}
+                          </span>
+                          {active && (
+                            <motion.span
+                              layoutId="admin-users-filter-underline"
+                              transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 460, damping: 32 }}
+                              className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-brand-interactive dark:bg-brand-accent"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                   <div className="relative w-full sm:w-64">
                     <Search className="w-4 h-4 text-[#8C859B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1970,7 +1989,7 @@ const AdminDashboard: React.FC = () => {
                       value={userQuery}
                       onChange={(e) => setUserQuery(e.target.value)}
                       placeholder="Search name, email, phone..."
-                      className="w-full min-h-[40px] pl-9 pr-3 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-xs sm:text-sm focus:outline-none focus:border-brand-interactive"
+                      className="w-full min-h-[42px] pl-9 pr-3 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-base sm:text-sm focus:outline-none focus:border-brand-interactive"
                     />
                   </div>
                 </div>
@@ -2321,13 +2340,12 @@ const AdminDashboard: React.FC = () => {
           onAdminThreadUpdated={() => void loadAdminData(false)}
         />
 
-        {/* Custom Decline Specialist Modal with Reason Picker + Email Notification */}
+        {/* Custom Decline Beauty Agent Modal with Reason Picker + Email Notification */}
         <OriginMorphModal
           isOpen={Boolean(agentPendingReject)}
           onClose={() => {
             if (!processingId) {
               setAgentPendingReject(null);
-              setRejectFormError(null);
             }
           }}
           placement="bottom-sheet"
@@ -2336,7 +2354,7 @@ const AdminDashboard: React.FC = () => {
           targetRadius={28}
           zIndexClass="z-[120]"
           disableBackdropClose={Boolean(processingId)}
-          ariaLabelledBy="decline-specialist-heading"
+          ariaLabelledBy="decline-agent-heading"
           surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
         >
           {agentPendingReject && (
@@ -2344,7 +2362,7 @@ const AdminDashboard: React.FC = () => {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3
-                    id="decline-specialist-heading"
+                    id="decline-agent-heading"
                     className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
                   >
                     Are you sure you want to decline {agentPendingReject.name}?
@@ -2375,10 +2393,7 @@ const AdminDashboard: React.FC = () => {
                       <button
                         key={preset}
                         type="button"
-                        onClick={() => {
-                          setRejectReason(preset);
-                          setRejectFormError(null);
-                        }}
+                        onClick={() => setRejectReason(preset)}
                         className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs leading-relaxed transition-all cursor-pointer border ${selected
                           ? 'border-rose-500 bg-rose-500/10 text-[#191521] dark:text-white font-semibold'
                           : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0] hover:border-black/10 dark:hover:border-white/15'
@@ -2403,19 +2418,10 @@ const AdminDashboard: React.FC = () => {
                   id="admin-decline-reason-input"
                   rows={3}
                   value={rejectReason}
-                  onChange={(e) => {
-                    setRejectReason(e.target.value);
-                    setRejectFormError(null);
-                  }}
-                  placeholder="Explain clearly what needs to be updated (e.g. blurry ID photo or mismatched selfie)..."
-                  className="w-full px-3.5 py-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Explain clearly what needs to be updated..."
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
                 />
-                {rejectFormError && (
-                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span>{rejectFormError}</span>
-                  </p>
-                )}
               </div>
 
               {/* Go Back left, colored Yes right */}
@@ -2448,13 +2454,12 @@ const AdminDashboard: React.FC = () => {
           )}
         </OriginMorphModal>
 
-        {/* Direct Email Specialist Modal */}
+        {/* Direct Email Beauty Agent Modal */}
         <OriginMorphModal
           isOpen={Boolean(agentToEmail)}
           onClose={() => {
             if (!sendingDirectEmail) {
               setAgentToEmail(null);
-              setDirectEmailError(null);
             }
           }}
           placement="bottom-sheet"
@@ -2463,15 +2468,15 @@ const AdminDashboard: React.FC = () => {
           targetRadius={28}
           zIndexClass="z-[120]"
           disableBackdropClose={sendingDirectEmail}
-          ariaLabelledBy="email-specialist-heading"
+          ariaLabelledBy="email-agent-heading"
           surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
         >
           {agentToEmail && (
-            <form onSubmit={(e) => void handleSendDirectEmail(e)} className="p-6 space-y-4 overflow-y-auto">
+            <form onSubmit={(e) => void handleSendDirectEmail(e)} className="p-6 space-y-4 overflow-y-auto" noValidate>
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3
-                    id="email-specialist-heading"
+                    id="email-agent-heading"
                     className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
                   >
                     Email {agentToEmail.name}
@@ -2503,7 +2508,6 @@ const AdminDashboard: React.FC = () => {
                       onClick={() => {
                         setDirectEmailSubject(tpl.subject);
                         setDirectEmailMessage(tpl.message);
-                        setDirectEmailError(null);
                       }}
                       className="px-3 py-1.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] hover:bg-brand-interactive/12 text-xs font-semibold text-[#191521] dark:text-white transition-colors cursor-pointer"
                     >
@@ -2525,12 +2529,9 @@ const AdminDashboard: React.FC = () => {
                   type="text"
                   required
                   value={directEmailSubject}
-                  onChange={(e) => {
-                    setDirectEmailSubject(e.target.value);
-                    setDirectEmailError(null);
-                  }}
-                  placeholder="Quick update on your beauty agent verification"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                  onChange={(e) => setDirectEmailSubject(e.target.value)}
+                  placeholder="Subject line"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
                 />
               </div>
 
@@ -2546,19 +2547,10 @@ const AdminDashboard: React.FC = () => {
                   rows={4}
                   required
                   value={directEmailMessage}
-                  onChange={(e) => {
-                    setDirectEmailMessage(e.target.value);
-                    setDirectEmailError(null);
-                  }}
-                  placeholder="Write your note clearly so the beauty agent knows the exact next step..."
-                  className="w-full px-3.5 py-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive resize-none"
+                  onChange={(e) => setDirectEmailMessage(e.target.value)}
+                  placeholder="Write your note clearly so they know the exact next step..."
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive resize-none"
                 />
-                {directEmailError && (
-                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span>{directEmailError}</span>
-                  </p>
-                )}
               </div>
 
               <div className="flex items-center gap-2.5 pt-1">

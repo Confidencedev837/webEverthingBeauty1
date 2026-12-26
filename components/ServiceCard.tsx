@@ -64,6 +64,8 @@ interface ServiceCardProps {
   onBook?: (service: Service) => void;
   isHighlighted?: boolean;
   distanceLabel?: string;
+  /** 'post' renders seamlessly on the page like an Instagram post (no outer card box); 'card' keeps a bordered surface */
+  variant?: 'post' | 'card';
 }
 
 const ServiceCard: React.FC<ServiceCardProps> = ({
@@ -72,7 +74,9 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
   onBook,
   isHighlighted = false,
   distanceLabel,
+  variant = 'card',
 }) => {
+  const isPostVariant = variant === 'post';
   const { user, currentUser, role } = useAuth();
   const navigate = useNavigate();
   const { showSnackbar } = useSnackbar();
@@ -252,6 +256,8 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
         savesCount: favoritesCount + 1,
         likesCount,
         saverId: user?.id,
+        saverLocation: currentUser?.address,
+        serviceLocation: service.agentLocation,
       });
     }
     showSnackbar(
@@ -380,13 +386,21 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
       id={`service-${service.id}`}
       ref={cardRef}
       onClick={handleCardSurfaceClick}
-      className={`group relative rounded-3xl overflow-hidden border transition-all duration-200 flex flex-col h-full transform-gpu active:scale-[0.985] cursor-pointer bg-white dark:bg-[#141414] shadow-[0_8px_28px_rgba(50,16,77,0.07)] dark:shadow-[0_10px_30px_rgba(0,0,0,0.5)] hover:shadow-[0_16px_40px_rgba(108,53,166,0.16)] hover:-translate-y-1 ${isHighlighted
-        ? 'ring-[3px] ring-amber-400 border-amber-400 shadow-[0_0_32px_rgba(251,191,36,0.38)]'
-        : 'border-[#EAE4F2] dark:border-[#242424] hover:border-brand-interactive/35 dark:hover:border-brand-interactive/40'
-        }`}
+      className={
+        isPostVariant
+          ? `group relative w-full min-w-0 overflow-x-clip flex flex-col h-full cursor-pointer bg-transparent py-4 first:pt-1 transition-all duration-200 sm:rounded-3xl sm:overflow-hidden sm:border sm:py-0 sm:first:pt-0 sm:bg-white sm:dark:bg-[#141414] sm:shadow-[0_8px_28px_rgba(50,16,77,0.07)] sm:dark:shadow-[0_10px_30px_rgba(0,0,0,0.5)] sm:hover:shadow-[0_16px_40px_rgba(108,53,166,0.16)] sm:hover:-translate-y-1 sm:transform-gpu ${
+              isHighlighted
+                ? 'ring-2 ring-amber-400/80 sm:ring-[3px] sm:border-amber-400 sm:shadow-[0_0_32px_rgba(251,191,36,0.38)]'
+                : 'sm:border-[#EAE4F2] sm:dark:border-[#242424] sm:hover:border-brand-interactive/35 sm:dark:hover:border-brand-interactive/40'
+            }`
+          : `group relative w-full min-w-0 rounded-3xl overflow-hidden border transition-all duration-200 flex flex-col h-full transform-gpu active:scale-[0.985] cursor-pointer bg-white dark:bg-[#141414] shadow-[0_8px_28px_rgba(50,16,77,0.07)] dark:shadow-[0_10px_30px_rgba(0,0,0,0.5)] hover:shadow-[0_16px_40px_rgba(108,53,166,0.16)] hover:-translate-y-1 ${isHighlighted
+              ? 'ring-[3px] ring-amber-400 border-amber-400 shadow-[0_0_32px_rgba(251,191,36,0.38)]'
+              : 'border-[#EAE4F2] dark:border-[#242424] hover:border-brand-interactive/35 dark:hover:border-brand-interactive/40'
+            }`
+      }
     >
           {/* 1. INSTAGRAM POST HEADER: Specialist Avatar Ring + Name + Category/Location + Rating */}
-          <div className="flex items-center justify-between gap-2.5 px-3.5 py-3">
+          <div className={`flex items-center justify-between gap-2.5 min-w-0 ${isPostVariant ? 'px-3.5 pb-2.5 pt-0.5 sm:px-3.5 sm:py-3' : 'px-3.5 py-3'}`}>
             <Link
               to={`/${service?.agentSlug || service?.agentId || ''}`}
               className="flex items-center gap-2.5 min-w-0 group/agent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-xl"
@@ -460,13 +474,15 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
           {/* 2. EDGE-TO-EDGE CONTINUOUS FILMSTRIP MEDIA (Exact Instagram 3:4 Portrait) */}
           <div
             ref={mediaContainerRef}
-            className="relative transform-gpu will-change-transform"
+            className="relative w-full overflow-hidden transform-gpu will-change-transform"
           >
             <InstagramMediaCarousel
               slides={mediaSlides}
               activeIndex={currentSlideIdx}
               onIndexChange={setCurrentSlideIdx}
               aspectClass="aspect-[3/4]"
+              frameClassName="rounded-none"
+              showCounterBadge={false}
               isInView={isInView}
               videoControls="none"
               ariaLabel={`View ${service.name}`}
@@ -655,21 +671,21 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
             />
           )}
 
-          {/* 4. CAPTION + CONVERSION BOOKING DOCK */}
-          <div className={`flex flex-col flex-grow px-4 pb-3.5 ${hasMultipleSlides ? 'pt-1.5' : 'pt-3'} gap-3`}>
-            <div className="space-y-1">
+          {/* 4. CAPTION + CONVERSION BOOKING ROW */}
+          <div className={`flex flex-col flex-grow min-w-0 ${isPostVariant ? 'px-3.5 pb-1 sm:px-4 sm:pb-3.5' : 'px-4 pb-3.5'} ${hasMultipleSlides ? 'pt-1.5' : 'pt-3'} gap-3`}>
+            <div className="space-y-1 min-w-0">
               <Link
                 to={`/services/${service.slug || service.id}`}
                 state={buildMorphNavState()}
-                className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
+                className="block min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
               >
-                <h3 className="text-[18px] sm:text-[19.5px] font-serif font-bold leading-snug tracking-tight text-[#1A1A1A] dark:text-white line-clamp-1 group-hover:text-brand-interactive transition-colors">
+                <h3 className="text-[18px] sm:text-[19.5px] font-serif font-bold leading-snug tracking-tight text-[#1A1A1A] dark:text-white line-clamp-1 break-words [overflow-wrap:anywhere] group-hover:text-brand-interactive transition-colors">
                   {service.name}
                 </h3>
               </Link>
 
               {service.description && (
-                <p className="text-[13.5px] sm:text-sm text-[#4A4A5A] dark:text-[#B0B0B0] leading-relaxed">
+                <p className="text-[13.5px] sm:text-sm text-[#4A4A5A] dark:text-[#B0B0B0] leading-relaxed break-words [overflow-wrap:anywhere]">
                   {isExpanded || service.description.length <= 82 ? (
                     <span>{service.description}</span>
                   ) : (
@@ -707,8 +723,14 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
               )}
             </div>
 
-            {/* High-Conversion Booking Dock: Upfront Price/Duration paired directly with dominant Book Now CTA */}
-            <div className="mt-auto p-2.5 pl-3.5 rounded-2xl bg-brand-surface/75 dark:bg-white/[0.04] border border-brand-interactive/12 dark:border-white/[0.07] flex items-center justify-between gap-2.5">
+            {/* Price & Duration paired directly with Google-rounded Book Now button (unboxed on phones, sleek dock inside PC cards) */}
+            <div
+              className={
+                isPostVariant
+                  ? 'mt-auto pt-1 flex items-center justify-between gap-3 sm:p-2.5 sm:pl-3.5 sm:rounded-2xl sm:bg-brand-surface/75 sm:dark:bg-white/[0.04] sm:border sm:border-brand-interactive/12 sm:dark:border-white/[0.07]'
+                  : 'mt-auto p-2.5 pl-3.5 rounded-2xl bg-brand-surface/75 dark:bg-white/[0.04] border border-brand-interactive/12 dark:border-white/[0.07] flex items-center justify-between gap-2.5'
+              }
+            >
               <div className="min-w-0">
                 <div className="text-[18px] sm:text-[20px] font-black tracking-tight text-brand-primary dark:text-white leading-none tabular-nums truncate">
                   ₦{(service?.price ?? 0).toLocaleString()}
@@ -725,7 +747,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
                   e.stopPropagation();
                   handleBookClick();
                 }}
-                className="shrink-0 min-h-[44px] px-4 sm:px-5 py-2.5 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-xl sm:rounded-full font-bold text-[13.5px] sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-[0_6px_18px_rgba(108,53,166,0.34)] hover:shadow-[0_10px_24px_rgba(108,53,166,0.48)] transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive focus-visible:ring-offset-2"
+                className="shrink-0 min-h-[44px] px-5 sm:px-6 py-2.5 bg-brand-interactive hover:bg-[#5B2B8E] text-white rounded-full font-bold text-[13.5px] sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-sm shadow-brand-interactive/25 transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0D0D0D]"
               >
                 <Calendar className="w-4 h-4 shrink-0" />
                 <span>Book Now</span>

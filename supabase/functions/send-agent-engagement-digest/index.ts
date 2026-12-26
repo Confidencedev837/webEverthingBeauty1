@@ -22,9 +22,9 @@ function isVideoUrl(url?: string | null): boolean {
   return /\.(mp4|webm|mov|m4v|ogv)(\?|$)/i.test(url);
 }
 
-function pickVisualThumbnail(svc: { image_url?: string | null; media_urls?: string[] | null }): string | undefined {
-  if (Array.isArray(svc.media_urls)) {
-    const firstImg = svc.media_urls.find((u) => typeof u === "string" && u.startsWith("http") && !isVideoUrl(u));
+function pickVisualThumbnail(svc: { image_url?: string | string[] | null }): string | undefined {
+  if (Array.isArray(svc.image_url)) {
+    const firstImg = svc.image_url.find((u) => typeof u === "string" && u.startsWith("http") && !isVideoUrl(u));
     if (firstImg) return firstImg;
   }
   if (typeof svc.image_url === "string" && svc.image_url.startsWith("http") && !isVideoUrl(svc.image_url)) {
@@ -160,13 +160,18 @@ serve(async (req: Request) => {
       .map(([sid]) => sid);
 
     const topServiceId = rankedServiceIds[0];
-    const [{ data: agentProfile }, { data: serviceRows }] = await Promise.all([
+    const [{ data: agentProfile }, { data: serviceRows, error: serviceRowsErr }] = await Promise.all([
       admin.from("profiles").select("full_name, email, location").eq("id", agentId).maybeSingle(),
       admin
         .from("services")
-        .select("id, name, image_url, media_urls")
+        .select("id, name, image_url")
         .in("id", rankedServiceIds.slice(0, 4)),
     ]);
+
+    if (serviceRowsErr) {
+      console.error("send-agent-engagement-digest services query error:", serviceRowsErr.message);
+      continue;
+    }
 
     const serviceById = new Map((serviceRows || []).map((s) => [s.id, s]));
     const topService = serviceById.get(topServiceId);

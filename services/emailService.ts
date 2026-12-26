@@ -355,7 +355,7 @@ export async function sendCompleteProfileNudgeEmail(params: {
   });
 }
 
-const VIEW_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const VIEW_COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours per visitor/agent so real return visits still alert
 
 export async function notifyProfileViewed(params: {
   agentId: string;
@@ -368,17 +368,16 @@ export async function notifyProfileViewed(params: {
     return;
   }
 
-  // Cooldown prevents spamming a specialist if a visitor refreshes the profile page
+  // Cooldown prevents spamming a Beauty Agent if a visitor refreshes the profile page
   const storageKey = `eb_pv_notified_${params.agentId}`;
   try {
     const lastSent = Number(localStorage.getItem(storageKey) || 0);
     if (Date.now() - lastSent < VIEW_COOLDOWN_MS) return;
-    localStorage.setItem(storageKey, String(Date.now()));
   } catch {
     // Ignore storage errors in private browsing
   }
 
-  await dispatchEmailEdge({
+  const res = await dispatchEmailEdge({
     recipientUserId: params.agentId,
     template: 'SOCIAL_PROFILE_VIEW',
     data: {
@@ -387,6 +386,14 @@ export async function notifyProfileViewed(params: {
       serviceName: params.serviceName,
     },
   });
+
+  if (res.sent) {
+    try {
+      localStorage.setItem(storageKey, String(Date.now()));
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
 }
 
 export async function notifyServiceLiked(params: {
@@ -409,12 +416,11 @@ export async function notifyServiceLiked(params: {
   try {
     const lastSent = Number(localStorage.getItem(storageKey) || 0);
     if (Date.now() - lastSent < VIEW_COOLDOWN_MS) return;
-    localStorage.setItem(storageKey, String(Date.now()));
   } catch {
     // Ignore storage errors in private browsing
   }
 
-  await dispatchEmailEdge({
+  const res = await dispatchEmailEdge({
     recipientUserId: params.agentId,
     template: 'SOCIAL_SERVICE_LIKE',
     data: {
@@ -427,6 +433,14 @@ export async function notifyServiceLiked(params: {
       serviceLocation: params.serviceLocation?.trim() || undefined,
     },
   });
+
+  if (res.sent) {
+    try {
+      localStorage.setItem(storageKey, String(Date.now()));
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
 }
 
 const MILESTONE_THRESHOLDS = new Set([1, 5, 10, 25, 50, 100, 250, 500]);
@@ -442,18 +456,19 @@ export async function notifyServiceMilestone(params: {
   likesCount?: number;
   savesCount?: number;
   viewsCount?: number;
+  viewerLocation?: string;
+  serviceLocation?: string;
 }): Promise<void> {
   if (!MILESTONE_THRESHOLDS.has(params.count)) return;
 
   const storageKey = `eb_sm_${params.serviceId}_${params.metric}_${params.count}`;
   try {
     if (localStorage.getItem(storageKey)) return;
-    localStorage.setItem(storageKey, '1');
   } catch {
     // Ignore storage errors in private browsing
   }
 
-  await dispatchEmailEdge({
+  const res = await dispatchEmailEdge({
     recipientUserId: params.agentId,
     template: 'SOCIAL_SERVICE_MILESTONE',
     data: {
@@ -465,8 +480,18 @@ export async function notifyServiceMilestone(params: {
       likesCount: params.likesCount,
       savesCount: params.savesCount,
       viewsCount: params.viewsCount,
+      viewerLocation: params.viewerLocation?.trim() || undefined,
+      serviceLocation: params.serviceLocation?.trim() || undefined,
     },
   });
+
+  if (res.sent) {
+    try {
+      localStorage.setItem(storageKey, '1');
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
 }
 
 export async function notifyServiceSaved(params: {
@@ -478,6 +503,8 @@ export async function notifyServiceSaved(params: {
   savesCount: number;
   likesCount?: number;
   saverId?: string;
+  saverLocation?: string;
+  serviceLocation?: string;
 }): Promise<void> {
   if (!params.agentId || !params.serviceId) return;
   if (params.saverId && params.saverId === params.agentId) return;
@@ -486,12 +513,11 @@ export async function notifyServiceSaved(params: {
   try {
     const lastSent = Number(localStorage.getItem(storageKey) || 0);
     if (Date.now() - lastSent < VIEW_COOLDOWN_MS) return;
-    localStorage.setItem(storageKey, String(Date.now()));
   } catch {
     // Ignore storage errors in private browsing
   }
 
-  await dispatchEmailEdge({
+  const res = await dispatchEmailEdge({
     recipientUserId: params.agentId,
     template: 'SOCIAL_SERVICE_MILESTONE',
     data: {
@@ -502,8 +528,18 @@ export async function notifyServiceSaved(params: {
       count: Math.max(1, params.savesCount),
       savesCount: Math.max(1, params.savesCount),
       likesCount: params.likesCount,
+      viewerLocation: params.saverLocation?.trim() || undefined,
+      serviceLocation: params.serviceLocation?.trim() || undefined,
     },
   });
+
+  if (res.sent) {
+    try {
+      localStorage.setItem(storageKey, String(Date.now()));
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
 }
 
 export async function sendPromoCampaignEmail(params: {

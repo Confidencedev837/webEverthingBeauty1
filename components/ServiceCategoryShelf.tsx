@@ -113,12 +113,14 @@ export interface ServiceCategoryShelfProps {
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
   categoryCounts?: Partial<Record<CanonicalServiceCategory, number>>;
+  headerLabel?: string;
 }
 
 const ServiceCategoryShelf: React.FC<ServiceCategoryShelfProps> = ({
   selectedCategory,
   onSelectCategory,
   categoryCounts,
+  headerLabel = 'Browse by category',
 }) => {
   const prefersReducedMotion = useReducedMotion() ?? false;
   const hasActiveFilter = selectedCategory !== 'All';
@@ -173,20 +175,26 @@ const ServiceCategoryShelf: React.FC<ServiceCategoryShelfProps> = ({
 
   return (
     <div className="mt-4 sm:mt-5">
-      <div className="flex items-center justify-between gap-3 mb-2.5">
+      <div className="flex items-center justify-between gap-3 mb-3">
         <p className="text-xs sm:text-[13px] font-semibold text-[#5E586B] dark:text-[#A09BAE]">
-          Browse by category
+          {headerLabel}
         </p>
-        {hasActiveFilter && (
-          <button
-            type="button"
-            onClick={() => onSelectCategory('All')}
-            className="inline-flex items-center gap-1 text-xs font-bold text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer py-1 transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>Show All</span>
-          </button>
-        )}
+        <AnimatePresence>
+          {hasActiveFilter && (
+            <motion.button
+              type="button"
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.9, x: 8 }}
+              animate={{ opacity: 1, scale: 1, x: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.9, x: 8 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+              onClick={() => onSelectCategory('All')}
+              className="min-h-[36px] px-4 py-1.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs sm:text-[13px] font-bold shadow-sm shadow-brand-interactive/25 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0D0D0D]"
+            >
+              <X className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Show All Services</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
       </div>
 
       <LayoutGroup id="services-browse-category-shelf">

@@ -6,6 +6,7 @@ import {
   ArrowDown,
   BadgeCheck,
   Check,
+  ChevronDown,
   Clock,
   Lock,
   MapPin,
@@ -20,8 +21,14 @@ import {
   Sun,
 } from 'lucide-react';
 import { ParallaxLayer } from '../components/motion/MotionPrimitives';
+import {
+  calculateDynamicBookingFee,
+  DEFAULT_BOOKING_FEE,
+} from '../services/platformSettingsService';
 
 const INITIAL_AUDIO_VOLUME = 0.15;
+const DEMO_SERVICE_PRICE_NGN = 28000;
+const DEMO_FEE_BREAKDOWN = calculateDynamicBookingFee(DEMO_SERVICE_PRICE_NGN, DEFAULT_BOOKING_FEE);
 
 interface JourneyStep {
   num: string;
@@ -39,7 +46,7 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Discover',
     title: 'Find a look you love, with',
     accentWord: 'real work and upfront prices.',
-    body: 'Browse verified Lagos and Ibadan beauty agents by hair, makeup, wigs, nails, or barbing. Every listing shows real photos and videos of their actual work, how long it takes, and the exact Naira price before you tap a button.',
+    body: 'Browse verified Lagos and Ibadan Beauty Agents by hair, makeup, wigs, nails, or barbing. Every listing shows real photos and videos of their actual work, how long it takes, and the exact Naira price before you tap a button.',
     detail: 'No "DM for price" runaround. What you see is what you book.',
     screenId: 'browse',
   },
@@ -48,34 +55,34 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Schedule',
     title: 'Pick your slot and doorstep',
     accentWord: 'in under a minute.',
-    body: 'Choose your date, pick a safe daylight slot between 8:00 AM and 6:00 PM, and tag where your beauty agent is coming — home, gated estate, or hotel. Everything stays tidy in one place.',
-    detail: 'Your exact street address and phone stay private until your beauty agent accepts.',
+    body: 'Choose your date, pick a safe daylight slot between 8:00 AM and 6:00 PM, and tag your address type — home, gated estate, or hotel. Everything stays tidy in one place.',
+    detail: 'Your exact street address and phone stay private until your Beauty Agent accepts.',
     screenId: 'schedule',
   },
   {
     num: '03',
     phase: 'Escrow',
     title: 'Pay safely — your money stays',
-    accentWord: 'held in third-party escrow.',
-    body: 'When you tap Book and pay via Paystack, your money does not go straight into a stranger’s pocket. It sits safely inside protected third-party escrow so both you and your beauty agent are covered from minute one.',
-    detail: 'If your beauty agent declines or cannot make it, your refund unlocks right away.',
+    accentWord: 'held in protected escrow.',
+    body: 'When you tap Book and pay via Paystack, your money does not go straight into a stranger’s pocket. It sits safely inside protected escrow so both you and your Beauty Agent are covered from minute one.',
+    detail: 'If your Beauty Agent declines or cannot make it, your refund unlocks right away.',
     screenId: 'escrow',
   },
   {
     num: '04',
     phase: 'Confirm & Arrive',
-    title: 'Your beauty agent accepts and',
+    title: 'Your Beauty Agent accepts and',
     accentWord: 'checks in at your door.',
-    body: 'The moment payment clears, your beauty agent receives a clear paid-booking alert showing their fee is held for them. Once they confirm, they head over and tap "I Have Arrived" at your doorstep so we know your visit has started.',
+    body: 'The moment payment clears, your Beauty Agent receives a clear paid-booking alert showing their fee is held for them. Once they confirm, they head over and tap "I Have Arrived" at your doorstep so we know your visit has started.',
     detail: 'No guessing if someone is actually on the way — every milestone is time-stamped.',
     screenId: 'arrival',
   },
   {
     num: '05',
     phase: 'The Session',
-    title: 'Sit back and get glammed',
+    title: 'Sit back and enjoy your visit',
     accentWord: 'with quiet peace of mind.',
-    body: 'Enjoy salon-grade beauty right where you feel most comfortable. In-app chat keeps communication clean, and our discreet 24/7 Safety SOS is always one tap away for both customers and beauty agents.',
+    body: 'Enjoy salon-grade beauty right where you feel most comfortable. In-app chat keeps communication clean, and our discreet Safety SOS is one tap away during every active visit for both customers and Beauty Agents.',
     detail: 'Every live visit is monitored until safely closed.',
     screenId: 'glam',
   },
@@ -84,7 +91,7 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
     phase: 'Complete',
     title: 'Love your look? Share your',
     accentWord: '4-digit completion code.',
-    body: 'Only after your hair, makeup, nails, or cut is finished and you are genuinely happy do you give your beauty agent your 4-digit code. Entering that code closes the session and starts their payout countdown from escrow.',
+    body: 'Only after your hair, makeup, nails, or cut is finished and you are genuinely happy do you give your Beauty Agent your 4-digit code. Entering that code closes the session and starts their payout countdown from escrow.',
     detail: 'Never share your code before your appointment is finished.',
     screenId: 'code',
   },
@@ -94,8 +101,10 @@ const JOURNEY_STEPS: readonly JourneyStep[] = [
  * Sleek realistic iPhone device frame showcasing authentic Everything Beauty UI snapshots.
  */
 const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ screenId }) => {
+  const [feeExpanded, setFeeExpanded] = useState(false);
+
   return (
-    <div className="relative mx-auto w-full max-w-[288px] sm:max-w-[304px] select-none">
+    <div className="relative mx-auto w-full max-w-[278px] sm:max-w-[304px] select-none">
       {/* Soft ambient depth behind phone — understated, never loud */}
       <div
         aria-hidden="true"
@@ -131,7 +140,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
           <div className="px-3.5 pb-4 pt-1 min-h-[372px] flex flex-col justify-between">
             {screenId === 'browse' && (
               <div className="space-y-2.5">
-                {/* Specialist header */}
+                {/* Beauty Agent header */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <img
@@ -155,8 +164,8 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                   </div>
                 </div>
 
-                {/* 3:4 Service Media Snapshot */}
-                <div className="relative rounded-2xl overflow-hidden aspect-[4/4.3] bg-black/5">
+                {/* Tall 3:4 Portrait Service Media Snapshot */}
+                <div className="relative rounded-2xl overflow-hidden aspect-[3/4] bg-black/5">
                   <img
                     src="/images/about-knotless-braids.jpg"
                     alt="Waist-length knotless braids"
@@ -180,7 +189,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                     <span>·</span>
                     <span>Doorstep visit</span>
                   </div>
-                  <div className="w-full py-2.5 rounded-xl bg-brand-interactive text-white text-[11px] font-bold text-center">
+                  <div className="w-full py-2.5 rounded-full bg-brand-interactive text-white text-[11px] font-bold text-center">
                     Book Now
                   </div>
                 </div>
@@ -235,7 +244,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                 {/* Address & tag */}
                 <div className="space-y-1.5 pt-1 border-t border-black/[0.07] dark:border-white/[0.08]">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-[#6C757D] dark:text-[#9A9A9A]">Location type</span>
+                    <span className="text-[#6C757D] dark:text-[#9A9A9A]">Address type</span>
                     <span className="font-semibold text-brand-interactive dark:text-brand-accent">Gated Estate</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] font-medium">
@@ -244,7 +253,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                   </div>
                 </div>
 
-                <div className="w-full py-2.5 rounded-xl bg-brand-interactive text-white text-[11px] font-bold text-center">
+                <div className="w-full py-2.5 rounded-full bg-brand-interactive text-white text-[11px] font-bold text-center">
                   Continue to Payment
                 </div>
               </div>
@@ -254,39 +263,83 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
               <div className="space-y-3.5 pt-1">
                 <div>
                   <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <Lock className="w-3 h-3" /> Third-party escrow hold
+                    <Lock className="w-3 h-3" /> Protected escrow hold
                   </p>
                   <p className="text-sm font-bold leading-snug mt-0.5">Protected checkout</p>
                 </div>
 
-                {/* Price breakdown — clean hairlines */}
+                {/* Dynamic Price Breakdown matching live Booking checkout (tap Service fee to expand) */}
                 <div className="divide-y divide-black/[0.07] dark:divide-white/[0.08] text-[11px]">
                   <div className="py-2 flex items-center justify-between">
                     <span className="text-[#6C757D] dark:text-[#9A9A9A]">Medium Knotless Braids</span>
-                    <span className="font-semibold tabular-nums">₦28,000</span>
+                    <span className="font-semibold tabular-nums">
+                      ₦{DEMO_FEE_BREAKDOWN.servicePriceNgn.toLocaleString()}
+                    </span>
                   </div>
-                  <div className="py-2 flex items-center justify-between">
-                    <span className="text-[#6C757D] dark:text-[#9A9A9A]">Doorstep transit & kit</span>
-                    <span className="font-semibold tabular-nums">₦2,500</span>
+                  <div className="py-2">
+                    <button
+                      type="button"
+                      onClick={() => setFeeExpanded((prev) => !prev)}
+                      aria-expanded={feeExpanded}
+                      className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+                    >
+                      <span className="inline-flex items-center gap-1 text-[#6C757D] dark:text-[#9A9A9A] underline decoration-dotted underline-offset-4 group-hover:text-brand-interactive dark:group-hover:text-brand-accent transition-colors">
+                        <span>Service fee</span>
+                        <ChevronDown
+                          className={`w-3 h-3 transition-transform duration-200 ${feeExpanded ? 'rotate-180' : ''}`}
+                        />
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        ₦{DEMO_FEE_BREAKDOWN.totalFeeNgn.toLocaleString()}
+                      </span>
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {feeExpanded && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="mt-2 pt-2 border-t border-dashed border-black/[0.08] dark:border-white/[0.1] space-y-1 text-[10px] text-[#6C757D] dark:text-[#9A9A9A]">
+                            <div className="flex items-center justify-between">
+                              <span>Travel &amp; arrival</span>
+                              <span className="tabular-nums">₦{DEMO_FEE_BREAKDOWN.travelFeeNgn.toLocaleString()}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Hygiene &amp; kit cover</span>
+                              <span className="tabular-nums">₦{DEMO_FEE_BREAKDOWN.sanitationFeeNgn.toLocaleString()}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Platform &amp; escrow cover</span>
+                              <span className="tabular-nums">₦{DEMO_FEE_BREAKDOWN.serviceFeeNgn.toLocaleString()}</span>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                   <div className="py-2.5 flex items-center justify-between text-xs font-bold">
                     <span>Total protected</span>
-                    <span className="text-brand-interactive dark:text-brand-accent tabular-nums">₦30,500</span>
+                    <span className="text-brand-interactive dark:text-brand-accent tabular-nums">
+                      ₦{DEMO_FEE_BREAKDOWN.grandTotalNgn.toLocaleString()}
+                    </span>
                   </div>
                 </div>
 
                 {/* Escrow reassurance */}
                 <div className="border-l-2 border-emerald-500 pl-2.5 py-0.5 space-y-1">
                   <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                    Held safely by Paystack Escrow
+                    Held safely via Paystack Escrow
                   </p>
                   <p className="text-[10px] text-[#6C757D] dark:text-[#A0A0A0] leading-relaxed">
-                    Your beauty agent never gets paid upfront. Funds release only when you share your 4-digit completion code.
+                    Your Beauty Agent is not paid upfront. Funds release only when you share your 4-digit completion code.
                   </p>
                 </div>
 
-                <div className="w-full py-2.5 rounded-xl bg-brand-interactive text-white text-[11px] font-bold text-center">
-                  Pay ₦30,500 Safely
+                <div className="w-full py-2.5 rounded-full bg-brand-interactive text-white text-[11px] font-bold text-center">
+                  Pay ₦{DEMO_FEE_BREAKDOWN.grandTotalNgn.toLocaleString()} Safely
                 </div>
               </div>
             )}
@@ -353,7 +406,7 @@ const IPhoneShowcaseFrame: React.FC<{ screenId: JourneyStep['screenId'] }> = ({ 
                   </span>
                 </div>
 
-                <div className="relative rounded-2xl overflow-hidden aspect-[4/4.2] bg-black/5">
+                <div className="relative rounded-2xl overflow-hidden aspect-[3/4] bg-black/5">
                   <img
                     src="/images/about-hero-glam.jpg"
                     alt="Soft glam finish"
@@ -569,37 +622,25 @@ const HowItWorks: React.FC = () => {
         playsInline
       />
 
-      {/* Discreet Floating Audio Control (Bottom-Left so it never collides with ScrollToTop on right) */}
-      <div className="fixed bottom-6 left-4 sm:left-6 z-40 flex items-center gap-2.5">
+      {/* Discreet Floating Audio Control (Bottom-Left ABOVE mobile navbar, unified pill) */}
+      <div className="fixed bottom-24 left-4 sm:bottom-8 sm:left-6 z-40">
         <motion.button
           type="button"
           onClick={toggleAudio}
           whileTap={prefersReduced ? undefined : { scale: 0.94 }}
           aria-label={isPlaying ? 'Mute ambient audio' : 'Play ambient audio'}
           title={isPlaying ? 'Mute background audio' : 'Play background audio'}
-          className="w-11 h-11 rounded-full bg-white/90 dark:bg-[#19191D]/90 backdrop-blur-md border border-black/10 dark:border-white/15 shadow-lg flex items-center justify-center text-[#1A1A1A] dark:text-white hover:border-brand-interactive transition-colors cursor-pointer"
+          className="min-h-[44px] px-3.5 rounded-full bg-white/95 dark:bg-[#18171F]/95 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_8px_24px_rgba(25,18,38,0.14)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.5)] inline-flex items-center gap-2 text-[#191521] dark:text-white hover:border-brand-interactive transition-colors cursor-pointer"
         >
           {isPlaying ? (
-            <Volume2 className="w-4 h-4 text-brand-interactive dark:text-brand-accent" />
+            <Volume2 className="w-4 h-4 text-brand-interactive dark:text-brand-accent shrink-0" />
           ) : (
-            <VolumeX className="w-4 h-4 text-[#6C757D] dark:text-[#9A9A9A]" />
+            <VolumeX className="w-4 h-4 text-[#6C6578] dark:text-[#9A95A6] shrink-0" />
           )}
+          <span className="text-xs font-semibold whitespace-nowrap">
+            {isPlaying ? 'Sound On' : audioBlocked ? 'Play Audio' : 'Sound Off'}
+          </span>
         </motion.button>
-
-        <AnimatePresence>
-          {(isPlaying || audioBlocked) && (
-            <motion.button
-              type="button"
-              onClick={toggleAudio}
-              initial={{ opacity: 0, x: -6 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -6 }}
-              className="text-xs font-medium text-[#5E566B] dark:text-[#B0AABF] hover:text-[#1A1A1A] dark:hover:text-white transition-colors cursor-pointer bg-white/80 dark:bg-[#141418]/80 backdrop-blur-md px-2.5 py-1 rounded-lg"
-            >
-              {isPlaying ? 'Ambient audio · 15%' : 'Tap to listen'}
-            </motion.button>
-          )}
-        </AnimatePresence>
       </div>
 
       {/* 1. OPENING HERO */}
@@ -748,7 +789,7 @@ const HowItWorks: React.FC = () => {
               return (
                 <div
                   key={step.num}
-                  className="relative pl-12 lg:pl-0 lg:grid lg:grid-cols-2 lg:gap-20 items-center"
+                  className="relative pl-10 sm:pl-12 lg:pl-0 lg:grid lg:grid-cols-2 lg:gap-20 items-center"
                 >
                   {/* Milestone Node on the Spine */}
                   <motion.div
@@ -805,13 +846,13 @@ const HowItWorks: React.FC = () => {
                     </p>
                   </motion.div>
 
-                  {/* iPhone Mockup Column with subtle depth parallax */}
+                  {/* iPhone Mockup Column — centered cleanly on 360px phones */}
                   <motion.div
                     initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 28, scale: 0.96 }}
                     whileInView={{ opacity: 1, y: 0, scale: 1 }}
                     viewport={{ once: true, amount: 0.25 }}
                     transition={{ type: 'spring', stiffness: 220, damping: 26 }}
-                    className={isReversedOnDesktop ? 'lg:order-1 lg:pr-6' : 'lg:order-2 lg:pl-6'}
+                    className={`-ml-10 sm:-ml-12 lg:ml-0 ${isReversedOnDesktop ? 'lg:order-1 lg:pr-6' : 'lg:order-2 lg:pl-6'}`}
                   >
                     <ParallaxLayer distance={14}>
                       <IPhoneShowcaseFrame screenId={step.screenId} />
@@ -868,13 +909,13 @@ const HowItWorks: React.FC = () => {
           </span>
         </h2>
         <p className="text-sm sm:text-base text-[#5E566B] dark:text-[#A8A3B5] max-w-xl mx-auto mb-9 leading-relaxed">
-          Explore verified stylists, makeup artists, nail techs, and barbers across Lagos and Ibadan.
+          Explore verified Beauty Agents for hair, makeup, nails, wigs, and barbing across Lagos and Ibadan.
         </p>
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5">
           <Link
             to="/services?all=true"
-            className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-brand-interactive text-white font-bold text-base shadow-lg shadow-brand-interactive/25 hover:bg-brand-interactive/90 active:scale-95 transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[52px] px-8 py-3.5 rounded-full bg-brand-interactive text-white font-bold text-sm sm:text-base shadow-[0_12px_28px_-8px_rgba(108,53,166,0.45)] hover:bg-[#5B2B8E] active:scale-95 transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap"
           >
             <span>Book a Beauty Agent</span>
             <ArrowRight className="w-4 h-4" />
@@ -882,7 +923,7 @@ const HowItWorks: React.FC = () => {
 
           <Link
             to="/agents"
-            className="w-full sm:w-auto px-7 py-4 rounded-2xl border border-black/12 dark:border-white/15 text-[#1A1A1A] dark:text-white font-bold text-base hover:border-brand-interactive active:scale-95 transition-all inline-flex items-center justify-center whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[52px] px-7 py-3.5 rounded-full border border-black/12 dark:border-white/15 text-[#191521] dark:text-white font-bold text-sm sm:text-base hover:border-brand-interactive active:scale-95 transition-all inline-flex items-center justify-center whitespace-nowrap"
           >
             Meet Verified Beauty Agents
           </Link>

@@ -210,10 +210,10 @@ const AgentHome: React.FC = () => {
         prev.map((b) =>
           b.id === bookingId
             ? {
-                ...b,
-                status: newStatus,
-                paymentStatus: wasPaidDecline ? 'refund_pending' : b.paymentStatus,
-              }
+              ...b,
+              status: newStatus,
+              paymentStatus: wasPaidDecline ? 'refund_pending' : b.paymentStatus,
+            }
             : b
         )
       );
@@ -238,7 +238,7 @@ const AgentHome: React.FC = () => {
           date: targetBooking.date,
           time: targetBooking.time,
           address: targetBooking.address,
-        }).catch(() => {});
+        }).catch(() => { });
 
         void sendBookingStatusEmail({
           bookingId: targetBooking.id,
@@ -269,7 +269,7 @@ const AgentHome: React.FC = () => {
     const avgRating =
       ratedServices.length > 0
         ? ratedServices.reduce((acc, s) => acc + Number(s.rating || 0), 0) /
-          ratedServices.length
+        ratedServices.length
         : null;
 
     return {
@@ -282,10 +282,29 @@ const AgentHome: React.FC = () => {
 
   const upcomingBookings = useMemo(
     () =>
-      bookings.filter(
-        (b) =>
-          b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED
-      ),
+      bookings
+        .filter(
+          (b) =>
+            b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED
+        )
+        .sort((a, b) => {
+          const rankOf = (item: Booking): number => {
+            if (item.status === BookingStatus.PENDING && item.paymentStatus === 'paid') return 0;
+            if (item.status === BookingStatus.CONFIRMED) return 1;
+            return 2;
+          };
+          const ra = rankOf(a);
+          const rb = rankOf(b);
+          if (ra !== rb) return ra - rb;
+          if (ra === 1) {
+            const da = a.date ? Date.parse(a.date) : Number.MAX_SAFE_INTEGER;
+            const db = b.date ? Date.parse(b.date) : Number.MAX_SAFE_INTEGER;
+            if (Number.isFinite(da) && Number.isFinite(db) && da !== db) return da - db;
+          }
+          const ca = a.createdAt ? Date.parse(a.createdAt) : 0;
+          const cb = b.createdAt ? Date.parse(b.createdAt) : 0;
+          return (Number.isFinite(cb) ? cb : 0) - (Number.isFinite(ca) ? ca : 0);
+        }),
     [bookings]
   );
 
@@ -483,11 +502,10 @@ const AgentHome: React.FC = () => {
                       whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
                       transition={SPRING_PRESS}
                       onClick={() => switchSegment(seg.id)}
-                      className={`relative min-h-[42px] px-4 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-                        active
+                      className={`relative min-h-[42px] px-4 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${active
                           ? 'text-white'
                           : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-[#191521] dark:hover:text-white'
-                      }`}
+                        }`}
                     >
                       {active && (
                         <motion.span
@@ -592,13 +610,12 @@ const AgentHome: React.FC = () => {
                                       ₦{getAgentEarningsNgn(booking).toLocaleString()}
                                     </div>
                                     <span
-                                      className={`text-[11px] font-semibold ${
-                                        isConfirmed
+                                      className={`text-[11px] font-semibold ${isConfirmed
                                           ? 'text-emerald-600 dark:text-emerald-400'
                                           : booking.paymentStatus === 'paid'
                                             ? 'text-emerald-600 dark:text-emerald-400'
                                             : 'text-amber-600 dark:text-amber-400'
-                                      }`}
+                                        }`}
                                     >
                                       {isConfirmed
                                         ? 'Confirmed'

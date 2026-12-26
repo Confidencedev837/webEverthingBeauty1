@@ -1,8 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
-import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
+import { motion, LayoutGroup, useReducedMotion } from 'framer-motion';
 import { MOTION_SPRINGS } from '../components/motion/MotionPrimitives';
-import { Search, SlidersHorizontal, MapPin, LocateFixed, ChevronLeft, ChevronRight, ArrowUp, RefreshCw, AlertCircle, X, Compass, Tag, Heart, Bookmark, Loader2 } from 'lucide-react';
+import { Search, MapPin, LocateFixed, X, Compass, Heart, Bookmark, Loader2, ArrowUp, RefreshCw } from 'lucide-react';
 import { Service, Agent, UserRole } from '../types';
 import { getServices, getAgents, getFavoriteServiceIds, getLikedServiceIds, getCached } from '../services/supabaseService';
 import { searchServicesIntelligently, AiNormalizedQuery } from '../services/intelligentSearch';
@@ -37,11 +37,13 @@ import {
 const Services: React.FC = () => {
   const { user, currentUser, role } = useAuth();
   const { showSnackbar } = useSnackbar();
+  const prefersReducedMotion = useReducedMotion() ?? false;
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
   const [searchParams] = useSearchParams();
   const isViewAllExplicit = searchParams.get('all') === 'true' || searchParams.get('view') === 'all';
+  const urlCategoryParam = searchParams.get('category');
 
   const savedFilters = useMemo(() => getServicesFilterState(), []);
   const initialCachedServices = useMemo(() => getCached<Service[]>('services:all'), []);
@@ -51,24 +53,43 @@ const Services: React.FC = () => {
   const [agents, setAgents] = useState<Agent[]>(() => initialCachedAgents || []);
   const [loading, setLoading] = useState<boolean>(() => !initialCachedServices);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState(savedFilters?.search || '');
-  const [selectedCategory, setSelectedCategory] = useState(savedFilters?.category || 'All');
+  const [search, setSearch] = useState(urlCategoryParam ? '' : (savedFilters?.search || ''));
+  const [selectedCategory, setSelectedCategory] = useState(() => {
+    if (urlCategoryParam) {
+      return canonicalizeCategory(urlCategoryParam) || 'All';
+    }
+    return savedFilters?.category || 'All';
+  });
   const [specialFilter, setSpecialFilter] = useState<'all' | 'favorites' | 'liked'>('all');
   const [userFavIds, setUserFavIds] = useState<string[]>([]);
   const [userLikedIds, setUserLikedIds] = useState<string[]>([]);
-  const [priceRange, setPriceRange] = useState(500000);
+  const [priceRange] = useState(500000);
   const [sortBy, setSortBy] = useState(savedFilters?.sortBy || 'relevance');
   const [nearMeActive, setNearMeActive] = useState(false);
   const [nearMeRadiusKm, setNearMeRadiusKm] = useState<number>(NEAR_ME_DEFAULT_KM);
   const [locatingNearMe, setLocatingNearMe] = useState(false);
   const [userCoords, setUserCoords] = useState<Coordinates | null>(null);
-  const [currentPage, setCurrentPage] = useState(savedFilters?.page || 1);
-  const ITEMS_PER_PAGE = 12;
+  const BATCH_SIZE = 9;
+  const [visibleCount, setVisibleCount] = useState<number>(BATCH_SIZE);
+  const [discoveryVisibleCount, setDiscoveryVisibleCount] = useState<number>(0);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+
+  // Sync URL ?category=... when navigated from CustomerHome or deep link
+  useEffect(() => {
+    if (!urlCategoryParam) return;
+    const canon = canonicalizeCategory(urlCategoryParam) || 'All';
+    setSelectedCategory(canon);
+    setSpecialFilter('all');
+    setSearch('');
+    setVisibleCount(BATCH_SIZE);
+    setDiscoveryVisibleCount(0);
+  }, [urlCategoryParam]);
 
   const handleToggleNearMe = async () => {
     if (nearMeActive) {
       setNearMeActive(false);
-      setCurrentPage(1);
+      setVisibleCount(BATCH_SIZE);
+      setDiscoveryVisibleCount(0);
       return;
     }
     setLocatingNearMe(true);
@@ -76,14 +97,16 @@ const Services: React.FC = () => {
       const coords = await requestOptInUserCoordinates();
       setUserCoords(coords);
       setNearMeActive(true);
-      setCurrentPage(1);
+      setVisibleCount(BATCH_SIZE);
+      setDiscoveryVisibleCount(0);
       showSnackbar(`Showing services nearest to you (within ${nearMeRadiusKm} km).`, 'success');
     } catch (err) {
       const fallbackCoords = resolveAreaCoordinates(currentUser?.address);
       if (fallbackCoords) {
         setUserCoords(fallbackCoords);
         setNearMeActive(true);
-        setCurrentPage(1);
+        setVisibleCount(BATCH_SIZE);
+        setDiscoveryVisibleCount(0);
         showSnackbar(
           `Showing services closest to your saved area (within ${nearMeRadiusKm} km).`,
           'info'
@@ -134,9 +157,15 @@ const Services: React.FC = () => {
       category: selectedCategory,
       sortBy,
       priceRange: String(priceRange),
-      page: currentPage
+      page: 1
     });
-  }, [search, selectedCategory, sortBy, priceRange, currentPage]);
+  }, [search, selectedCategory, sortBy, priceRange]);
+
+  // Reset progressive infinite-scroll window whenever active filters change
+  useEffect(() => {
+    setVisibleCount(BATCH_SIZE);
+    setDiscoveryVisibleCount(0);
+  }, [search, selectedCategory, specialFilter, sortBy, nearMeActive, nearMeRadiusKm]);
 
   // Parse target highlighted service from URL query param (?highlight=id or ?new=id) or hash (#service-id)
   useEffect(() => {
@@ -149,7 +178,8 @@ const Services: React.FC = () => {
       setHighlightedId(targetId);
       setSelectedCategory('All');
       setSearch('');
-      setCurrentPage(1);
+      setVisibleCount(BATCH_SIZE);
+      setDiscoveryVisibleCount(0);
 
       // Keep the newly posted highlight visible long enough to admire (like LinkedIn)
       const timer = setTimeout(() => {
@@ -356,11 +386,8 @@ const Services: React.FC = () => {
     if (!highlightedId || sortedServices.length === 0) return;
 
     const targetIdx = sortedServices.findIndex((s) => s.id === highlightedId);
-    if (targetIdx >= 0) {
-      const targetPage = Math.floor(targetIdx / ITEMS_PER_PAGE) + 1;
-      if (currentPage !== targetPage) {
-        setCurrentPage(targetPage);
-      }
+    if (targetIdx >= visibleCount) {
+      setVisibleCount(targetIdx + BATCH_SIZE);
     }
 
     const scrollTimer = setTimeout(() => {
@@ -371,9 +398,9 @@ const Services: React.FC = () => {
     }, 450);
 
     return () => clearTimeout(scrollTimer);
-  }, [highlightedId, sortedServices, currentPage]);
+  }, [highlightedId, sortedServices, visibleCount]);
 
-  // Smoothly scroll to the beginning of the services grid when arriving from the "Book Now" FAB
+  // Smoothly scroll to the beginning of the services stream when arriving from the "Book Now" FAB
   useEffect(() => {
     if (searchParams.get('scroll') !== 'catalog' || loading) return;
     const timer = setTimeout(() => {
@@ -386,40 +413,84 @@ const Services: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchParams, loading]);
 
-  const paginatedServices = useMemo(() => {
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-    return sortedServices.slice(startIndex, startIndex + ITEMS_PER_PAGE);
-  }, [sortedServices, currentPage]);
+  const visibleServices = useMemo(() => {
+    return sortedServices.slice(0, visibleCount);
+  }, [sortedServices, visibleCount]);
 
-  const totalPages = Math.ceil(sortedServices.length / ITEMS_PER_PAGE) || 1;
+  // Continuous discovery feed: once filtered/searched matches finish, keep the stream alive with other verified looks
+  const discoveryContinuationPool = useMemo(() => {
+    const isNarrowed =
+      selectedCategory !== 'All' || isSearchActive || specialFilter !== 'all' || nearMeActive;
+    if (!isNarrowed || sortedServices.length === 0) return [] as Service[];
+    const shownIds = new Set(sortedServices.map((s) => s.id));
+    return (services || []).filter((s) => s && !shownIds.has(s.id));
+  }, [services, sortedServices, selectedCategory, isSearchActive, specialFilter, nearMeActive]);
+
+  const visibleDiscoveryServices = useMemo(() => {
+    if (visibleCount < sortedServices.length) return [] as Service[];
+    return discoveryContinuationPool.slice(0, discoveryVisibleCount);
+  }, [visibleCount, sortedServices.length, discoveryContinuationPool, discoveryVisibleCount]);
+
+  const hasMorePrimary = visibleCount < sortedServices.length;
+  const hasMoreDiscovery =
+    !hasMorePrimary && discoveryVisibleCount < discoveryContinuationPool.length;
+  const hasMoreToLoad = hasMorePrimary || hasMoreDiscovery;
+
+  // Seamless IntersectionObserver infinite scroll: loads the next services automatically as the user scrolls
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || loading || !hasMoreToLoad) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (hasMorePrimary) {
+          setVisibleCount((prev) => Math.min(prev + BATCH_SIZE, sortedServices.length));
+        } else if (hasMoreDiscovery) {
+          setDiscoveryVisibleCount((prev) =>
+            Math.min(prev + BATCH_SIZE, discoveryContinuationPool.length)
+          );
+        }
+      },
+      { rootMargin: '550px 0px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    loading,
+    hasMoreToLoad,
+    hasMorePrimary,
+    hasMoreDiscovery,
+    sortedServices.length,
+    discoveryContinuationPool.length,
+  ]);
 
   return (
-    <div className="pt-20 sm:pt-24 md:pt-32 pb-12 sm:pb-16 md:pb-24 min-h-screen bg-brand-surface dark:bg-[#0D0D0D]">
+    <div className="pt-20 sm:pt-24 md:pt-28 pb-28 sm:pb-24 min-h-screen overflow-x-clip bg-brand-surface dark:bg-[#0D0D0D]">
       <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 lg:px-8">
-        <header className="mb-6 sm:mb-8 md:mb-12">
+        <header className="mb-5 sm:mb-7 md:mb-10">
           <motion.h1
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -14 }}
             animate={{ opacity: 1, y: 0 }}
-            className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-serif font-bold mb-3 sm:mb-4 text-[#1A1A1A] dark:text-white"
+            className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-serif font-bold mb-2 sm:mb-3 text-[#1A1A1A] dark:text-white"
           >
             Verified Beauty Services
           </motion.h1>
           <motion.p
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
+            transition={{ delay: 0.08 }}
             className="text-sm sm:text-base text-[#6C757D] dark:text-[#B0B0B0] max-w-2xl"
           >
-            Connected directly to elite beauty agents across Nigeria. Live availability and upfront pricing.
+            Scroll real looks from verified Beauty Agents across Lagos and Ibadan. Upfront pricing, doorstep service.
           </motion.p>
         </header>
 
         {/* Filters & Search */}
-        <section className="mb-6 sm:mb-8 md:mb-12 bg-brand-surface dark:bg-[#0D0D0D] pb-4">
+        <section className="mb-5 sm:mb-8 bg-brand-surface dark:bg-[#0D0D0D] pb-3">
           {/* Centered Intelligent Search Bar with live autocomplete & instant preview */}
-          {/* z-40 keeps the whole search block (and its autocomplete dropdown) above the filters and cards below */}
-          <div className="relative isolate z-40 mb-6 sm:mb-8 px-3 sm:px-4">
-            {/* Soft brand-colored shapes behind the glass so the refraction has something to bend */}
+          <div className="relative isolate z-40 mb-5 sm:mb-7 px-1 sm:px-4">
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
               <span className="absolute -top-6 left-[10%] w-40 h-40 rounded-full bg-brand-interactive/25 blur-2xl" />
               <span className="absolute -bottom-8 right-[8%] w-44 h-44 rounded-full bg-[#F43F5E]/20 blur-2xl" />
@@ -430,7 +501,6 @@ const Services: React.FC = () => {
               value={search}
               onChange={(val) => {
                 setSearch(val);
-                setCurrentPage(1);
               }}
               services={services}
               agents={agents}
@@ -445,7 +515,7 @@ const Services: React.FC = () => {
             <motion.div
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
-              className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 max-w-2xl mx-auto mb-2"
+              className="flex flex-wrap items-center justify-between gap-2 px-1 sm:px-4 max-w-2xl mx-auto mb-2"
             >
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#6C757D] dark:text-[#A0A0A0]">
                 {isRefiningSearch ? (
@@ -482,7 +552,7 @@ const Services: React.FC = () => {
                   setSearch('');
                   setAiNormState(null);
                 }}
-                className="text-xs font-semibold text-brand-interactive dark:text-brand-accent hover:underline flex items-center gap-1 cursor-pointer py-1 transition-colors shrink-0"
+                className="min-h-[34px] px-3.5 py-1 rounded-full bg-brand-interactive/10 dark:bg-brand-interactive/20 text-xs font-bold text-brand-interactive dark:text-brand-accent hover:bg-brand-interactive hover:text-white inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 active:scale-95"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Clear Search</span>
@@ -495,79 +565,70 @@ const Services: React.FC = () => {
               transition={{ duration: 0.2 }}
             >
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
-                {/* Special Filter Tabs: All / Favorites / Liked - No bounding box, bouncy sliding pill */}
-                <div className="flex items-center gap-1 sm:gap-2 w-fit">
-                  <button
-                    onClick={() => { setSpecialFilter('all'); setCurrentPage(1); }}
-                    className={`relative px-3.5 sm:px-4 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-colors cursor-pointer select-none active:scale-95 ${specialFilter === 'all'
-                      ? 'text-white'
-                      : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-[#1A1A1A] dark:hover:text-white'
-                      }`}
+                {/* Unboxed Animated-Underline Tabs: All Services / Favorites / Liked (Zero Cramped Pills) */}
+                <LayoutGroup id="services-special-tabs">
+                  <div
+                    role="tablist"
+                    aria-label="Filter services view"
+                    className="flex items-center gap-6 border-b border-black/[0.08] dark:border-white/[0.09] w-full sm:w-auto overflow-x-auto no-scrollbar"
                   >
-                    {specialFilter === 'all' && (
-                      <motion.div
-                        layoutId="specialFilterPill"
-                        className="absolute inset-0 bg-brand-interactive rounded-xl sm:rounded-2xl shadow-md shadow-brand-interactive/30"
-                        transition={{
-                          type: "spring",
-                          stiffness: 450,
-                          damping: 26,
-                          mass: 0.8
-                        }}
-                      />
-                    )}
-                    <span className="relative z-10 font-black">All Services</span>
-                  </button>
-
-                  <button
-                    onClick={() => { setSpecialFilter('favorites'); setCurrentPage(1); }}
-                    className={`relative px-3.5 sm:px-4 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-colors flex items-center space-x-1.5 cursor-pointer select-none active:scale-95 ${specialFilter === 'favorites'
-                      ? 'text-white'
-                      : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-amber-500'
-                      }`}
-                  >
-                    {specialFilter === 'favorites' && (
-                      <motion.div
-                        layoutId="specialFilterPill"
-                        className="absolute inset-0 bg-amber-500 rounded-xl sm:rounded-2xl shadow-md shadow-amber-500/30"
-                        transition={{
-                          type: "spring",
-                          stiffness: 450,
-                          damping: 26,
-                          mass: 0.8
-                        }}
-                      />
-                    )}
-                    <Bookmark className={`w-3.5 h-3.5 relative z-10 ${specialFilter === 'favorites' ? 'fill-current' : ''}`} />
-                    <span className="relative z-10 font-black">Favorites ({userFavIds.length})</span>
-                  </button>
-
-                  <button
-                    onClick={() => { setSpecialFilter('liked'); setCurrentPage(1); }}
-                    className={`relative px-3.5 sm:px-4 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold transition-colors flex items-center space-x-1.5 cursor-pointer select-none active:scale-95 ${specialFilter === 'liked'
-                      ? 'text-white'
-                      : 'text-[#6C757D] dark:text-[#A0A0A0] hover:text-rose-500'
-                      }`}
-                  >
-                    {specialFilter === 'liked' && (
-                      <motion.div
-                        layoutId="specialFilterPill"
-                        className="absolute inset-0 bg-rose-500 rounded-xl sm:rounded-2xl shadow-md shadow-rose-500/30"
-                        transition={{
-                          type: "spring",
-                          stiffness: 450,
-                          damping: 26,
-                          mass: 0.8
-                        }}
-                      />
-                    )}
-                    <Heart className={`w-3.5 h-3.5 relative z-10 ${specialFilter === 'liked' ? 'fill-current' : ''}`} />
-                    <span className="relative z-10 font-black">Liked ({userLikedIds.length})</span>
-                  </button>
-                </div>
+                    {(
+                      [
+                        { id: 'all', label: 'All Services', count: null, icon: null },
+                        { id: 'favorites', label: 'Saved', count: userFavIds.length, icon: Bookmark },
+                        { id: 'liked', label: 'Liked', count: userLikedIds.length, icon: Heart },
+                      ] as const
+                    ).map((tab) => {
+                      const active = specialFilter === tab.id;
+                      const Icon = tab.icon;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setSpecialFilter(tab.id)}
+                          className={`relative pb-3 text-[13.5px] sm:text-sm whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${active
+                            ? 'font-bold text-[#111111] dark:text-white'
+                            : 'font-medium text-[#6C6578] dark:text-[#9A95A6] hover:text-[#111111] dark:hover:text-white'
+                            }`}
+                        >
+                          {Icon && (
+                            <Icon
+                              className={`w-3.5 h-3.5 ${active && tab.id === 'liked'
+                                ? 'text-rose-500 fill-rose-500'
+                                : active && tab.id === 'favorites'
+                                  ? 'text-amber-500 fill-amber-500'
+                                  : ''
+                                }`}
+                            />
+                          )}
+                          <span>{tab.label}</span>
+                          {tab.count !== null && (
+                            <span className="text-[11.5px] font-semibold tabular-nums opacity-70">
+                              {tab.count}
+                            </span>
+                          )}
+                          {active && (
+                            <motion.span
+                              layoutId="services-special-tab-underline"
+                              transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 460, damping: 32 }}
+                              className={`absolute inset-x-0 bottom-0 h-[2px] rounded-full ${tab.id === 'liked'
+                                ? 'bg-rose-500'
+                                : tab.id === 'favorites'
+                                  ? 'bg-amber-500'
+                                  : 'bg-brand-interactive dark:bg-brand-accent'
+                                }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </LayoutGroup>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {/* Prominent Opt-In Near Me Filter (10–40 km adjustable radius, customer/guest only) */}
+                  {/* Prominent Opt-In Near Me Filter (Google-rounded) */}
                   {role !== UserRole.AGENT && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -575,8 +636,8 @@ const Services: React.FC = () => {
                         onClick={() => void handleToggleNearMe()}
                         disabled={locatingNearMe}
                         className={`min-h-[44px] px-5 py-2 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-95 cursor-pointer border shadow-sm ${nearMeActive
-                          ? 'bg-brand-interactive text-white border-brand-interactive shadow-[0_8px_20px_rgba(108,53,166,0.32)]'
-                          : 'bg-brand-interactive/[0.08] dark:bg-[#1E1A28] text-brand-primary dark:text-white border-brand-interactive/30 hover:border-brand-interactive hover:bg-brand-interactive/15'
+                          ? 'bg-brand-interactive text-white border-brand-interactive shadow-sm shadow-brand-interactive/25'
+                          : 'bg-white dark:bg-[#1A1A1A] text-brand-primary dark:text-white border-brand-interactive/25 hover:border-brand-interactive'
                           }`}
                       >
                         <LocateFixed className={`w-4 h-4 text-brand-interactive ${nearMeActive ? '!text-white' : ''} ${locatingNearMe ? 'animate-spin' : ''}`} />
@@ -600,10 +661,7 @@ const Services: React.FC = () => {
                             <button
                               key={km}
                               type="button"
-                              onClick={() => {
-                                setNearMeRadiusKm(km);
-                                setCurrentPage(1);
-                              }}
+                              onClick={() => setNearMeRadiusKm(km)}
                               className={`min-h-[34px] px-3 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${nearMeRadiusKm === km
                                 ? 'bg-brand-interactive text-white'
                                 : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive'
@@ -651,185 +709,257 @@ const Services: React.FC = () => {
                 </div>
               </div>
 
-              {/* Visual Studio-Cutout Category Cards right below location & sort filters */}
+              {/* Visual Studio-Cutout Category Cards with prominent Show All Services control */}
               <ServiceCategoryShelf
                 selectedCategory={selectedCategory}
                 categoryCounts={categoryCounts}
                 onSelectCategory={(cat) => {
                   setSelectedCategory(cat);
-                  setCurrentPage(1);
                 }}
               />
             </motion.div>
           )}
         </section>
 
-        {/* Intelligent Zero-Dead-End Fallback Banner */}
+        {/* Intelligent Zero-Dead-End Fallback Note (Unboxed hairline) */}
         {isSearchActive && intelligentResult.isFallback && (
           <motion.div
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            className="mb-8 p-5 sm:p-6 rounded-2xl bg-white dark:bg-[#161616] border border-brand-interactive/30 shadow-[0_4px_20px_rgba(108,53,166,0.1)] max-w-3xl mx-auto"
+            className="mb-7 border-l-2 border-brand-interactive/60 pl-4 py-1 max-w-3xl space-y-2.5"
           >
-            <div className="flex items-start space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-brand-interactive/10 text-brand-interactive flex items-center justify-center shrink-0">
-                <Compass className="w-5 h-5 text-brand-interactive" />
-              </div>
+            <div className="flex items-start gap-2.5">
+              <Compass className="w-4 h-4 text-brand-interactive dark:text-brand-accent shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm sm:text-base font-black text-[#1A1A1A] dark:text-white">
-                  No exact match for "{search}"
+                <h4 className="text-sm sm:text-base font-bold text-[#1A1A1A] dark:text-white">
+                  No exact match for &ldquo;{search}&rdquo;
                 </h4>
-                <p className="text-xs sm:text-sm text-[#6C757D] dark:text-[#A0A0A0] mt-0.5">
+                <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
                   {intelligentResult.message}
                 </p>
               </div>
             </div>
 
             {intelligentResult.suggestedQueries.length > 0 && (
-              <div>
-                <span className="text-xs font-bold text-[#6C757D] dark:text-[#9892A8] block mb-2">
-                  Did you mean:
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <span className="text-xs font-semibold text-[#6C6578] dark:text-[#9A95A6]">
+                  Try instead:
                 </span>
-                <div className="flex flex-wrap gap-2">
-                  {intelligentResult.suggestedQueries.map((query) => (
-                    <button
-                      key={query}
-                      onClick={() => {
-                        setSearch(query);
-                        setCurrentPage(1);
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-brand-surface dark:bg-[#202020] text-[#1A1A1A] dark:text-white border border-[#E2E8F0] dark:border-[#333] hover:border-brand-interactive hover:text-brand-interactive transition-all shadow-sm active:scale-95 cursor-pointer flex items-center space-x-1.5"
-                    >
-                      <Tag className="w-3 h-3 text-brand-interactive" />
-                      <span>{query}</span>
-                    </button>
-                  ))}
-                </div>
+                {intelligentResult.suggestedQueries.map((query) => (
+                  <button
+                    key={query}
+                    type="button"
+                    onClick={() => setSearch(query)}
+                    className="min-h-[34px] px-3.5 py-1 rounded-full text-xs font-bold bg-white dark:bg-[#1A1A1A] text-[#1A1A1A] dark:text-white border border-black/10 dark:border-white/15 hover:border-brand-interactive hover:text-brand-interactive transition-all active:scale-95 cursor-pointer"
+                  >
+                    {query}
+                  </button>
+                ))}
               </div>
             )}
           </motion.div>
         )}
 
-        {/* Results */}
+        {/* Seamless Instagram-Style Continuous Services Stream */}
         <div id="services-catalog-start">
           {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-12">
+            <div className="-mx-3 sm:mx-0 flex flex-col divide-y divide-black/[0.06] dark:divide-white/[0.08] sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:divide-y-0 sm:gap-x-7 sm:gap-y-10">
               {[1, 2, 3, 4, 5, 6].map((i) => (
-                <div key={i} className="h-80 bg-brand-background dark:bg-[#1A1A1A] rounded-3xl animate-pulse border border-[#E9ECEF] dark:border-[#2D2D2D] p-6 flex flex-col justify-between">
-                  <div className="w-full h-44 bg-gray-200 dark:bg-white/5 rounded-2xl mb-4" />
-                  <div className="space-y-3">
-                    <div className="h-4 bg-gray-200 dark:bg-white/5 rounded w-3/4" />
-                    <div className="h-3 bg-gray-200 dark:bg-white/5 rounded w-1/2" />
-                    <div className="h-4 bg-gray-200 dark:bg-white/5 rounded w-1/4 mt-2" />
+                <div key={i} className="py-4 sm:py-0 animate-pulse space-y-3">
+                  <div className="px-3.5 sm:px-0 flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-full bg-black/10 dark:bg-white/10" />
+                    <div className="space-y-1.5 flex-1">
+                      <div className="h-3.5 w-32 rounded bg-black/10 dark:bg-white/10" />
+                      <div className="h-2.5 w-24 rounded bg-black/10 dark:bg-white/10" />
+                    </div>
+                  </div>
+                  <div className="w-full aspect-[3/4] sm:rounded-2xl bg-black/10 dark:bg-white/10" />
+                  <div className="px-3.5 sm:px-0 space-y-2">
+                    <div className="h-4 w-3/4 rounded bg-black/10 dark:bg-white/10" />
+                    <div className="h-3 w-1/2 rounded bg-black/10 dark:bg-white/10" />
                   </div>
                 </div>
               ))}
             </div>
+          ) : error && services.length === 0 ? (
+            <div className="py-16 text-center space-y-4">
+              <p className="text-base font-bold text-[#191521] dark:text-white">
+                Could not load services right now
+              </p>
+              <p className="text-sm text-[#5E586B] dark:text-[#A09BAE] max-w-sm mx-auto">
+                Check your connection and try again.
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-sm font-bold inline-flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Try Again</span>
+              </button>
+            </div>
           ) : (
-            <LayoutGroup id="services-catalog-grid">
-              <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 md:gap-6 lg:gap-8 mb-12">
-                {sortedServices.length > 0 ? (
-                  paginatedServices.map((service, idx) => {
-                    const distKm =
-                      nearMeActive && userCoords
-                        ? getDistanceKmToLocation(userCoords, service.agentLocation)
-                        : null;
-                    return (
+            <>
+              <LayoutGroup id="services-catalog-grid">
+                <motion.div
+                  layout
+                  className="-mx-3 sm:mx-0 flex flex-col divide-y divide-black/[0.08] dark:divide-white/[0.09] sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:divide-y-0 sm:gap-6 lg:gap-7"
+                >
+                  {sortedServices.length > 0 ? (
+                    visibleServices.map((service, idx) => {
+                      const distKm =
+                        nearMeActive && userCoords
+                          ? getDistanceKmToLocation(userCoords, service.agentLocation)
+                          : null;
+                      return (
+                        <motion.div
+                          key={service.id}
+                          layout="position"
+                          initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={MOTION_SPRINGS.gentle}
+                          className="min-w-0"
+                        >
+                          <ServiceCard
+                            service={service}
+                            index={idx}
+                            variant="post"
+                            isHighlighted={service.id === highlightedId}
+                            distanceLabel={distKm !== null ? formatDistanceAndEta(distKm) : undefined}
+                          />
+                        </motion.div>
+                      );
+                    })
+                  ) : (
+                    <div className="col-span-full py-16 sm:py-24 text-center px-5">
+                      <div className="w-14 h-14 bg-brand-interactive/10 rounded-full flex items-center justify-center mx-auto mb-4 text-brand-interactive">
+                        <Search className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-lg sm:text-2xl font-serif font-bold mb-2 text-[#191521] dark:text-white">
+                        {nearMeActive ? `No services within ${nearMeRadiusKm} km` : 'No services found'}
+                      </h3>
+                      <p className="text-sm text-[#6C757D] dark:text-[#A09BAE] max-w-md mx-auto">
+                        {services.length === 0
+                          ? 'No beauty services are available right now. Check back soon.'
+                          : nearMeActive
+                            ? 'Try widening your distance range or view all beauty agents across Nigeria.'
+                            : 'Try another search term or switch back to all categories.'}
+                      </p>
+                      {services.length > 0 && (
+                        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                          {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
+                            <button
+                              type="button"
+                              onClick={() => setNearMeRadiusKm(NEAR_ME_MAX_KM)}
+                              className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-sm hover:bg-[#5B2B8E] active:scale-95 transition-all cursor-pointer"
+                            >
+                              Widen to {NEAR_ME_MAX_KM} km
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNearMeActive(false);
+                              setSearch('');
+                              setSelectedCategory('All');
+                              setSpecialFilter('all');
+                            }}
+                            className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
+                              ? 'bg-white dark:bg-[#1E1E1E] text-brand-primary dark:text-white border border-brand-interactive/25'
+                              : 'bg-brand-interactive text-white shadow-sm hover:bg-[#5B2B8E]'
+                              }`}
+                          >
+                            {nearMeActive ? 'Show All Locations' : 'Show All Services'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              </LayoutGroup>
+
+              {/* Continuous Discovery Continuation: Seamless next looks once a filtered category ends */}
+              {visibleDiscoveryServices.length > 0 && (
+                <div className="mt-10 sm:mt-14 pt-8 border-t border-black/[0.08] dark:border-white/[0.09]">
+                  <div className="flex items-center justify-between gap-3 mb-5 sm:mb-7">
+                    <div>
+                      <h2 className="text-lg sm:text-2xl font-serif font-bold text-[#191521] dark:text-white">
+                        Keep exploring
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE]">
+                        More verified looks across Lagos and Ibadan
+                      </p>
+                    </div>
+                    {selectedCategory !== 'All' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('All');
+                          setSearch('');
+                          setSpecialFilter('all');
+                          smoothScrollTo(0, { duration: 0.7 });
+                        }}
+                        className="min-h-[38px] px-4 py-1.5 rounded-full bg-brand-interactive/10 dark:bg-brand-interactive/20 text-brand-interactive dark:text-brand-accent hover:bg-brand-interactive hover:text-white text-xs font-bold transition-colors active:scale-95 cursor-pointer shrink-0"
+                      >
+                        Show All Services
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="-mx-3 sm:mx-0 flex flex-col divide-y divide-black/[0.08] dark:divide-white/[0.09] sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:divide-y-0 sm:gap-6 lg:gap-7">
+                    {visibleDiscoveryServices.map((service, idx) => (
                       <motion.div
-                        key={service.id}
-                        layout="position"
+                        key={`discover-${service.id}`}
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
                         transition={MOTION_SPRINGS.gentle}
+                        className="min-w-0"
                       >
                         <ServiceCard
                           service={service}
                           index={idx}
-                          isHighlighted={service.id === highlightedId}
-                          distanceLabel={distKm !== null ? formatDistanceAndEta(distKm) : undefined}
+                          variant="post"
                         />
                       </motion.div>
-                    );
-                  })
-                ) : (
-                  <div className="col-span-full py-16 sm:py-24 md:py-32 text-center bg-brand-background dark:bg-[#1A1A1A] rounded-3xl border border-[#E9ECEF] dark:border-[#2D2D2D] p-8 shadow-xl">
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 bg-brand-surface dark:bg-brand-interactive/10 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 text-brand-interactive shadow-[0_0_15px_rgba(108,53,166,0.2)]">
-                      <Search className="w-8 h-8 sm:w-10 sm:h-10" />
-                    </div>
-                    <h3 className="text-xl sm:text-2xl font-bold mb-2">
-                      {nearMeActive ? `No services within ${nearMeRadiusKm} km` : 'No services found'}
-                    </h3>
-                    <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A09BAE] px-4 max-w-md mx-auto">
-                      {services.length === 0
-                        ? 'No beauty services are available right now. Check back soon.'
-                        : nearMeActive
-                          ? 'Try widening your distance range or view all beauty agents across Nigeria.'
-                          : 'Try adjusting your search criteria or explore another category.'}
-                    </p>
-                    {services.length > 0 && (
-                      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                        {nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNearMeRadiusKm(NEAR_ME_MAX_KM);
-                              setCurrentPage(1);
-                            }}
-                            className="min-h-[44px] px-6 py-2.5 bg-brand-interactive text-white rounded-full text-xs sm:text-sm font-bold shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90 active:scale-95 transition-all cursor-pointer"
-                          >
-                            Widen to {NEAR_ME_MAX_KM} km
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNearMeActive(false);
-                            setSearch('');
-                            setSelectedCategory('All');
-                            setCurrentPage(1);
-                          }}
-                          className={`min-h-[44px] px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer ${nearMeActive && nearMeRadiusKm < NEAR_ME_MAX_KM
-                            ? 'bg-brand-surface dark:bg-white/10 text-brand-primary dark:text-white border border-brand-interactive/25'
-                            : 'bg-brand-interactive text-white shadow-lg shadow-brand-interactive/20 hover:bg-brand-interactive/90'
-                            }`}
-                        >
-                          {nearMeActive ? 'Show All Locations' : 'Reset Filters'}
-                        </button>
-                      </div>
-                    )}
+                    ))}
                   </div>
-                )}
-              </motion.div>
-            </LayoutGroup>
+                </div>
+              )}
+
+              {/* Infinite Scroll Sentinel */}
+              <div ref={loadMoreSentinelRef} className="py-8 flex flex-col items-center justify-center">
+                {hasMoreToLoad ? (
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#6C6578] dark:text-[#9A95A6]">
+                    <Loader2 className="w-4 h-4 animate-spin text-brand-interactive dark:text-brand-accent" />
+                    <span>Loading more services...</span>
+                  </div>
+                ) : sortedServices.length > 0 ? (
+                  <div className="pt-4 text-center space-y-3">
+                    <p className="text-xs sm:text-sm font-medium text-[#6C6578] dark:text-[#9A95A6]">
+                      You have seen all available services right now
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      <Link
+                        to="/agents?all=true"
+                        className="min-h-[42px] px-5 py-2 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center active:scale-95 transition-all"
+                      >
+                        Browse Beauty Agents
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => smoothScrollTo(0, { duration: 0.75 })}
+                        className="min-h-[42px] px-5 py-2 rounded-full bg-white dark:bg-[#1A1A1A] border border-black/10 dark:border-white/15 text-[#191521] dark:text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                        <span>Back to Top</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </>
           )}
         </div>
-
-        {/* Pagination Controls */}
-        {sortedServices.length > ITEMS_PER_PAGE && (
-          <div className="flex items-center justify-center gap-4 mb-16">
-            <button
-              onClick={() => {
-                setCurrentPage(prev => Math.max(prev - 1, 1));
-                smoothScrollTo(300, { duration: 0.9 });
-              }}
-              disabled={currentPage === 1}
-              className="p-3 rounded-2xl bg-brand-background dark:bg-[#1A1A1A] text-[#1A1A1A] dark:text-white shadow-md border border-[#E9ECEF] dark:border-[#2D2D2D] disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brand-interactive hover:text-white hover:shadow-[0_0_15px_rgba(108,53,166,0.3)] transition-all"
-            >
-              <ChevronLeft className="w-6 h-6" />
-            </button>
-            <span className="font-black text-lg text-[#6C757D] px-4">
-              Page {currentPage} of {totalPages}
-            </span>
-            <button
-              onClick={() => {
-                setCurrentPage(prev => Math.min(prev + 1, totalPages));
-                smoothScrollTo(300, { duration: 0.9 });
-              }}
-              disabled={currentPage === totalPages}
-              className="p-3 rounded-2xl bg-brand-background dark:bg-[#1A1A1A] text-[#1A1A1A] dark:text-white shadow-md border border-[#E9ECEF] dark:border-[#2D2D2D] disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brand-interactive hover:text-white hover:shadow-[0_0_15px_rgba(108,53,166,0.3)] transition-all"
-            >
-              <ChevronRight className="w-6 h-6" />
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

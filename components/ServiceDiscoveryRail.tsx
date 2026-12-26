@@ -64,6 +64,8 @@ const DiscoveryTile: React.FC<DiscoveryTileProps> = ({
   onBookService,
 }) => {
   const mediaContainerRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [attempt, setAttempt] = useState<0 | 1>(0);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -76,16 +78,42 @@ const DiscoveryTile: React.FC<DiscoveryTileProps> = ({
 
   const primarySlide = gallery[0];
   const isVideo = primarySlide?.type === 'video' || (primarySlide?.url ? isVideoUrl(primarySlide.url) : false);
-  const optimizedImageUrl =
-    !isVideo && primarySlide?.url
-      ? getOptimizedImageUrl(primarySlide.url, { width: 640, quality: 80 })
-      : '';
+  const videoPoster =
+    (isVideo ? primarySlide?.thumbnail : undefined) ||
+    gallery.find((item) => item.type !== 'video' && item.url && !isVideoUrl(item.url))?.url ||
+    (service.image && !isVideoUrl(service.image) ? service.image : undefined);
+  const rawImageUrl = !isVideo && primarySlide?.url ? primarySlide.url.trim() : '';
+  const optimizedImageUrl = rawImageUrl
+    ? getOptimizedImageUrl(rawImageUrl, { width: 640, quality: 80 })
+    : '';
+  const activeImageSrc = attempt === 0 ? optimizedImageUrl : rawImageUrl;
   const hasMultipleSlides = gallery.length > 1;
 
   useEffect(() => {
-    setImageLoaded(false);
+    setAttempt(0);
     setImageFailed(false);
-  }, [optimizedImageUrl]);
+  }, [rawImageUrl]);
+
+  // Synchronously reveal already-cached images (e.g. Recently Viewed) so the spinner never gets stuck
+  useEffect(() => {
+    if (!activeImageSrc) {
+      setImageLoaded(false);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete) {
+      if (el.naturalWidth > 0) {
+        setImageLoaded(true);
+      } else if (attempt === 0 && rawImageUrl && rawImageUrl !== optimizedImageUrl) {
+        setAttempt(1);
+      } else {
+        setImageFailed(true);
+        setImageLoaded(true);
+      }
+    } else {
+      setImageLoaded(false);
+    }
+  }, [activeImageSrc, attempt, rawImageUrl, optimizedImageUrl]);
 
   const measureMediaRect = (): RectSnapshot | null => {
     const rect = mediaContainerRef.current?.getBoundingClientRect();
@@ -143,6 +171,7 @@ const DiscoveryTile: React.FC<DiscoveryTileProps> = ({
         {isVideo && primarySlide?.url ? (
           <video
             src={primarySlide.url}
+            poster={videoPoster ? getOptimizedImageUrl(videoPoster, { width: 640, quality: 75 }) : undefined}
             muted
             loop
             autoPlay
@@ -150,18 +179,23 @@ const DiscoveryTile: React.FC<DiscoveryTileProps> = ({
             preload="metadata"
             className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/tile:scale-[1.04]"
           />
-        ) : optimizedImageUrl && !imageFailed ? (
+        ) : activeImageSrc && !imageFailed ? (
           <>
             {!imageLoaded && <InstagramRingSpinner sizeClass="w-12 h-12" subtle />}
             <img
-              src={optimizedImageUrl}
+              ref={imgRef}
+              src={activeImageSrc}
               alt={service.name}
-              loading="lazy"
+              loading={index < 4 ? 'eager' : 'lazy'}
               decoding="async"
               onLoad={() => setImageLoaded(true)}
               onError={() => {
-                setImageFailed(true);
-                setImageLoaded(true);
+                if (attempt === 0 && rawImageUrl && rawImageUrl !== optimizedImageUrl) {
+                  setAttempt(1);
+                } else {
+                  setImageFailed(true);
+                  setImageLoaded(true);
+                }
               }}
               className={`w-full h-full object-cover transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/tile:scale-[1.04] ${
                 imageLoaded ? 'opacity-100' : 'opacity-0'

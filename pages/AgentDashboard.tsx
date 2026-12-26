@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence, LayoutGroup, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
 
 export const STAT_BOX_SPRING_CONFIG = {
@@ -395,6 +395,7 @@ const AgentDashboard: React.FC = () => {
   const [services, setServices] = useState<Service[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [bookingFilter, setBookingFilter] = useState<'ALL' | BookingStatus>('ALL');
+  const [showDeclinedInAll, setShowDeclinedInAll] = useState(false);
 
   // Availability state (daylight-only safety window: 8:00 AM – 6:00 PM)
   const [availability, setAvailability] = useState<AgentAvailability>({
@@ -838,9 +839,59 @@ const AgentDashboard: React.FC = () => {
   };
 
   // Metrics
-  const pendingBookings = bookings.filter(b => b.status === BookingStatus.PENDING);
-  const confirmedBookings = bookings.filter(b => b.status === BookingStatus.CONFIRMED);
-  const completedBookings = bookings.filter(b => b.status === BookingStatus.COMPLETED);
+  // Priority sort so urgent/active jobs always rise to the top and declined/cancelled stay at the bottom:
+  // 0 = Paid waiting request, 1 = Confirmed visit (soonest first), 2 = Unpaid waiting, 3 = Completed, 4 = Declined/Cancelled
+  const sortBookingsByPriority = useCallback((list: Booking[]): Booking[] => {
+    const rankOf = (b: Booking): number => {
+      if (b.status === BookingStatus.PENDING && b.paymentStatus === 'paid') return 0;
+      if (b.status === BookingStatus.CONFIRMED) return 1;
+      if (b.status === BookingStatus.PENDING) return 2;
+      if (b.status === BookingStatus.COMPLETED) return 3;
+      return 4;
+    };
+    const dateStamp = (b: Booking): number => {
+      const parsed = b.date ? Date.parse(b.date) : NaN;
+      return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+    };
+    const createdStamp = (b: Booking): number => {
+      const parsed = b.createdAt ? Date.parse(b.createdAt) : NaN;
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    return [...list].sort((a, b) => {
+      const ra = rankOf(a);
+      const rb = rankOf(b);
+      if (ra !== rb) return ra - rb;
+      // For confirmed upcoming visits, show the soonest appointment date first
+      if (ra === 1) {
+        const diffDate = dateStamp(a) - dateStamp(b);
+        if (diffDate !== 0) return diffDate;
+      }
+      return createdStamp(b) - createdStamp(a);
+    });
+  }, []);
+
+  const sortedBookings = useMemo(() => sortBookingsByPriority(bookings), [bookings, sortBookingsByPriority]);
+  const pendingBookings = useMemo(
+    () => sortedBookings.filter(b => b.status === BookingStatus.PENDING),
+    [sortedBookings]
+  );
+  const confirmedBookings = useMemo(
+    () => sortedBookings.filter(b => b.status === BookingStatus.CONFIRMED),
+    [sortedBookings]
+  );
+  const completedBookings = useMemo(
+    () => sortedBookings.filter(b => b.status === BookingStatus.COMPLETED),
+    [sortedBookings]
+  );
+  const cancelledBookings = useMemo(
+    () => sortedBookings.filter(b => b.status === BookingStatus.CANCELLED),
+    [sortedBookings]
+  );
+  const activePriorityBookings = useMemo(
+    () => [...pendingBookings, ...confirmedBookings],
+    [pendingBookings, confirmedBookings]
+  );
 
   // 2-hour post-completion escrow & withdrawal buckets (strictly verified paid bookings only)
   const payoutBuckets = useMemo(() => {
@@ -939,8 +990,8 @@ const AgentDashboard: React.FC = () => {
   }, [services, analyticsByService, bookings]);
 
   const filteredBookings = bookingFilter === 'ALL'
-    ? bookings
-    : bookings.filter(b => b.status === bookingFilter);
+    ? sortedBookings
+    : sortedBookings.filter(b => b.status === bookingFilter);
 
   if (authLoading || (!user && loading)) {
     return (
@@ -997,13 +1048,12 @@ const AgentDashboard: React.FC = () => {
                   {currentUser?.name || 'Beauty Agent'}
                 </div>
                 <div
-                  className={`flex items-center text-[11px] font-bold mt-1 ${
-                    currentUser?.verificationStatus === VerificationStatus.VERIFIED
+                  className={`flex items-center text-[11px] font-bold mt-1 ${currentUser?.verificationStatus === VerificationStatus.VERIFIED
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : currentUser?.verificationStatus === VerificationStatus.REJECTED
                         ? 'text-rose-600 dark:text-rose-400'
                         : 'text-amber-600 dark:text-amber-400'
-                  }`}
+                    }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5 mr-1 shrink-0" />
                   <span>
@@ -1277,35 +1327,35 @@ const AgentDashboard: React.FC = () => {
                     {(!specialistVerification ||
                       specialistVerification.status === 'rejected' ||
                       !currentUser?.emergencyContactPhone) && (
-                      <div className="py-4 px-1 border-b border-[#EFEAF6] dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
-                            <ShieldCheck className="w-4 h-4" />
+                        <div className="py-4 px-1 border-b border-[#EFEAF6] dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                              <ShieldCheck className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#191521] dark:text-white leading-snug">
+                                {specialistVerification?.status === 'rejected'
+                                  ? 'Safety verification needs an update'
+                                  : currentUser?.verificationStatus === VerificationStatus.VERIFIED
+                                    ? 'Add your private safety ID & emergency contact'
+                                    : 'Verify your ID & safety details to accept bookings'}
+                              </p>
+                              <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5 leading-relaxed">
+                                {specialistVerification?.status === 'rejected' && specialistVerification.adminNotes
+                                  ? specialistVerification.adminNotes
+                                  : 'Private Government ID, live selfie, emergency contact, and guarantor keep both you and customers safe.'}
+                              </p>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-[#191521] dark:text-white leading-snug">
-                              {specialistVerification?.status === 'rejected'
-                                ? 'Safety verification needs an update'
-                                : currentUser?.verificationStatus === VerificationStatus.VERIFIED
-                                  ? 'Add your private safety ID & emergency contact'
-                                  : 'Verify your ID & safety details to accept bookings'}
-                            </p>
-                            <p className="text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5 leading-relaxed">
-                              {specialistVerification?.status === 'rejected' && specialistVerification.adminNotes
-                                ? specialistVerification.adminNotes
-                                : 'Private Government ID, live selfie, emergency contact, and guarantor keep both you and customers safe.'}
-                            </p>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIsKycModalOpen(true)}
+                            className="shrink-0 min-h-[40px] px-4 rounded-full bg-brand-interactive text-white text-xs font-bold hover:bg-[#5B2A90] active:scale-95 transition-all cursor-pointer self-start sm:self-center"
+                          >
+                            {specialistVerification?.status === 'rejected' ? 'Resubmit ID' : 'Verify Safety Info'}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsKycModalOpen(true)}
-                          className="shrink-0 min-h-[40px] px-4 rounded-full bg-brand-interactive text-white text-xs font-bold hover:bg-[#5B2A90] active:scale-95 transition-all cursor-pointer self-start sm:self-center"
-                        >
-                          {specialistVerification?.status === 'rejected' ? 'Resubmit ID' : 'Verify Safety Info'}
-                        </button>
-                      </div>
-                    )}
+                      )}
 
                     {specialistVerification?.status === 'submitted' && currentUser?.emergencyContactPhone && (
                       <div className="py-3.5 px-1 border-b border-[#EFEAF6] dark:border-white/[0.08] flex items-center justify-between gap-3 text-xs">
@@ -1392,6 +1442,55 @@ const AgentDashboard: React.FC = () => {
                         </p>
                       </div>
                     </div>
+
+                    {/* IMPORTANT FIRST: Active Requests & Confirmed Visits appear ABOVE growth promos whenever present */}
+                    {activePriorityBookings.length > 0 && (
+                      <section>
+                        <div className="flex justify-between items-end gap-3 mb-4 pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                          <div>
+                            <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-[#191521] dark:text-white">
+                              {pendingBookings.length > 0 ? 'Needs Your Reply' : 'Coming Up'}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#A09BAE] mt-0.5">
+                              {pendingBookings.length > 0
+                                ? `${pendingBookings.length} waiting ${pendingBookings.length === 1 ? 'request' : 'requests'}${confirmedBookings.length > 0 ? ` · ${confirmedBookings.length} confirmed` : ''}`
+                                : `${confirmedBookings.length} confirmed ${confirmedBookings.length === 1 ? 'visit' : 'visits'} on your schedule`}
+                            </p>
+                          </div>
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.94 }}
+                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                            onClick={() => switchView('bookings')}
+                            className="min-h-[40px] px-3.5 rounded-full text-brand-interactive font-bold text-xs sm:text-sm hover:bg-brand-interactive/10 flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                          >
+                            <span>See All ({bookings.length})</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </motion.button>
+                        </div>
+
+                        <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                          {activePriorityBookings.slice(0, 5).map(b => (
+                            <BookingCard
+                              key={b.id}
+                              booking={b}
+                              highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                              emergencyContact={{
+                                name: currentUser?.emergencyContactName,
+                                phone: currentUser?.emergencyContactPhone,
+                              }}
+                              onStatusChange={handleStatusChange}
+                              onConfirmArrival={handleConfirmArrival}
+                              onUnsafeAction={handleUnsafeBookingAction}
+                              onCompletedWithPin={handleCompletionVerified}
+                              onOpenChat={() => setActiveChatBooking(b)}
+                              onOpenSafetyShield={() => setSafetySosBooking(b)}
+                              onOpenSafetySetup={() => setIsKycModalOpen(true)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
 
                     {/* Quick Action + Rewarding Post Stats Summary Ring (clean 2-column split, zero card-in-card nesting) */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -1539,138 +1638,288 @@ const AgentDashboard: React.FC = () => {
                       </motion.button>
                     </div>
 
-                    {/* Upcoming / Recent Bookings — clean hairline rows, zero nested card boxes */}
-                    <section>
-                      <div className="flex justify-between items-end gap-3 mb-4 pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
-                        <div>
-                          <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1A1A1A] dark:text-white">
-                            New Requests
-                          </h3>
-                          <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#A09BAE] mt-0.5">
-                            Customers waiting to hear back from you
-                          </p>
-                        </div>
-                        {bookings.length > 0 && (
-                          <motion.button
-                            type="button"
-                            whileTap={{ scale: 0.94 }}
-                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                            onClick={() => setView('bookings')}
-                            className="min-h-[40px] px-3.5 rounded-full text-brand-interactive font-bold text-xs sm:text-sm hover:bg-brand-interactive/10 flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                          >
-                            <span>See All ({bookings.length})</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </motion.button>
-                        )}
-                      </div>
-
-                      <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
-                        {[...pendingBookings, ...confirmedBookings].slice(0, 4).map(b => (
-                          <BookingCard
-                            key={b.id}
-                            booking={b}
-                            highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
-                            emergencyContact={{
-                              name: currentUser?.emergencyContactName,
-                              phone: currentUser?.emergencyContactPhone,
-                            }}
-                            onStatusChange={handleStatusChange}
-                            onConfirmArrival={handleConfirmArrival}
-                            onUnsafeAction={handleUnsafeBookingAction}
-                            onCompletedWithPin={handleCompletionVerified}
-                            onOpenChat={() => setActiveChatBooking(b)}
-                            onOpenSafetyShield={() => setSafetySosBooking(b)}
-                            onOpenSafetySetup={() => setIsKycModalOpen(true)}
-                          />
-                        ))}
-                        {pendingBookings.length === 0 && confirmedBookings.length === 0 && (
-                          <div className="py-14 text-center text-[#6C757D]">
-                            <Calendar className="w-10 h-10 opacity-30 mx-auto mb-3" />
-                            <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">No Active Requests Yet</h4>
-                            <p className="text-xs sm:text-sm max-w-sm mx-auto">
-                              As soon as someone books and pays for one of your services, it will show up right here.
+                    {/* Calm Empty Requests Strip when no active bookings exist */}
+                    {activePriorityBookings.length === 0 && (
+                      <section>
+                        <div className="flex justify-between items-end gap-3 mb-4 pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                          <div>
+                            <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-[#191521] dark:text-white">
+                              Active Requests
+                            </h3>
+                            <p className="text-xs sm:text-sm text-[#6E657A] dark:text-[#A09BAE] mt-0.5">
+                              Paid requests and confirmed visits will appear at the top here
                             </p>
                           </div>
-                        )}
-                      </div>
-                    </section>
+                          {bookings.length > 0 && (
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.94 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                              onClick={() => switchView('bookings')}
+                              className="min-h-[40px] px-3.5 rounded-full text-brand-interactive font-bold text-xs sm:text-sm hover:bg-brand-interactive/10 flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                            >
+                              <span>History ({bookings.length})</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </motion.button>
+                          )}
+                        </div>
+
+                        <div className="py-12 text-center text-[#6C757D]">
+                          <Calendar className="w-9 h-9 opacity-30 mx-auto mb-3" />
+                          <h4 className="font-bold text-base sm:text-lg mb-1 text-[#191521] dark:text-white">No Active Requests Yet</h4>
+                          <p className="text-xs sm:text-sm max-w-sm mx-auto">
+                            As soon as someone books and pays for one of your services, it will show up right at the top.
+                          </p>
+                        </div>
+                      </section>
+                    )}
                   </div>
                 )}
 
-                {/* TAB 2: YOUR BOOKINGS */}
+                {/* TAB 2: YOUR BOOKINGS (Priority Grouped: Waiting -> Confirmed -> Completed -> Declined collapsed at bottom) */}
                 {view === 'bookings' && (
-                  <div className="space-y-4">
-                    {/* Morphing Status Filter Chips */}
-                    <div className="flex flex-wrap gap-2 pb-2">
+                  <div className="space-y-5">
+                    {/* Unboxed Animated-Underline Filter Tabs (Zero Cramped Pills) */}
+                    <div className="flex items-center gap-5 sm:gap-6 border-b border-[#EFEAF6] dark:border-white/[0.09] overflow-x-auto no-scrollbar">
                       {(['ALL', BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.CANCELLED] as const).map(f => {
                         const active = bookingFilter === f;
-                        const count = f === 'ALL' ? bookings.length : bookings.filter(b => b.status === f).length;
+                        const count = f === 'ALL' ? bookings.length : sortedBookings.filter(b => b.status === f).length;
                         const label =
                           f === 'ALL'
-                            ? `All (${count})`
+                            ? 'All'
                             : f === BookingStatus.PENDING
-                              ? `Waiting (${count})`
+                              ? 'Waiting'
                               : f === BookingStatus.CONFIRMED
-                                ? `Confirmed (${count})`
+                                ? 'Confirmed'
                                 : f === BookingStatus.COMPLETED
-                                  ? `Done (${count})`
-                                  : `Declined (${count})`;
+                                  ? 'Done'
+                                  : 'Declined';
                         return (
-                          <motion.button
+                          <button
                             key={f}
                             type="button"
-                            whileTap={{ scale: 0.94 }}
-                            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
                             onClick={() => setBookingFilter(f)}
-                            className={`relative min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${active
-                              ? 'text-white'
-                              : 'text-[#5E586B] dark:text-[#A09BAE] hover:text-[#1A1A1A] dark:hover:text-white'
+                            className={`relative pb-3 text-xs sm:text-sm whitespace-nowrap inline-flex items-baseline gap-1.5 transition-colors cursor-pointer ${active
+                              ? 'font-bold text-[#191521] dark:text-white'
+                              : 'font-medium text-[#6C6578] dark:text-[#9A95A6] hover:text-[#191521] dark:hover:text-white'
                               }`}
                           >
+                            <span>{label}</span>
+                            <span
+                              className={`text-[11px] font-semibold tabular-nums ${f === BookingStatus.PENDING && count > 0
+                                ? 'text-brand-interactive dark:text-brand-accent'
+                                : 'opacity-65'
+                                }`}
+                            >
+                              {count}
+                            </span>
                             {active && (
                               <motion.span
-                                layoutId="agent-booking-filter-pill"
+                                layoutId="agent-booking-filter-underline"
                                 transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                                className="absolute inset-0 rounded-full bg-brand-interactive shadow-sm"
+                                className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-brand-interactive dark:bg-brand-accent"
                               />
                             )}
-                            <span className="relative z-10">{label}</span>
-                          </motion.button>
+                          </button>
                         );
                       })}
                     </div>
 
-                    {/* Bookings List — clean hairline rows */}
-                    <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08] border-t border-[#EFEAF6] dark:border-white/[0.08]">
-                      {filteredBookings.length > 0 ? (
-                        filteredBookings.map(b => (
-                          <BookingCard
-                            key={b.id}
-                            booking={b}
-                            highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
-                            emergencyContact={{
-                              name: currentUser?.emergencyContactName,
-                              phone: currentUser?.emergencyContactPhone,
-                            }}
-                            onStatusChange={handleStatusChange}
-                            onConfirmArrival={handleConfirmArrival}
-                            onUnsafeAction={handleUnsafeBookingAction}
-                            onCompletedWithPin={handleCompletionVerified}
-                            onOpenChat={() => setActiveChatBooking(b)}
-                            onOpenSafetyShield={() => setSafetySosBooking(b)}
-                            onOpenSafetySetup={() => setIsKycModalOpen(true)}
-                          />
-                        ))
+                    {/* Bookings List: Priority-grouped in ALL view so important jobs stay up and declined stay tucked down */}
+                    {bookingFilter === 'ALL' ? (
+                      bookings.length > 0 ? (
+                        <div className="space-y-8">
+                          {pendingBookings.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between pb-2 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                                <h4 className="text-sm font-bold text-[#191521] dark:text-white">
+                                  Waiting for Your Reply ({pendingBookings.length})
+                                </h4>
+                                <span className="text-[11px] font-semibold text-brand-interactive dark:text-brand-accent">
+                                  Priority
+                                </span>
+                              </div>
+                              <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                                {pendingBookings.map(b => (
+                                  <BookingCard
+                                    key={b.id}
+                                    booking={b}
+                                    highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                                    emergencyContact={{
+                                      name: currentUser?.emergencyContactName,
+                                      phone: currentUser?.emergencyContactPhone,
+                                    }}
+                                    onStatusChange={handleStatusChange}
+                                    onConfirmArrival={handleConfirmArrival}
+                                    onUnsafeAction={handleUnsafeBookingAction}
+                                    onCompletedWithPin={handleCompletionVerified}
+                                    onOpenChat={() => setActiveChatBooking(b)}
+                                    onOpenSafetyShield={() => setSafetySosBooking(b)}
+                                    onOpenSafetySetup={() => setIsKycModalOpen(true)}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {confirmedBookings.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between pb-2 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                                <h4 className="text-sm font-bold text-[#191521] dark:text-white">
+                                  Confirmed &amp; Coming Up ({confirmedBookings.length})
+                                </h4>
+                                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                  Active
+                                </span>
+                              </div>
+                              <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                                {confirmedBookings.map(b => (
+                                  <BookingCard
+                                    key={b.id}
+                                    booking={b}
+                                    highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                                    emergencyContact={{
+                                      name: currentUser?.emergencyContactName,
+                                      phone: currentUser?.emergencyContactPhone,
+                                    }}
+                                    onStatusChange={handleStatusChange}
+                                    onConfirmArrival={handleConfirmArrival}
+                                    onUnsafeAction={handleUnsafeBookingAction}
+                                    onCompletedWithPin={handleCompletionVerified}
+                                    onOpenChat={() => setActiveChatBooking(b)}
+                                    onOpenSafetyShield={() => setSafetySosBooking(b)}
+                                    onOpenSafetySetup={() => setIsKycModalOpen(true)}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {completedBookings.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="pb-2 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+                                <h4 className="text-sm font-bold text-[#5E586B] dark:text-[#A09BAE]">
+                                  Completed Visits ({completedBookings.length})
+                                </h4>
+                              </div>
+                              <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                                {completedBookings.map(b => (
+                                  <BookingCard
+                                    key={b.id}
+                                    booking={b}
+                                    highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                                    emergencyContact={{
+                                      name: currentUser?.emergencyContactName,
+                                      phone: currentUser?.emergencyContactPhone,
+                                    }}
+                                    onStatusChange={handleStatusChange}
+                                    onConfirmArrival={handleConfirmArrival}
+                                    onUnsafeAction={handleUnsafeBookingAction}
+                                    onCompletedWithPin={handleCompletionVerified}
+                                    onOpenChat={() => setActiveChatBooking(b)}
+                                    onOpenSafetyShield={() => setSafetySosBooking(b)}
+                                    onOpenSafetySetup={() => setIsKycModalOpen(true)}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Declined / Cancelled always pushed cleanly to the very bottom (collapsed by default) */}
+                          {cancelledBookings.length > 0 && (
+                            <div className="pt-2 border-t border-[#EFEAF6] dark:border-white/[0.08]">
+                              <button
+                                type="button"
+                                onClick={() => setShowDeclinedInAll((prev) => !prev)}
+                                aria-expanded={showDeclinedInAll}
+                                className="w-full py-2.5 flex items-center justify-between gap-2 text-left text-xs sm:text-sm font-semibold text-[#7A7288] dark:text-[#9690A6] hover:text-[#191521] dark:hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span>
+                                  Declined &amp; Cancelled ({cancelledBookings.length})
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-brand-interactive dark:text-brand-accent">
+                                  <span>{showDeclinedInAll ? 'Hide' : 'Show'}</span>
+                                  <ChevronRight
+                                    className={`w-4 h-4 transition-transform duration-200 ${showDeclinedInAll ? 'rotate-90' : ''}`}
+                                  />
+                                </span>
+                              </button>
+
+                              <AnimatePresence initial={false}>
+                                {showDeclinedInAll && (
+                                  <motion.div
+                                    initial={{ opacity: 0, height: 0 }}
+                                    animate={{ opacity: 1, height: 'auto' }}
+                                    exit={{ opacity: 0, height: 0 }}
+                                    className="overflow-hidden"
+                                  >
+                                    <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08] mt-1">
+                                      {cancelledBookings.map(b => (
+                                        <BookingCard
+                                          key={b.id}
+                                          booking={b}
+                                          highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                                          emergencyContact={{
+                                            name: currentUser?.emergencyContactName,
+                                            phone: currentUser?.emergencyContactPhone,
+                                          }}
+                                          onStatusChange={handleStatusChange}
+                                          onConfirmArrival={handleConfirmArrival}
+                                          onUnsafeAction={handleUnsafeBookingAction}
+                                          onCompletedWithPin={handleCompletionVerified}
+                                          onOpenChat={() => setActiveChatBooking(b)}
+                                          onOpenSafetyShield={() => setSafetySosBooking(b)}
+                                          onOpenSafetySetup={() => setIsKycModalOpen(true)}
+                                        />
+                                      ))}
+                                    </div>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </div>
+                          )}
+                        </div>
                       ) : (
                         <div className="py-16 text-center text-[#6C757D]">
                           <AnimatedCalendarEmptyState />
-                          <h4 className="font-bold text-base sm:text-lg mb-1 text-[#1A1A1A] dark:text-white">Nothing here yet</h4>
+                          <h4 className="font-bold text-base sm:text-lg mb-1 text-[#191521] dark:text-white">No bookings yet</h4>
                           <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
-                            Try another tab above to see your other bookings.
+                            When customers book your services, their requests will show up here.
                           </p>
                         </div>
-                      )}
-                    </div>
+                      )
+                    ) : (
+                      <div className="divide-y divide-[#EFEAF6] dark:divide-white/[0.08]">
+                        {filteredBookings.length > 0 ? (
+                          filteredBookings.map(b => (
+                            <BookingCard
+                              key={b.id}
+                              booking={b}
+                              highlighted={Boolean(checkinBookingIdParam && b.id === checkinBookingIdParam)}
+                              emergencyContact={{
+                                name: currentUser?.emergencyContactName,
+                                phone: currentUser?.emergencyContactPhone,
+                              }}
+                              onStatusChange={handleStatusChange}
+                              onConfirmArrival={handleConfirmArrival}
+                              onUnsafeAction={handleUnsafeBookingAction}
+                              onCompletedWithPin={handleCompletionVerified}
+                              onOpenChat={() => setActiveChatBooking(b)}
+                              onOpenSafetyShield={() => setSafetySosBooking(b)}
+                              onOpenSafetySetup={() => setIsKycModalOpen(true)}
+                            />
+                          ))
+                        ) : (
+                          <div className="py-16 text-center text-[#6C757D]">
+                            <AnimatedCalendarEmptyState />
+                            <h4 className="font-bold text-base sm:text-lg mb-1 text-[#191521] dark:text-white">Nothing here yet</h4>
+                            <p className="text-xs sm:text-sm max-w-sm mx-auto text-[#6C757D] dark:text-[#A0AEC0]">
+                              Try another tab above to see your other bookings.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -3047,7 +3296,7 @@ const StatSquircle: React.FC<{
     <div
       className={`relative overflow-hidden backdrop-blur-xl p-6 rounded-[2.5rem] border transition-all duration-300 hover:scale-[1.02] hover:-translate-y-0.5 ${themeStyles.card}`}
     >
-      <div className={`relative z-10 text-[11px] font-black tracking-wider mb-3 uppercase ${themeStyles.label}`}>
+      <div className={`relative z-10 text-xs font-bold mb-3 ${themeStyles.label}`}>
         {label}
       </div>
       <div className={`relative z-10 text-2xl sm:text-3xl font-serif font-black flex items-center space-x-1.5 ${themeStyles.value}`}>
@@ -3173,410 +3422,412 @@ const BookingCard: React.FC<{
   onOpenSafetyShield,
   onOpenSafetySetup,
 }) => {
-  const [updating, setUpdating] = useState(false);
-  const [checkingIn, setCheckingIn] = useState(false);
-  const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
-  const [confirmUnsafeDeclineOpen, setConfirmUnsafeDeclineOpen] = useState(false);
-  const [confirmUnsafeArrivalOpen, setConfirmUnsafeArrivalOpen] = useState(false);
-  const canViewExactDetails =
-    booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
+    const [updating, setUpdating] = useState(false);
+    const [checkingIn, setCheckingIn] = useState(false);
+    const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
+    const [confirmUnsafeDeclineOpen, setConfirmUnsafeDeclineOpen] = useState(false);
+    const [confirmUnsafeArrivalOpen, setConfirmUnsafeArrivalOpen] = useState(false);
+    const canViewExactDetails =
+      booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
 
-  const dispatchInfo = useMemo(
-    () => extractDispatchNavigation(booking.notes, booking.address, canViewExactDetails),
-    [booking.notes, booking.address, canViewExactDetails]
-  );
+    const dispatchInfo = useMemo(
+      () => extractDispatchNavigation(booking.notes, booking.address, canViewExactDetails),
+      [booking.notes, booking.address, canViewExactDetails]
+    );
 
-  const handleAction = async (newStatus: BookingStatus) => {
-    setUpdating(true);
-    await onStatusChange(booking.id, newStatus);
-    setUpdating(false);
-    setConfirmDeclineOpen(false);
-  };
+    const handleAction = async (newStatus: BookingStatus) => {
+      setUpdating(true);
+      await onStatusChange(booking.id, newStatus);
+      setUpdating(false);
+      setConfirmDeclineOpen(false);
+    };
 
-  const handleArrivalTap = async () => {
-    setCheckingIn(true);
-    await onConfirmArrival(booking.id);
-    setCheckingIn(false);
-  };
+    const handleArrivalTap = async () => {
+      setCheckingIn(true);
+      await onConfirmArrival(booking.id);
+      setCheckingIn(false);
+    };
 
-  const handleShareSafetyCard = () => {
-    if (!emergencyContact?.phone) {
-      onOpenSafetySetup();
-      return;
-    }
-    const shareLat = booking.bookingLat ?? dispatchInfo.coords?.lat;
-    const shareLng = booking.bookingLng ?? dispatchInfo.coords?.lng;
-    const url = buildEmergencyContactShareUrl({
-      emergencyPhone: emergencyContact.phone,
-      isUrgentSos: false,
-      serviceName: booking.serviceName,
-      otherPartyName: booking.customerName,
-      venueLabel: formatVenueTypeLabel(booking.addressType),
-      address: booking.address || dispatchInfo.maskedArea,
-      bookingRef: `EB-${booking.id.slice(0, 8).toUpperCase()}`,
-      expectedEndLabel: expectedEndLabel || undefined,
-      mapsUrl:
-        typeof shareLat === 'number' && typeof shareLng === 'number'
-          ? `https://maps.google.com/?q=${shareLat},${shareLng}`
-          : undefined,
-    });
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
+    const handleShareSafetyCard = () => {
+      if (!emergencyContact?.phone) {
+        onOpenSafetySetup();
+        return;
+      }
+      const shareLat = booking.bookingLat ?? dispatchInfo.coords?.lat;
+      const shareLng = booking.bookingLng ?? dispatchInfo.coords?.lng;
+      const url = buildEmergencyContactShareUrl({
+        emergencyPhone: emergencyContact.phone,
+        isUrgentSos: false,
+        serviceName: booking.serviceName,
+        otherPartyName: booking.customerName,
+        venueLabel: formatVenueTypeLabel(booking.addressType),
+        address: booking.address || dispatchInfo.maskedArea,
+        bookingRef: `EB-${booking.id.slice(0, 8).toUpperCase()}`,
+        expectedEndLabel: expectedEndLabel || undefined,
+        mapsUrl:
+          typeof shareLat === 'number' && typeof shareLng === 'number'
+            ? `https://maps.google.com/?q=${shareLat},${shareLng}`
+            : undefined,
+      });
+      window.open(url, '_blank', 'noopener,noreferrer');
+    };
 
-  const whenLabel = [
-    booking.date ? formatHumanDate(booking.date) : 'Flexible date',
-    booking.time ? formatHumanTime(booking.time) : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+    const whenLabel = [
+      booking.date ? formatHumanDate(booking.date) : 'Flexible date',
+      booking.time ? formatHumanTime(booking.time) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
-  const venueLabel = formatVenueTypeLabel(booking.addressType);
-  const isHotelVenue = booking.addressType === 'hotel_shortlet';
-  const startedTimeLabel = booking.arrivedAt
-    ? new Date(booking.arrivedAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
-    : null;
-  const expectedEndLabel = booking.expectedEndAt
-    ? new Date(booking.expectedEndAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
-    : null;
+    const venueLabel = formatVenueTypeLabel(booking.addressType);
+    const isHotelVenue = booking.addressType === 'hotel_shortlet';
+    const startedTimeLabel = booking.arrivedAt
+      ? new Date(booking.arrivedAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
+      : null;
+    const expectedEndLabel = booking.expectedEndAt
+      ? new Date(booking.expectedEndAt).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
+      : null;
 
-  return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-      className={`py-5 sm:py-6 flex flex-col gap-4 transition-colors ${
-        highlighted ? 'ring-2 ring-brand-interactive/50 rounded-2xl px-3 -mx-3 bg-brand-interactive/[0.04]' : ''
-      }`}
-    >
-      {/* Top row: Circular avatar + name/service + price (no nested cards) */}
-      <div className="flex items-start gap-3.5 sm:gap-4">
-        <SafeCircleAvatar
-          src={booking.customerAvatar}
-          name={booking.customerName}
-          className="w-12 h-12 sm:w-14 sm:h-14 text-sm sm:text-base mt-0.5"
-        />
+    return (
+      <motion.div
+        layout
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+        className={`py-5 sm:py-6 flex flex-col gap-4 transition-colors ${highlighted ? 'ring-2 ring-brand-interactive/50 rounded-2xl px-3 -mx-3 bg-brand-interactive/[0.04]' : ''
+          } ${booking.status === BookingStatus.CANCELLED ? 'opacity-70' : ''}`}
+      >
+        {/* Top row: Circular avatar + name/service + price (no nested cards) */}
+        <div className="flex items-start gap-3.5 sm:gap-4">
+          <SafeCircleAvatar
+            src={booking.customerAvatar}
+            name={booking.customerName}
+            className="w-12 h-12 sm:w-14 sm:h-14 text-sm sm:text-base mt-0.5"
+          />
 
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h4 className="font-bold text-[15px] sm:text-base text-[#1A1A1A] dark:text-white leading-snug truncate">
-                {booking.customerName}
-              </h4>
-              <p className="text-xs sm:text-sm font-semibold text-brand-interactive leading-snug mt-0.5">
-                {booking.serviceName}
-              </p>
-            </div>
-            <div className="text-right shrink-0">
-              <div className="text-[15px] sm:text-base font-bold text-[#1A1A1A] dark:text-white tabular-nums">
-                ₦{getAgentEarningsNgn(booking).toLocaleString()}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="font-bold text-[15px] sm:text-base text-[#1A1A1A] dark:text-white leading-snug truncate">
+                  {booking.customerName}
+                </h4>
+                <p className="text-xs sm:text-sm font-semibold text-brand-interactive leading-snug mt-0.5">
+                  {booking.serviceName}
+                </p>
               </div>
-              {booking.paymentStatus === 'paid' ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="w-3 h-3" />
-                  Paid
-                </span>
-              ) : booking.status !== BookingStatus.CANCELLED ? (
-                <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-                  Payment pending
-                </span>
-              ) : null}
+              <div className="text-right shrink-0">
+                <div className="text-[15px] sm:text-base font-bold text-[#1A1A1A] dark:text-white tabular-nums">
+                  ₦{getAgentEarningsNgn(booking).toLocaleString()}
+                </div>
+                {booking.status === BookingStatus.CANCELLED ? (
+                  <span className="text-[11px] font-semibold text-[#7A7288] dark:text-[#9690A6]">
+                    Declined
+                  </span>
+                ) : booking.paymentStatus === 'paid' ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="w-3 h-3" />
+                    Paid
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                    Payment pending
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE]">
-            <span className="inline-flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-              <span>{whenLabel}</span>
-            </span>
-
-            {booking.address && (
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                <span className="truncate">
-                  {canViewExactDetails ? booking.address : dispatchInfo.maskedArea}
-                </span>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE]">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                <span>{whenLabel}</span>
               </span>
+
+              {booking.address && (
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                  <span className="truncate">
+                    {canViewExactDetails ? booking.address : dispatchInfo.maskedArea}
+                  </span>
+                </span>
+              )}
+
+              {booking.addressType && (
+                <span
+                  className={`inline-flex items-center gap-1 text-xs font-semibold ${isHotelVenue
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-[#5E586B] dark:text-[#A09BAE]'
+                    }`}
+                >
+                  <Building className="w-3.5 h-3.5 shrink-0" />
+                  <span>{venueLabel}</span>
+                </span>
+              )}
+            </div>
+
+            {isHotelVenue && booking.status === BookingStatus.PENDING && (
+              <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5">
+                Hotel or shortlet visit — you can decline freely with zero penalty if you prefer home or estate visits.
+              </p>
             )}
 
-            {booking.addressType && (
-              <span
-                className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                  isHotelVenue
-                    ? 'text-amber-700 dark:text-amber-300'
-                    : 'text-[#5E586B] dark:text-[#A09BAE]'
-                }`}
+            {!canViewExactDetails && booking.address && (
+              <p className="mt-1.5 text-[12px] text-[#7A7288] dark:text-[#8E89A0]">
+                Full address and phone number open up once you accept.
+              </p>
+            )}
+
+            {canViewExactDetails && (booking.customerPhone || dispatchInfo.directionsUrl) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs font-semibold">
+                {booking.customerPhone && (
+                  <a
+                    href={`tel:${booking.customerPhone}`}
+                    className="inline-flex items-center gap-1.5 text-brand-interactive hover:underline"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>{booking.customerPhone}</span>
+                  </a>
+                )}
+                {dispatchInfo.directionsUrl && (
+                  <a
+                    href={dispatchInfo.directionsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-brand-interactive hover:underline"
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span>Get Directions</span>
+                  </a>
+                )}
+              </div>
+            )}
+
+            {dispatchInfo.cleanNotes && (
+              <p className="mt-2.5 text-xs sm:text-[13px] text-[#3E3749] dark:text-[#D1CCE0] leading-relaxed border-l-2 border-brand-interactive/35 pl-3">
+                {dispatchInfo.cleanNotes}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Action rows — strict max 2 buttons per row; safety/destructive links cleanly separated below */}
+        {booking.status === BookingStatus.CONFIRMED && booking.paymentStatus === 'paid' ? (
+          <div className="space-y-3">
+            {!booking.arrivedAt ? (
+              <div className="space-y-2.5 sm:pl-16 md:pl-[72px]">
+                <p className="text-xs text-[#6E657A] dark:text-[#9892A8]">
+                  Tap below once you arrive at {booking.customerName}&apos;s location and begin the session.
+                </p>
+                <div className="flex items-center gap-2.5">
+                  <motion.button
+                    type="button"
+                    disabled={checkingIn}
+                    whileTap={{ scale: 0.95 }}
+                    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                    onClick={() => void handleArrivalTap()}
+                    className="flex-1 sm:flex-none min-h-[44px] px-6 rounded-full bg-brand-interactive hover:bg-[#5B2A90] disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                  >
+                    {checkingIn ? 'Checking In...' : 'I Have Arrived & Started'}
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                    onClick={onOpenChat}
+                    className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                    aria-label={`Message ${booking.customerName}`}
+                  >
+                    <MessageSquare className="w-4 h-4 text-brand-interactive" />
+                    <span>Chat</span>
+                  </motion.button>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={onOpenSafetyShield}
+                    className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Safety Shield</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUnsafeArrivalOpen(true)}
+                    className="inline-flex items-center gap-1.5 font-semibold text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Unsafe Arrival — Leave &amp; Alert Admin</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="sm:pl-16 md:pl-[72px] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      In progress · Started {startedTimeLabel}
+                      {expectedEndLabel ? ` · Est. finish ${expectedEndLabel}` : ''}
+                    </span>
+                  </span>
+                </div>
+
+                <CompletionPinFlow
+                  booking={booking}
+                  onOpenChat={onOpenChat}
+                  onCompleted={onCompletedWithPin}
+                />
+
+                <div className="sm:pl-16 md:pl-[72px] flex flex-wrap items-center gap-x-5 gap-y-1 pt-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={handleShareSafetyCard}
+                    className="inline-flex items-center gap-1.5 font-semibold text-brand-interactive hover:underline cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>
+                      {emergencyContact?.phone ? 'Share Safety Card' : 'Add Emergency Contact'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenSafetyShield}
+                    className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Safety Shield</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
+            {booking.status === BookingStatus.PENDING && booking.paymentStatus === 'paid' && (
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 pb-1 inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  ₦{getAgentEarningsNgn(booking).toLocaleString()} paid &amp; held for you in escrow
+                </span>
+              </p>
+            )}
+
+            <div className="flex items-center gap-2.5">
+              {booking.status === BookingStatus.PENDING ? (
+                booking.paymentStatus === 'paid' ? (
+                  <motion.button
+                    type="button"
+                    disabled={updating}
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                    onClick={() => handleAction(BookingStatus.CONFIRMED)}
+                    className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                  >
+                    {updating ? 'Accepting...' : 'Accept'}
+                  </motion.button>
+                ) : (
+                  <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
+                    Waiting for Customer Payment
+                  </span>
+                )
+              ) : booking.status === BookingStatus.CONFIRMED ? (
+                <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
+                  Awaiting Customer Payment
+                </span>
+              ) : (
+                <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] capitalize pr-2">
+                  {booking.status === BookingStatus.CANCELLED ? 'Declined' : 'Completed'}
+                </span>
+              )}
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                onClick={onOpenChat}
+                className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                aria-label={`Message ${booking.customerName}`}
               >
-                <Building className="w-3.5 h-3.5 shrink-0" />
-                <span>{venueLabel}</span>
-              </span>
-            )}
-          </div>
-
-          {isHotelVenue && booking.status === BookingStatus.PENDING && (
-            <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2.5">
-              Hotel or shortlet visit — you can decline freely with zero penalty if you prefer home or estate visits.
-            </p>
-          )}
-
-          {!canViewExactDetails && booking.address && (
-            <p className="mt-1.5 text-[12px] text-[#7A7288] dark:text-[#8E89A0]">
-              Full address and phone number open up once you accept.
-            </p>
-          )}
-
-          {canViewExactDetails && (booking.customerPhone || dispatchInfo.directionsUrl) && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs font-semibold">
-              {booking.customerPhone && (
-                <a
-                  href={`tel:${booking.customerPhone}`}
-                  className="inline-flex items-center gap-1.5 text-brand-interactive hover:underline"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>{booking.customerPhone}</span>
-                </a>
-              )}
-              {dispatchInfo.directionsUrl && (
-                <a
-                  href={dispatchInfo.directionsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-brand-interactive hover:underline"
-                >
-                  <Navigation className="w-3.5 h-3.5" />
-                  <span>Get Directions</span>
-                </a>
-              )}
+                <MessageSquare className="w-4 h-4 text-brand-interactive" />
+                <span>Chat</span>
+              </motion.button>
             </div>
-          )}
 
-          {dispatchInfo.cleanNotes && (
-            <p className="mt-2.5 text-xs sm:text-[13px] text-[#3E3749] dark:text-[#D1CCE0] leading-relaxed border-l-2 border-brand-interactive/35 pl-3">
-              {dispatchInfo.cleanNotes}
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* Action rows — strict max 2 buttons per row; safety/destructive links cleanly separated below */}
-      {booking.status === BookingStatus.CONFIRMED && booking.paymentStatus === 'paid' ? (
-        <div className="space-y-3">
-          {!booking.arrivedAt ? (
-            <div className="space-y-2.5 sm:pl-16 md:pl-[72px]">
-              <p className="text-xs text-[#6E657A] dark:text-[#9892A8]">
-                Tap below once you arrive at {booking.customerName}&apos;s location and begin the session.
-              </p>
-              <div className="flex items-center gap-2.5">
-                <motion.button
-                  type="button"
-                  disabled={checkingIn}
-                  whileTap={{ scale: 0.95 }}
-                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                  onClick={() => void handleArrivalTap()}
-                  className="flex-1 sm:flex-none min-h-[44px] px-6 rounded-full bg-brand-interactive hover:bg-[#5B2A90] disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
-                >
-                  {checkingIn ? 'Checking In...' : 'I Have Arrived & Started'}
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.94 }}
-                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                  onClick={onOpenChat}
-                  className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
-                  aria-label={`Message ${booking.customerName}`}
-                >
-                  <MessageSquare className="w-4 h-4 text-brand-interactive" />
-                  <span>Chat</span>
-                </motion.button>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={onOpenSafetyShield}
-                  className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>Safety Shield</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmUnsafeArrivalOpen(true)}
-                  className="inline-flex items-center gap-1.5 font-semibold text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                >
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>Unsafe Arrival — Leave &amp; Alert Admin</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="sm:pl-16 md:pl-[72px] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    In progress · Started {startedTimeLabel}
-                    {expectedEndLabel ? ` · Est. finish ${expectedEndLabel}` : ''}
-                  </span>
-                </span>
-              </div>
-
-              <CompletionPinFlow
-                booking={booking}
-                onOpenChat={onOpenChat}
-                onCompleted={onCompletedWithPin}
-              />
-
-              <div className="sm:pl-16 md:pl-[72px] flex flex-wrap items-center gap-x-5 gap-y-1 pt-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={handleShareSafetyCard}
-                  className="inline-flex items-center gap-1.5 font-semibold text-brand-interactive hover:underline cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>
-                    {emergencyContact?.phone ? 'Share Safety Card' : 'Add Emergency Contact'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenSafetyShield}
-                  className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>Safety Shield</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-1.5 sm:pl-16 md:pl-[72px]">
-          {booking.status === BookingStatus.PENDING && booking.paymentStatus === 'paid' && (
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 pb-1 inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                ₦{getAgentEarningsNgn(booking).toLocaleString()} paid &amp; held for you in escrow
-              </span>
-            </p>
-          )}
-
-          <div className="flex items-center gap-2.5">
-            {booking.status === BookingStatus.PENDING ? (
-              booking.paymentStatus === 'paid' ? (
+            {booking.status === BookingStatus.PENDING && (
+              <div className="pt-0.5 flex flex-wrap items-center gap-x-5 gap-y-1">
                 <motion.button
                   type="button"
                   disabled={updating}
-                  whileTap={{ scale: 0.94 }}
+                  whileTap={{ scale: 0.95 }}
                   transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                  onClick={() => handleAction(BookingStatus.CONFIRMED)}
-                  className="flex-1 sm:flex-none min-h-[44px] px-7 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                  onClick={() => setConfirmDeclineOpen(true)}
+                  className="min-h-[36px] px-1 text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 font-semibold text-xs transition-colors cursor-pointer"
                 >
-                  {updating ? 'Accepting...' : 'Accept'}
+                  Decline Request
                 </motion.button>
-              ) : (
-                <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
-                  Waiting for Customer Payment
-                </span>
-              )
-            ) : booking.status === BookingStatus.CONFIRMED ? (
-              <span className="flex-1 sm:flex-none min-h-[44px] px-4 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center">
-                Awaiting Customer Payment
-              </span>
-            ) : (
-              <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] capitalize pr-2">
-                {booking.status === BookingStatus.CANCELLED ? 'Declined' : 'Completed'}
-              </span>
+                <button
+                  type="button"
+                  disabled={updating}
+                  onClick={() => setConfirmUnsafeDeclineOpen(true)}
+                  className="min-h-[36px] px-1 text-amber-700 dark:text-amber-300 hover:underline font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  Feels Unsafe — Decline (Zero Penalty)
+                </button>
+              </div>
             )}
-
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-              onClick={onOpenChat}
-              className="min-h-[44px] px-5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
-              aria-label={`Message ${booking.customerName}`}
-            >
-              <MessageSquare className="w-4 h-4 text-brand-interactive" />
-              <span>Chat</span>
-            </motion.button>
           </div>
+        )}
 
-          {booking.status === BookingStatus.PENDING && (
-            <div className="pt-0.5 flex flex-wrap items-center gap-x-5 gap-y-1">
-              <motion.button
-                type="button"
-                disabled={updating}
-                whileTap={{ scale: 0.95 }}
-                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                onClick={() => setConfirmDeclineOpen(true)}
-                className="min-h-[36px] px-1 text-[#7A7288] dark:text-[#9892A8] hover:text-rose-600 dark:hover:text-rose-400 font-semibold text-xs transition-colors cursor-pointer"
-              >
-                Decline Request
-              </motion.button>
-              <button
-                type="button"
-                disabled={updating}
-                onClick={() => setConfirmUnsafeDeclineOpen(true)}
-                className="min-h-[36px] px-1 text-amber-700 dark:text-amber-300 hover:underline font-semibold text-xs transition-colors cursor-pointer"
-              >
-                Feels Unsafe — Decline (Zero Penalty)
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+        <ConfirmActionModal
+          isOpen={confirmDeclineOpen}
+          question="Are you sure you want to decline this booking?"
+          description={
+            booking.paymentStatus === 'paid'
+              ? 'The customer will be able to get their payment back right away.'
+              : `${booking.customerName} will be notified that you declined this request.`
+          }
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Decline"
+          tone="danger"
+          isLoading={updating}
+          onClose={() => setConfirmDeclineOpen(false)}
+          onConfirm={() => void handleAction(BookingStatus.CANCELLED)}
+        />
 
-      <ConfirmActionModal
-        isOpen={confirmDeclineOpen}
-        question="Are you sure you want to decline this booking?"
-        description={
-          booking.paymentStatus === 'paid'
-            ? 'The customer will be able to get their payment back right away.'
-            : `${booking.customerName} will be notified that you declined this request.`
-        }
-        cancelLabel="Go Back"
-        confirmLabel="Yes, Decline"
-        tone="danger"
-        isLoading={updating}
-        onClose={() => setConfirmDeclineOpen(false)}
-        onConfirm={() => void handleAction(BookingStatus.CANCELLED)}
-      />
+        <ConfirmActionModal
+          isOpen={confirmUnsafeDeclineOpen}
+          question="Are you sure you want to decline this booking for safety?"
+          description="You will not be penalized. The customer receives a full refund and our safety team privately logs your flag."
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Decline Safely"
+          tone="danger"
+          isLoading={updating}
+          onClose={() => setConfirmUnsafeDeclineOpen(false)}
+          onConfirm={async () => {
+            setUpdating(true);
+            await onUnsafeAction(booking.id, 'unsafe_decline');
+            setUpdating(false);
+            setConfirmUnsafeDeclineOpen(false);
+          }}
+        />
 
-      <ConfirmActionModal
-        isOpen={confirmUnsafeDeclineOpen}
-        question="Are you sure you want to decline this booking for safety?"
-        description="You will not be penalized. The customer receives a full refund and our safety team privately logs your flag."
-        cancelLabel="Go Back"
-        confirmLabel="Yes, Decline Safely"
-        tone="danger"
-        isLoading={updating}
-        onClose={() => setConfirmUnsafeDeclineOpen(false)}
-        onConfirm={async () => {
-          setUpdating(true);
-          await onUnsafeAction(booking.id, 'unsafe_decline');
-          setUpdating(false);
-          setConfirmUnsafeDeclineOpen(false);
-        }}
-      />
-
-      <ConfirmActionModal
-        isOpen={confirmUnsafeArrivalOpen}
-        question="Are you sure you want to flag an unsafe arrival?"
-        description="Leave the location immediately. We will log an urgent alert for our safety team and email the full visit record right away."
-        cancelLabel="Go Back"
-        confirmLabel="Yes, Alert Safety Team"
-        tone="danger"
-        isLoading={updating}
-        onClose={() => setConfirmUnsafeArrivalOpen(false)}
-        onConfirm={async () => {
-          setUpdating(true);
-          await onUnsafeAction(booking.id, 'unsafe_arrival');
-          setUpdating(false);
-          setConfirmUnsafeArrivalOpen(false);
-        }}
-      />
-    </motion.div>
-  );
-};
+        <ConfirmActionModal
+          isOpen={confirmUnsafeArrivalOpen}
+          question="Are you sure you want to flag an unsafe arrival?"
+          description="Leave the location immediately. We will log an urgent alert for our safety team and email the full visit record right away."
+          cancelLabel="Go Back"
+          confirmLabel="Yes, Alert Safety Team"
+          tone="danger"
+          isLoading={updating}
+          onClose={() => setConfirmUnsafeArrivalOpen(false)}
+          onConfirm={async () => {
+            setUpdating(true);
+            await onUnsafeAction(booking.id, 'unsafe_arrival');
+            setUpdating(false);
+            setConfirmUnsafeArrivalOpen(false);
+          }}
+        />
+      </motion.div>
+    );
+  };
 
 export default AgentDashboard;

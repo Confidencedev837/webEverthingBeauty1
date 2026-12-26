@@ -28,11 +28,7 @@ import {
   X,
   Clock,
   Rows3,
-  Tag,
   ArrowRight,
-  Volume2,
-  VolumeX,
-  CheckCircle2,
   BadgeCheck,
   MoreHorizontal,
   Eye
@@ -321,7 +317,7 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
 
           {/* Copy Link Strip */}
           <div className="space-y-1.5">
-            <label className="text-[11px] font-black uppercase tracking-wider text-[#6C757D] dark:text-[#A0A0A0]">
+            <label className="text-xs font-semibold text-[#6C757D] dark:text-[#A0A0A0]">
               Page Link
             </label>
             <div className="flex items-center space-x-2">
@@ -333,9 +329,9 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, agent, handle 
               />
               <button
                 onClick={handleCopy}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-1.5 shrink-0 cursor-pointer ${copied
-                  ? 'bg-emerald-500 text-white shadow-md'
-                  : 'bg-brand-interactive text-white shadow-[0_0_12px_rgba(108,53,166,0.35)] hover:bg-brand-interactive/90'
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center space-x-1.5 shrink-0 cursor-pointer active:scale-95 ${copied
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-brand-interactive text-white hover:bg-[#5B2B8E]'
                   }`}
               >
                 {copied ? (
@@ -408,18 +404,18 @@ const AutoPlayVideoTile: React.FC<{ src: string; poster?: string; muted?: boolea
   );
 };
 
-// Rich Instagram-Style Post Card for Services
+// Seamless Edge-to-Edge Instagram Post Item for Services (Zero Floating Card Boxes)
 interface InstagramServicePostCardProps {
   service: Service;
   agent: Agent;
   cleanHandle: string;
   isLiked: boolean;
   isFavorite: boolean;
+  isOwnProfile: boolean;
   onToggleLike: (e: React.MouseEvent) => void;
   onToggleFavorite: (e: React.MouseEvent) => void;
   onBookService: (service: Service) => void;
   onOpenChat: () => void;
-  isNudged?: boolean;
 }
 
 const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
@@ -428,11 +424,11 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
   cleanHandle,
   isLiked,
   isFavorite,
+  isOwnProfile,
   onToggleLike,
   onToggleFavorite,
   onBookService,
   onOpenChat,
-  isNudged = false
 }) => {
   const { showSnackbar } = useSnackbar();
   const articleRef = useRef<HTMLElement | null>(null);
@@ -485,7 +481,7 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
     e.stopPropagation();
     const url = buildPublicShareUrl(`/services/${service.slug || service.id}`);
     navigator.clipboard.writeText(url);
-    showSnackbar?.(`Direct link to "${service.name}" copied!`, 'success');
+    showSnackbar?.(`Direct link to "${service.name}" copied.`, 'success');
   };
 
   const handleOpenInAppChat = (e: React.MouseEvent) => {
@@ -497,22 +493,19 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
     <motion.article
       ref={articleRef}
       id={`post-service-${service.id}`}
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className={`bg-white dark:bg-[#141414] rounded-3xl border transition-all duration-300 overflow-hidden ${isNudged
-        ? 'border-brand-interactive shadow-[0_0_30px_rgba(108,53,166,0.25)] ring-2 ring-brand-interactive/50'
-        : 'border-[#E9ECEF] dark:border-[#262626] shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.4)]'
-        }`}
+      transition={{ duration: 0.22 }}
+      className="py-5 sm:py-6 first:pt-2 scroll-mt-32 bg-transparent min-w-0 overflow-x-clip"
     >
-      {/* 1. POST HEADER (Instagram Style) */}
-      <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between border-b border-[#E9ECEF]/70 dark:border-[#222222]">
-        <div className="flex items-center space-x-3 min-w-0">
-          {/* Clean Circular Avatar with Subtle Hairline Ring */}
-          <div className="w-10 h-10 rounded-full aspect-square overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#1E1E1E] shrink-0">
+      {/* 1. COMPACT INSTAGRAM POST HEADER (Unboxed, Direct on Page) */}
+      <div className="px-3.5 sm:px-4 md:px-0 pb-2.5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-full aspect-square overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#1E1E1E] shrink-0">
             <img
               src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
               alt={agent.name}
-              className="w-full h-full rounded-full object-cover"
+              className="w-full h-full rounded-full object-cover object-center block"
               onError={(e) => {
                 e.currentTarget.src = getInitialsSvg(agent.name);
               }}
@@ -520,75 +513,70 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
           </div>
 
           <div className="min-w-0">
-            <div className="flex items-center space-x-1.5 flex-wrap">
-              <span className="font-bold text-xs sm:text-sm text-[#1A1A1A] dark:text-white truncate">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="font-bold text-[13.5px] sm:text-sm text-[#111111] dark:text-white truncate">
                 {cleanHandle}
               </span>
               {agent.verificationStatus === VerificationStatus.VERIFIED && (
                 <BadgeCheck
-                  className="w-4 h-4 shrink-0"
+                  className="w-[15px] h-[15px] shrink-0"
                   fill="#1D9BF0"
                   stroke="#FFFFFF"
                   strokeWidth={2}
                   aria-label="Verified beauty agent"
                 />
               )}
-              <span className="text-[#8E8E8E] text-xs">•</span>
-              <span className="text-xs font-semibold text-brand-interactive truncate">
-                {service.category}
-              </span>
+              {service.category && (
+                <>
+                  <span className="text-[#8E8E8E] text-xs shrink-0">·</span>
+                  <span className="text-[12.5px] font-medium text-[#6C6578] dark:text-[#9A95A6] truncate">
+                    {service.category}
+                  </span>
+                </>
+              )}
             </div>
-            <p className="text-[11px] text-[#6C757D] dark:text-[#A0A0A0] flex items-center space-x-1 truncate">
-              <MapPin className="w-3 h-3 text-brand-interactive shrink-0" />
-              <span className="truncate">{service.agentLocation || agent.location || 'Doorstep Service'}</span>
+            <p className="text-[12px] text-[#6C6578] dark:text-[#9A95A6] truncate leading-tight mt-0.5">
+              {service.agentLocation || agent.location || 'Doorstep service'}
             </p>
           </div>
         </div>
 
-        {/* Top Right: Clean Unboxed Duration (No rounded box) */}
-        <div className="flex items-center space-x-1.5 shrink-0 text-amber-500 dark:text-amber-400 font-bold text-xs sm:text-sm">
-          <Clock className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
-          <span>{service.durationMins || 60}m</span>
+        <div className="inline-flex items-center gap-1 text-[12px] font-medium text-[#6C6578] dark:text-[#9A95A6] tabular-nums shrink-0">
+          <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
+          <span>{service.durationMins || 60} min</span>
         </div>
       </div>
 
-      {/* 2. POST MEDIA (Exact Instagram 3:4 Continuous Filmstrip + Double-Tap to Like) */}
+      {/* 2. PURE EDGE-TO-EDGE 3:4 MEDIA CANVAS (Zero Floating Price Pills Over Photography) */}
       <InstagramMediaCarousel
         slides={mediaSlides}
         activeIndex={slideIdx}
         onIndexChange={setSlideIdx}
         aspectClass="aspect-[3/4]"
+        frameClassName="rounded-none md:rounded-md"
+        showCounterBadge={false}
         isInView={isInView}
         videoControls="none"
         ariaLabel={service.name}
         onDoubleTapMedia={handleMediaDoubleTap}
         overlay={
-          <>
-            {/* Double-Tap Heart Burst Animation */}
-            <AnimatePresence>
-              {heartBurst && (
-                <motion.div
-                  initial={{ scale: 0, opacity: 0 }}
-                  animate={{ scale: [0, 1.3, 1], opacity: [0, 1, 0] }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.85, ease: 'easeOut' }}
-                  className="absolute inset-0 flex items-center justify-center pointer-events-none z-20"
-                >
-                  <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-[0_4px_20px_rgba(244,63,94,0.6)]" />
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Floating Instagram Shopping Price Tag */}
-            <div className="absolute bottom-3 left-3 px-3 py-1.5 rounded-full bg-black/80 backdrop-blur-md text-white text-xs font-black shadow-lg border border-white/20 flex items-center space-x-1.5 pointer-events-none z-10">
-              <Tag className="w-3.5 h-3.5 text-brand-accent" />
-              <span>₦{service.price.toLocaleString()}</span>
-            </div>
-          </>
+          <AnimatePresence>
+            {heartBurst && (
+              <motion.div
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: [0, 1.3, 1], opacity: [0, 1, 0] }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.85, ease: 'easeOut' }}
+                className="absolute inset-0 flex items-center justify-center pointer-events-none z-20"
+              >
+                <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-[0_4px_20px_rgba(244,63,94,0.6)]" />
+              </motion.div>
+            )}
+          </AnimatePresence>
         }
       />
 
-      {/* Clean Instagram Pill-Free Dots BELOW Media (Matching Screenshot 1) */}
+      {/* Clean Instagram Carousel Dots Directly Below Media */}
       {mediaSlides.length > 1 && (
         <InstagramCarouselDots
           total={mediaSlides.length}
@@ -598,124 +586,131 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
         />
       )}
 
-      {/* 3. INSTAGRAM ACTION TOOLKIT BAR */}
-      <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3 border-b border-[#E9ECEF]/70 dark:border-[#222222]">
-        <div className="flex items-center space-x-3.5">
-          {/* Like */}
+      {/* 3. AUTHENTIC INSTAGRAM ACTION ROW (Left: Like · Chat · Share | Right: Bookmark — Zero Cropping) */}
+      <div className="px-3.5 sm:px-4 md:px-0 pt-2 pb-1 flex items-center justify-between">
+        <div className="flex items-center gap-3.5">
           <button
             type="button"
             onClick={onToggleLike}
-            className="p-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition-transform cursor-pointer"
+            aria-label={isLiked ? 'Unlike service' : 'Like service'}
             title={isLiked ? 'Unlike' : 'Like'}
+            className="-ml-1.5 p-1.5 text-[#111111] dark:text-white active:scale-90 transition-transform cursor-pointer"
           >
             <Heart
-              className={`w-6 h-6 transition-colors ${isLiked ? 'text-rose-500 fill-rose-500' : 'text-[#1A1A1A] dark:text-white'
+              className={`w-[24px] h-[24px] stroke-[1.9] transition-colors ${isLiked ? 'text-rose-500 fill-rose-500' : 'text-[#111111] dark:text-white'
                 }`}
             />
           </button>
 
-          {/* In-App Chat */}
-          <button
-            type="button"
-            onClick={handleOpenInAppChat}
-            className="p-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition-transform text-[#1A1A1A] dark:text-white hover:text-brand-interactive cursor-pointer"
-            title={`Message ${agent.name}`}
-            aria-label={`Message ${agent.name}`}
-          >
-            <MessageCircle className="w-5.5 h-5.5" />
-          </button>
+          {!isOwnProfile && (
+            <button
+              type="button"
+              onClick={handleOpenInAppChat}
+              aria-label={`Message ${agent.name}`}
+              title={`Message ${agent.name}`}
+              className="p-1.5 text-[#111111] dark:text-white hover:text-brand-interactive dark:hover:text-brand-accent active:scale-90 transition-all cursor-pointer"
+            >
+              <MessageCircle className="w-[23px] h-[23px] stroke-[1.9]" />
+            </button>
+          )}
 
-          {/* Share */}
           <button
             type="button"
             onClick={handleShareClick}
-            className="p-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition-transform text-[#1A1A1A] dark:text-white hover:text-brand-interactive cursor-pointer"
-            title="Share this service link"
+            aria-label={`Share ${service.name}`}
+            title="Share service link"
+            className="p-1.5 text-[#111111] dark:text-white hover:text-brand-interactive dark:hover:text-brand-accent active:scale-90 transition-all cursor-pointer"
           >
-            <Share2 className="w-5.5 h-5.5" />
-          </button>
-
-          {/* Bookmark */}
-          <button
-            type="button"
-            onClick={onToggleFavorite}
-            className="p-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition-transform cursor-pointer"
-            title={isFavorite ? 'Remove from saved' : 'Save service'}
-          >
-            <Bookmark
-              className={`w-6 h-6 transition-colors ${isFavorite ? 'text-amber-500 fill-amber-500' : 'text-[#1A1A1A] dark:text-white'
-                }`}
-            />
+            <Share2 className="w-[21px] h-[21px] stroke-[1.9]" />
           </button>
         </div>
 
-        {/* PRIMARY CONVERSION CTA: Book This Service Button (With generous padding & arranged typography) */}
         <button
-          onClick={() => onBookService(service)}
-          className="py-3 px-6 sm:py-3.5 sm:px-8 rounded-full bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white text-xs sm:text-sm font-black tracking-wide flex items-center space-x-2.5 shadow-[0_6px_22px_rgba(108,53,166,0.38)] hover:shadow-[0_8px_26px_rgba(108,53,166,0.5)] border-t border-white/25 active:scale-[0.98] transition-all cursor-pointer shrink-0"
+          type="button"
+          onClick={onToggleFavorite}
+          aria-label={isFavorite ? 'Remove from saved' : 'Save service'}
+          title={isFavorite ? 'Remove from saved' : 'Save service'}
+          className="-mr-1.5 p-1.5 text-[#111111] dark:text-white active:scale-90 transition-transform cursor-pointer"
         >
-          <Calendar className="w-4 h-4 shrink-0" />
-          <span>Book This Service</span>
+          <Bookmark
+            className={`w-[23px] h-[23px] stroke-[1.9] transition-colors ${isFavorite ? 'text-amber-500 fill-amber-500' : 'text-[#111111] dark:text-white'
+              }`}
+          />
         </button>
       </div>
 
-      {/* 4. CAPTION & SERVICE SPECS */}
-      <div className="px-4 py-3 sm:px-5 sm:py-4 space-y-2.5">
-        {/* Rating summary */}
-        <div className="flex items-center space-x-2 text-xs font-black text-[#1A1A1A] dark:text-white">
-          <span>{isLiked ? 'You and others liked this' : 'Verified Appointment Service'}</span>
-          <span>•</span>
-          <span className="flex items-center text-amber-500">
-            <Star className="w-3.5 h-3.5 fill-current mr-1" />
-            {service.rating > 0 ? service.rating.toFixed(1) : '5.0'} ({service.reviewCount || 1})
+      {/* 4. PRICE, CAPTION & DETAILS (Pure Unboxed Instagram Typography) */}
+      <div className="px-3.5 sm:px-4 md:px-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px]">
+          <span className="text-[15px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+            ₦{service.price.toLocaleString()}
           </span>
-        </div>
-
-        {/* Caption */}
-        <div>
-          <p className="text-xs sm:text-sm leading-relaxed text-[#262626] dark:text-[#E0E0E0]">
-            <span className="font-black text-[#1A1A1A] dark:text-white mr-1.5">{cleanHandle}</span>
-            <span className="font-bold text-brand-interactive mr-1.5">{service.name}:</span>
-            <span>
-              {isExpanded || (service.description && service.description.length <= 130)
-                ? service.description
-                : `${(service.description || '').slice(0, 130)}...`}
-            </span>
-            {service.description && service.description.length > 130 && (
-              <button
-                type="button"
-                onClick={() => setIsExpanded(!isExpanded)}
-                className="ml-1 text-xs font-bold text-[#6C757D] hover:text-brand-interactive cursor-pointer inline"
-              >
-                {isExpanded ? 'less' : 'more'}
-              </button>
+          <span className="text-[#8E8E8E]">·</span>
+          <span className="inline-flex items-center gap-1 font-semibold text-[#111111] dark:text-white tabular-nums">
+            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" />
+            <span>{service.rating > 0 ? service.rating.toFixed(1) : '5.0'}</span>
+            {service.reviewCount > 0 && (
+              <span className="font-normal text-[#6C6578] dark:text-[#9A95A6]">
+                ({service.reviewCount})
+              </span>
             )}
-          </p>
-        </div>
-
-        {/* Clean Flat Feature Tags (No rounded boxes) */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] sm:text-xs">
-          <span className="inline-flex items-center font-bold text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Doorstep Available
           </span>
-          <span className="text-gray-300 dark:text-[#444] font-black select-none">•</span>
-          <span className="font-bold text-brand-interactive dark:text-brand-accent">
-            Upfront Pricing
-          </span>
-          <span className="text-gray-300 dark:text-[#444] font-black select-none">•</span>
-          <span className="font-bold text-brand-interactive dark:text-brand-accent">
-            Live Availability
+          <span className="text-[#8E8E8E]">·</span>
+          <span className="text-[13px] font-medium text-[#5E586B] dark:text-[#A8A2B5]">
+            Doorstep available
           </span>
         </div>
 
-        {/* Link to Full Specs */}
-        <div className="pt-2 border-t border-[#E9ECEF]/50 dark:border-[#222222]/50">
+        <p className="text-[14px] leading-[1.48] text-[#191521] dark:text-[#EDEDED] break-words [overflow-wrap:anywhere]">
+          <span className="font-bold text-[#111111] dark:text-white mr-1.5">{cleanHandle}</span>
+          <span className="font-semibold text-[#111111] dark:text-white">{service.name}</span>
+          {service.description && (
+            <>
+              <span className="text-[#6C6578] dark:text-[#9A95A6]"> — </span>
+              <span>
+                {isExpanded || service.description.length <= 125
+                  ? service.description
+                  : `${service.description.slice(0, 125).trimEnd()}...`}
+              </span>
+              {service.description.length > 125 && (
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded(!isExpanded)}
+                  className="ml-1 text-[13px] font-semibold text-[#6C6578] dark:text-[#9A95A6] hover:text-[#111111] dark:hover:text-white cursor-pointer inline"
+                >
+                  {isExpanded ? 'less' : 'more'}
+                </button>
+              )}
+            </>
+          )}
+        </p>
+
+        {/* 5. COMPACT GOOGLE-ROUNDED BOOK CTA + DETAILS LINK */}
+        <div className="pt-2.5 flex items-center justify-between gap-3">
+          {!isOwnProfile ? (
+            <button
+              type="button"
+              onClick={() => onBookService(service)}
+              className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-[13.5px] sm:text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-[0.97] transition-all cursor-pointer shadow-sm shadow-brand-interactive/20 shrink-0"
+            >
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span>Book This Service</span>
+            </button>
+          ) : (
+            <Link
+              to={`/services/${service.slug || service.id}`}
+              className="min-h-[44px] px-6 py-2.5 rounded-full bg-[#EFEAF6] dark:bg-[#222222] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#2C2C2C] text-[13.5px] font-bold inline-flex items-center justify-center gap-2 active:scale-[0.97] transition-all shrink-0"
+            >
+              <span>View Listing</span>
+            </Link>
+          )}
+
           <Link
             to={`/services/${service.slug || service.id}`}
-            className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center space-x-1"
+            className="text-[13px] font-semibold text-[#6C6578] dark:text-[#9A95A6] hover:text-brand-interactive dark:hover:text-brand-accent transition-colors inline-flex items-center gap-1 py-2 shrink-0"
           >
-            <span>View complete service portfolio & reviews</span>
-            <ArrowRight className="w-3 h-3" />
+            <span>Details & reviews</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
       </div>
@@ -751,8 +746,18 @@ const AgentProfile: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ProfileTab>('services');
   const [communitySubTab, setCommunitySubTab] = useState<'followers' | 'following'>('followers');
 
-  // Share Modal state
+  // Share Modal & Avatar Lightbox state
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isAvatarLightboxOpen, setIsAvatarLightboxOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isAvatarLightboxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsAvatarLightboxOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAvatarLightboxOpen]);
 
   // Social state
   const [counts, setCounts] = useState<{ followers: number; following: number }>({ followers: 0, following: 0 });
@@ -890,7 +895,7 @@ const AgentProfile: React.FC = () => {
       agentId: realAgentId,
       agentName: loadedAgent.name,
       viewerId: user?.id,
-      viewerLocation: profile?.location || undefined
+      viewerLocation: currentUser?.address || profile?.location || undefined
     });
   };
 
@@ -1079,9 +1084,9 @@ const AgentProfile: React.FC = () => {
               <div className="h-10 bg-gray-200 dark:bg-white/10 rounded-xl w-2/3 animate-pulse" />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-0 -mx-4 md:mx-0 md:gap-6 pt-6">
+          <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 pt-6">
             {[...Array(6)].map((_, i) => (
-              <div key={i} className="aspect-square bg-gray-200 dark:bg-white/10 rounded-none md:rounded-2xl animate-pulse" />
+              <div key={i} className="aspect-[3/4] bg-gray-200 dark:bg-white/10 rounded-none md:rounded-2xl animate-pulse" />
             ))}
           </div>
         </div>
@@ -1209,18 +1214,23 @@ const AgentProfile: React.FC = () => {
           {/* ======================================================== */}
           <section className="hidden md:flex items-start space-x-10 lg:space-x-16 mb-8 pb-8 border-b border-[#E9ECEF] dark:border-[#222222]">
 
-            {/* PC Big Avatar: Clean circular portrait with restrained hairline ring */}
+            {/* PC Big Avatar: Tappable circular portrait with smooth photo expansion */}
             <div className="relative shrink-0 flex flex-col items-center">
-              <div className="w-36 h-36 lg:w-44 lg:h-44 aspect-square rounded-full overflow-hidden ring-[1.5px] ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#191621] shadow-md">
+              <button
+                type="button"
+                onClick={() => setIsAvatarLightboxOpen(true)}
+                aria-label={`View ${agent.name}'s profile photo`}
+                className="group relative w-36 h-36 lg:w-44 lg:h-44 aspect-square rounded-full overflow-hidden ring-[1.5px] ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#191621] shadow-md cursor-pointer active:scale-[0.97] transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0D0D0D]"
+              >
                 <img
                   src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
                   alt={agent.name}
                   onError={(e) => {
                     e.currentTarget.src = getInitialsSvg(agent.name);
                   }}
-                  className="w-full h-full rounded-full object-cover object-center block"
+                  className="w-full h-full rounded-full object-cover object-center block transition-transform duration-300 group-hover:scale-105"
                 />
-              </div>
+              </button>
             </div>
 
             {/* PC Right Details: Handle, Action Buttons, Stats, Name & Bio */}
@@ -1242,12 +1252,12 @@ const AgentProfile: React.FC = () => {
                 </h1>
 
                 <div className="flex items-center space-x-3 ml-auto">
-                  {/* Follow Button with 3D tactile perspective skew & sideways jiggle */}
+                  {/* Follow Button (Google-rounded) */}
                   {!isOwnProfile ? (
                     <button
                       onClick={() => handleToggleFollow(agent.id)}
                       disabled={followBusy === agent.id}
-                      className={`tactile-3d h-11 px-6 rounded-2xl text-sm font-black flex items-center space-x-2 disabled:opacity-60 cursor-pointer ${isAgentFollowed
+                      className={`tactile-3d h-11 px-6 rounded-full text-sm font-bold flex items-center space-x-2 disabled:opacity-60 cursor-pointer ${isAgentFollowed
                         ? 'bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] hover:border-rose-500/50 hover:text-rose-500 shadow-sm'
                         : 'bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white shadow-[0_4px_16px_rgba(108,53,166,0.35)] hover:shadow-[0_6px_22px_rgba(108,53,166,0.5)] border-t border-white/20'
                         }`}
@@ -1267,16 +1277,16 @@ const AgentProfile: React.FC = () => {
                   ) : (
                     <Link
                       to="/agent/dashboard?tab=profile"
-                      className="tactile-3d h-11 px-6 rounded-2xl text-sm font-black bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive shadow-sm"
+                      className="tactile-3d h-11 px-6 rounded-full text-sm font-bold bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive shadow-sm"
                     >
                       <span>Edit Profile</span>
                     </Link>
                   )}
 
-                  {/* Book Now Button with 3D tactile perspective skew & sideways jiggle */}
+                  {/* Book Now Button (Google-rounded) */}
                   <button
                     onClick={handleBookNowClick}
-                    className="tactile-3d h-11 px-6 rounded-2xl text-sm font-black bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white shadow-[0_4px_16px_rgba(108,53,166,0.35)] hover:shadow-[0_6px_22px_rgba(108,53,166,0.5)] border-t border-white/20 flex items-center space-x-2 cursor-pointer"
+                    className="tactile-3d h-11 px-6 rounded-full text-sm font-bold bg-gradient-to-r from-[#6C35A6] to-[#7B3DB8] text-white shadow-[0_4px_16px_rgba(108,53,166,0.35)] hover:shadow-[0_6px_22px_rgba(108,53,166,0.5)] border-t border-white/20 flex items-center space-x-2 cursor-pointer"
                   >
                     <Calendar className="w-4 h-4" />
                     <span>Book Now</span>
@@ -1287,7 +1297,7 @@ const AgentProfile: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleOpenSpecialistChat}
-                      className="tactile-3d h-11 px-4 rounded-2xl bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive hover:text-brand-interactive shadow-sm cursor-pointer"
+                      className="tactile-3d h-11 px-5 rounded-full bg-brand-surface dark:bg-[#1E1E1E] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#2D2D2D] flex items-center space-x-2 hover:border-brand-interactive hover:text-brand-interactive shadow-sm cursor-pointer text-sm font-bold"
                       title={`Message ${agent.name}`}
                     >
                       <MessageCircle className="w-4 h-4 text-brand-interactive" />
@@ -1298,7 +1308,7 @@ const AgentProfile: React.FC = () => {
                   {/* Custom Share Button (Opens Share Modal) */}
                   <button
                     onClick={() => setIsShareModalOpen(true)}
-                    className="tactile-3d h-11 w-11 rounded-2xl bg-brand-surface dark:bg-[#202020] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#333] flex items-center justify-center hover:text-brand-interactive cursor-pointer"
+                    className="tactile-3d h-11 w-11 rounded-full bg-brand-surface dark:bg-[#202020] text-[#1A1A1A] dark:text-white border border-[#E9ECEF] dark:border-[#333] flex items-center justify-center hover:text-brand-interactive cursor-pointer"
                     title="Share profile"
                   >
                     <Share2 className="w-4 h-4" />
@@ -1409,8 +1419,13 @@ const AgentProfile: React.FC = () => {
             {/* Row 1: Large Clean Circular Avatar + Handle + Open Unboxed Stats */}
             <div className="flex items-center gap-5 mb-4 pt-1">
 
-              {/* Generous Circular Portrait with Whisper-Subtle Ring (Zero Thick Cluttered Border) */}
-              <div className="w-[92px] h-[92px] sm:w-[104px] sm:h-[104px] aspect-square rounded-full overflow-hidden ring-[1.5px] ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#191621] shrink-0">
+              {/* Generous Tappable Circular Portrait — Expands to Full Photo Lightbox */}
+              <button
+                type="button"
+                onClick={() => setIsAvatarLightboxOpen(true)}
+                aria-label={`View ${agent.name}'s profile photo`}
+                className="w-[92px] h-[92px] sm:w-[104px] sm:h-[104px] aspect-square rounded-full overflow-hidden ring-[1.5px] ring-black/[0.08] dark:ring-white/[0.14] bg-brand-surface dark:bg-[#191621] shrink-0 cursor-pointer active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive"
+              >
                 <img
                   src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
                   alt={agent.name}
@@ -1419,7 +1434,7 @@ const AgentProfile: React.FC = () => {
                   }}
                   className="w-full h-full rounded-full object-cover object-center block"
                 />
-              </div>
+              </button>
 
               {/* Right Column: Handle + Open Pronounced Left-Aligned Stats (Zero Pills) */}
               <div className="flex-1 min-w-0">
@@ -1586,12 +1601,12 @@ const AgentProfile: React.FC = () => {
               )}
             </div>
 
-            {/* Row 3: Crisp Action Row — Primary Book Now + Secondary Follow + Compact Message Icon */}
+            {/* Row 3: Google-Rounded Action Row — Primary Book Now + Secondary Follow + Circular Message Icon */}
             <div className="flex items-center gap-2 mb-2">
               <button
                 type="button"
                 onClick={handleBookNowClick}
-                className="flex-1 min-h-[42px] px-4 rounded-xl bg-brand-interactive hover:bg-[#5B2B8E] text-white text-[14px] font-bold flex items-center justify-center gap-1.5 active:scale-[0.97] transition-all cursor-pointer"
+                className="flex-1 min-h-[44px] px-5 rounded-full bg-brand-interactive hover:bg-[#5B2B8E] text-white text-[14px] font-bold flex items-center justify-center gap-1.5 active:scale-[0.97] transition-all cursor-pointer"
               >
                 <Calendar className="w-4 h-4 shrink-0" />
                 <span>Book Now</span>
@@ -1602,10 +1617,7 @@ const AgentProfile: React.FC = () => {
                   type="button"
                   onClick={() => handleToggleFollow(agent.id)}
                   disabled={followBusy === agent.id}
-                  className={`flex-1 min-h-[42px] px-4 rounded-xl text-[14px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 active:scale-[0.97] transition-all cursor-pointer ${isAgentFollowed
-                    ? 'bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030]'
-                    : 'bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030]'
-                    }`}
+                  className="flex-1 min-h-[44px] px-5 rounded-full text-[14px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 active:scale-[0.97] transition-all cursor-pointer bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030]"
                 >
                   {isAgentFollowed ? (
                     <>
@@ -1622,7 +1634,7 @@ const AgentProfile: React.FC = () => {
               ) : (
                 <Link
                   to="/agent/dashboard?tab=profile"
-                  className="flex-1 min-h-[42px] px-4 rounded-xl text-[14px] font-bold bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030] flex items-center justify-center active:scale-[0.97] transition-all"
+                  className="flex-1 min-h-[44px] px-5 rounded-full text-[14px] font-bold bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030] flex items-center justify-center active:scale-[0.97] transition-all"
                 >
                   <span>Edit Profile</span>
                 </Link>
@@ -1632,7 +1644,7 @@ const AgentProfile: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleOpenSpecialistChat}
-                  className="w-[42px] h-[42px] rounded-xl bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030] flex items-center justify-center shrink-0 active:scale-95 transition-all cursor-pointer"
+                  className="w-[44px] h-[44px] rounded-full bg-[#EFEAF6] dark:bg-[#262626] text-[#191521] dark:text-white hover:bg-[#E4DCF0] dark:hover:bg-[#303030] flex items-center justify-center shrink-0 active:scale-95 transition-all cursor-pointer"
                   title={`Message ${agent.name}`}
                   aria-label={`Message ${agent.name}`}
                 >
@@ -1770,39 +1782,27 @@ const AgentProfile: React.FC = () => {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.15 }}
               >
-                {/* 1. NUDGE TOOLKIT BANNER (when customer clicks Book Now or opens with ?book=true) */}
+                {/* 1. QUIET BOOKING GUIDE BAR (when customer clicks Book Now or opens with ?book=true) */}
                 <AnimatePresence>
                   {isBookingNudgeActive && (
                     <motion.div
-                      initial={{ opacity: 0, y: -12, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -12, scale: 0.98 }}
-                      className="mb-6 p-4 sm:p-5 rounded-2xl md:rounded-3xl bg-gradient-to-r from-brand-interactive/15 via-[#32104D]/10 to-brand-interactive/10 border border-brand-interactive/30 shadow-lg relative overflow-hidden"
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      className="mb-3 px-3.5 py-2.5 rounded-xl bg-brand-interactive/[0.06] dark:bg-brand-interactive/[0.14] border border-brand-interactive/15 flex items-center justify-between gap-3"
                     >
-                      <div className="flex items-start sm:items-center justify-between gap-3">
-                        <div className="flex items-start sm:items-center space-x-3.5">
-                          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-brand-interactive text-white flex items-center justify-center shrink-0 shadow-md">
-                            <Calendar className="w-5 h-5 sm:w-6 sm:h-6" />
-                          </div>
-                          <div>
-                            <div className="flex items-center space-x-2 flex-wrap">
-                              <h3 className="text-sm sm:text-base font-black text-[#1A1A1A] dark:text-white">
-                                Choose your service
-                              </h3>
-                            </div>
-                            <p className="text-xs sm:text-sm text-[#4A4A4A] dark:text-[#CCCCCC] mt-0.5 font-medium leading-relaxed">
-                              Explore {agent.name.split(' ')[0]}'s services below. Tap <span className="font-bold text-brand-interactive">"Book This Service"</span> on any post to schedule your appointment.
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => setIsBookingNudgeActive(false)}
-                          className="p-1.5 rounded-xl text-[#6C757D] hover:text-[#1A1A1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
-                          title="Dismiss guide"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
+                      <p className="text-xs sm:text-[13px] font-medium text-[#191521] dark:text-[#EDEDED] leading-snug">
+                        Pick any service from {agent.name.split(' ')[0]} below and tap{' '}
+                        <span className="font-bold text-brand-interactive dark:text-brand-accent">Book This Service</span>.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setIsBookingNudgeActive(false)}
+                        aria-label="Dismiss guide"
+                        className="p-1 rounded-full text-[#6C6578] hover:text-[#111111] dark:hover:text-white transition-colors cursor-pointer shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -1821,8 +1821,8 @@ const AgentProfile: React.FC = () => {
                               type="button"
                               onClick={() => setSelectedCategoryFilter(cat)}
                               className={`relative pb-3 text-[13.5px] sm:text-[14px] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${isActive
-                                  ? 'font-bold text-[#111111] dark:text-white'
-                                  : 'font-medium text-[#7D758C] dark:text-[#8E889B] hover:text-[#111111] dark:hover:text-white'
+                                ? 'font-bold text-[#111111] dark:text-white'
+                                : 'font-medium text-[#7D758C] dark:text-[#8E889B] hover:text-[#111111] dark:hover:text-white'
                                 }`}
                             >
                               {cat === 'all' ? (
@@ -1856,8 +1856,8 @@ const AgentProfile: React.FC = () => {
                           aria-pressed={serviceViewMode === 'grid'}
                           title="Grid view"
                           className={`p-1 transition-colors cursor-pointer active:scale-90 ${serviceViewMode === 'grid'
-                              ? 'text-[#111111] dark:text-white'
-                              : 'text-[#8E889B] dark:text-[#666075] hover:text-[#111111] dark:hover:text-white'
+                            ? 'text-[#111111] dark:text-white'
+                            : 'text-[#8E889B] dark:text-[#666075] hover:text-[#111111] dark:hover:text-white'
                             }`}
                         >
                           <LayoutGrid className="w-[18px] h-[18px]" />
@@ -1869,8 +1869,8 @@ const AgentProfile: React.FC = () => {
                           aria-pressed={serviceViewMode === 'feed'}
                           title="Feed view"
                           className={`p-1 transition-colors cursor-pointer active:scale-90 ${serviceViewMode === 'feed'
-                              ? 'text-[#111111] dark:text-white'
-                              : 'text-[#8E889B] dark:text-[#666075] hover:text-[#111111] dark:hover:text-white'
+                            ? 'text-[#111111] dark:text-white'
+                            : 'text-[#8E889B] dark:text-[#666075] hover:text-[#111111] dark:hover:text-white'
                             }`}
                         >
                           <Rows3 className="w-[18px] h-[18px]" />
@@ -1878,10 +1878,10 @@ const AgentProfile: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Mode 1: Instagram Post Feed */}
+                    {/* Mode 1: Seamless Edge-to-Edge Instagram Post Feed (No Separate Boxed Cards) */}
                     {serviceViewMode === 'feed' ? (
-                      <div className="max-w-xl mx-auto space-y-6 sm:space-y-8">
-                        {filteredServices.map((service, idx) => (
+                      <div className="-mx-3.5 sm:-mx-4 md:mx-auto md:max-w-[540px] divide-y divide-black/[0.08] dark:divide-white/[0.09]">
+                        {filteredServices.map((service) => (
                           <InstagramServicePostCard
                             key={service.id}
                             service={service}
@@ -1889,6 +1889,7 @@ const AgentProfile: React.FC = () => {
                             cleanHandle={cleanHandle}
                             isLiked={likedIds.includes(service.id)}
                             isFavorite={favoriteIds.includes(service.id)}
+                            isOwnProfile={isOwnProfile}
                             onToggleLike={(e) => handleToggleLike(service.id, e)}
                             onToggleFavorite={(e) => handleToggleFavorite(service.id, e)}
                             onBookService={(s) => {
@@ -1900,13 +1901,12 @@ const AgentProfile: React.FC = () => {
                               navigate(`/book/${s.id}`);
                             }}
                             onOpenChat={handleOpenSpecialistChat}
-                            isNudged={isBookingNudgeActive && idx === 0}
                           />
                         ))}
                       </div>
                     ) : (
                       /* Mode 2: Modern Instagram Tall Portrait 3:4 Grid (Zero Pills, Razor-Thin Dividers) */
-                      <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 lg:gap-5">
+                      <div className="grid grid-cols-3 gap-[2px] -mx-3.5 sm:-mx-4 md:mx-0 md:gap-4 lg:gap-5">
                         {filteredServices.map((service) => {
                           const isVideo = isVideoUrl(service.image);
                           const isLiked = likedIds.includes(service.id);
@@ -1927,7 +1927,7 @@ const AgentProfile: React.FC = () => {
                               onClick={() => {
                                 setServiceViewMode('feed');
                                 setTimeout(() => {
-                                  document.getElementById(`post-service-${service.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                  document.getElementById(`post-service-${service.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                                 }, 60);
                               }}
                             >
@@ -2047,7 +2047,7 @@ const AgentProfile: React.FC = () => {
                                         e.stopPropagation();
                                         setServiceViewMode('feed');
                                         setTimeout(() => {
-                                          document.getElementById(`post-service-${service.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                          document.getElementById(`post-service-${service.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                                         }, 60);
                                       }}
                                       className="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
@@ -2079,7 +2079,7 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
               >
                 {reelItems.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 lg:gap-5">
+                  <div className="grid grid-cols-3 gap-[2px] -mx-3.5 sm:-mx-4 md:mx-0 md:gap-4 lg:gap-5">
                     {reelItems.map((reel) => (
                       <div
                         key={reel.id}
@@ -2250,7 +2250,7 @@ const AgentProfile: React.FC = () => {
                 transition={{ duration: 0.15 }}
               >
                 {likedServices.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-[2px] -mx-4 md:mx-0 md:gap-4 lg:gap-5">
+                  <div className="grid grid-cols-3 gap-[2px] -mx-3.5 sm:-mx-4 md:mx-0 md:gap-4 lg:gap-5">
                     {likedServices.map((service) => (
                       <div
                         key={service.id}
@@ -2314,7 +2314,71 @@ const AgentProfile: React.FC = () => {
 
       </main>
 
-      {/* 6. CUSTOM SHARE MODAL */}
+      {/* 6. EXPANDED PROFILE PHOTO LIGHTBOX */}
+      <AnimatePresence>
+        {isAvatarLightboxOpen && agent && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setIsAvatarLightboxOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${agent.name} profile photo`}
+            className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-xl flex flex-col items-center justify-center p-6"
+          >
+            <button
+              type="button"
+              onClick={() => setIsAvatarLightboxOpen(false)}
+              aria-label="Close profile photo"
+              className="fixed top-5 right-5 w-11 h-11 rounded-full bg-white/12 hover:bg-white/22 text-white flex items-center justify-center active:scale-90 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <motion.div
+              initial={{ scale: 0.72, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.78, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex flex-col items-center gap-5"
+            >
+              <div className="w-[min(84vw,400px)] aspect-square rounded-full overflow-hidden ring-1 ring-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.65)] bg-[#191621]">
+                <img
+                  src={agent.image && agent.image.trim() !== '' ? agent.image : getInitialsSvg(agent.name)}
+                  alt={agent.name}
+                  onError={(e) => {
+                    e.currentTarget.src = getInitialsSvg(agent.name);
+                  }}
+                  className="w-full h-full rounded-full object-cover object-center block"
+                />
+              </div>
+
+              <div className="text-center space-y-0.5">
+                <p className="text-base sm:text-lg font-bold text-white inline-flex items-center gap-1.5">
+                  <span>{agent.name}</span>
+                  {agent.verificationStatus === VerificationStatus.VERIFIED && (
+                    <BadgeCheck
+                      className="w-[18px] h-[18px] shrink-0"
+                      fill="#1D9BF0"
+                      stroke="#FFFFFF"
+                      strokeWidth={2}
+                      aria-label="Verified beauty agent"
+                    />
+                  )}
+                </p>
+                <p className="text-xs sm:text-sm font-medium text-white/65">
+                  {cleanHandle}
+                </p>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 7. CUSTOM SHARE MODAL */}
       {agent && (
         <ShareModal
           isOpen={isShareModalOpen}
