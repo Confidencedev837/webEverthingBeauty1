@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import {
+  buildInternalFunctionHeaders,
   consumeRateLimit,
   extractClientIp,
   hashIdentifier,
@@ -184,10 +185,7 @@ serve(async (req: Request) => {
     const sendEmailUrl = `${supabaseUrl}/functions/v1/send-email`;
     const emailRes = await fetch(sendEmailUrl, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${serviceRoleKey}`,
-        "Content-Type": "application/json",
-      },
+      headers: buildInternalFunctionHeaders(serviceRoleKey),
       body: JSON.stringify({
         recipientUserId,
         template: "CHAT_UNREAD_ALERT",

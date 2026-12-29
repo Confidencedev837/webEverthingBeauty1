@@ -623,10 +623,18 @@ export async function fetchBookingLifecycleEvents(
   }));
 }
 
-/** Manually triggers the Admin Daily Operations & Safety Summary email to ebeautyuniversal@gmail.com. */
-export async function sendAdminSummaryDigestNow(): Promise<{ success: boolean; error?: string }> {
+/** Manually triggers the Admin Operations & Urgent Summary email to ebeautyuniversal@gmail.com and confidenceorok30@gmail.com. */
+export async function sendAdminSummaryDigestNow(): Promise<{
+  success: boolean;
+  recipients?: string[];
+  error?: string;
+}> {
   try {
-    const { data, error } = await supabase.functions.invoke<{ success: boolean; error?: string }>(
+    const { data, error } = await supabase.functions.invoke<{
+      success: boolean;
+      recipients?: string[];
+      error?: string;
+    }>(
       'monitor-live-visits',
       { body: { mode: 'send_digest_now' } }
     );

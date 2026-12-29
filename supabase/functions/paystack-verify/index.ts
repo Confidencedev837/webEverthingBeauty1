@@ -1,6 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { enforceRateLimit } from "../_shared/rateLimit.ts";
+import {
+  buildInternalFunctionHeaders,
+  enforceRateLimit,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -334,11 +337,7 @@ serve(async (req: Request) => {
 
         const paidAmountNgn = Math.round(paidAmountKobo / 100);
         const emailEndpoint = `${supabaseUrl}/functions/v1/send-email`;
-        const emailHeaders = {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${serviceRoleKey}`,
-          apikey: serviceRoleKey,
-        };
+        const emailHeaders = buildInternalFunctionHeaders(serviceRoleKey);
         const baseEmailData = {
           bookingId: booking.id,
           customerName: customerProfile?.full_name || "Valued Customer",

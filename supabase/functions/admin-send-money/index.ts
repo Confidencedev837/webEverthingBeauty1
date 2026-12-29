@@ -276,7 +276,6 @@ serve(async (req: Request) => {
   const emailEndpoint = `${supabaseUrl}/functions/v1/send-email`;
   const emailHeaders = {
     "Content-Type": "application/json",
-    Authorization: `Bearer ${serviceRoleKey}`,
     apikey: serviceRoleKey,
   };
 
@@ -304,7 +303,7 @@ serve(async (req: Request) => {
       method: "POST",
       headers: emailHeaders,
       body: JSON.stringify({
-        to: "ebeautyuniversal@gmail.com",
+        to: ["ebeautyuniversal@gmail.com", "confidenceorok30@gmail.com"],
         template: "ADMIN_ALERT",
         data: {
           severity: "info",

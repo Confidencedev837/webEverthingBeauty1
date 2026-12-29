@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { enforceRateLimit } from "../_shared/rateLimit.ts";
+import {
+  ADMIN_NOTIFICATION_EMAILS,
+  buildInternalFunctionHeaders,
+  enforceRateLimit,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -39,7 +43,7 @@ interface RefundPayload {
   accountName?: string;
 }
 
-const ADMIN_ALERT_EMAIL = "ebeautyuniversal@gmail.com";
+const ADMIN_ALERT_EMAILS = [...ADMIN_NOTIFICATION_EMAILS];
 
 async function recordAndEmailAdminAlert(params: {
   admin: SupabaseClient;
@@ -88,13 +92,9 @@ async function recordAndEmailAdminAlert(params: {
   try {
     await fetch(`${params.supabaseUrl}/functions/v1/send-email`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${params.serviceRoleKey}`,
-        apikey: params.supabaseAnonKey,
-      },
+      headers: buildInternalFunctionHeaders(params.serviceRoleKey),
       body: JSON.stringify({
-        to: ADMIN_ALERT_EMAIL,
+        to: ADMIN_ALERT_EMAILS,
         template: "ADMIN_ALERT",
         data: {
           bookingId: params.bookingId,

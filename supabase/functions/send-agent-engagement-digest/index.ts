@@ -1,5 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import {
+  buildInternalFunctionHeaders,
+  isServiceRoleBearer,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -49,12 +53,11 @@ serve(async (req: Request) => {
     return jsonResponse({ success: false, error: "Server configuration missing" }, 503);
   }
 
-  // Authorize via x-monitor-secret OR service-role Bearer token
+  // Authorize via x-monitor-secret OR service-role key
   const reqSecret = (req.headers.get("x-monitor-secret") || "").trim();
-  const authHeader = (req.headers.get("Authorization") || "").trim();
   const authorized =
     (cronSecret && reqSecret === cronSecret) ||
-    authHeader === `Bearer ${serviceRoleKey}`;
+    isServiceRoleBearer(req, serviceRoleKey);
 
   if (!authorized) {
     return jsonResponse({ success: false, error: "Unauthorized" }, 401);
@@ -92,11 +95,7 @@ serve(async (req: Request) => {
 
   const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const emailEndpoint = `${supabaseUrl}/functions/v1/send-email`;
-  const emailHeaders = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${serviceRoleKey}`,
-    apikey: serviceRoleKey,
-  };
+  const emailHeaders = buildInternalFunctionHeaders(serviceRoleKey);
 
   let emailsSent = 0;
   let agentsSkippedRateCap = 0;

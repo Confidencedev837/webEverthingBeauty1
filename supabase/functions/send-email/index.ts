@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import {
+  ADMIN_NOTIFICATION_EMAILS,
   enforceRateLimit,
   extractClientIp,
   hashIdentifier,
@@ -19,7 +20,7 @@ const SOCIAL_SIGNAL_TEMPLATES = new Set<EmailTemplateType>([
   "SOCIAL_SERVICE_MILESTONE",
 ]);
 
-const SUPPORT_INBOX_EMAIL = "ebeautyuniversal@gmail.com";
+const SUPPORT_INBOX_EMAILS = [...ADMIN_NOTIFICATION_EMAILS];
 
 function isPrivateOrLoopbackIp(ip: string): boolean {
   if (!ip) return true;
@@ -786,10 +787,48 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
 
     case "ADMIN_DAILY_DIGEST": {
       const lines = Array.isArray(data.recentAlertLines) ? data.recentAlertLines : [];
+      const urgentLines = Array.isArray(data.urgentActionLines) ? data.urgentActionLines : [];
+      const topServices = Array.isArray(data.topServiceLines) ? data.topServiceLines : [];
+      const activeAreas = Array.isArray(data.activeAreas) ? data.activeAreas : [];
+      const periodLabel = String(data.periodLabel || "Operations & Activity Summary");
+      const hasUrgent =
+        urgentLines.length > 0 ||
+        Number(data.openIncidentsCount || 0) > 0 ||
+        Number(data.urgentAlertsCount || 0) > 0;
+
+      const urgentHtml = hasUrgent
+        ? `<div style="margin:0 0 18px;border-left:4px solid #E11D48;padding:8px 0 8px 16px;">
+             <div style="font-size:13px;font-weight:700;color:#BE123C;margin-bottom:6px;">Needs urgent attention</div>
+             ${(urgentLines.length > 0 ? urgentLines : ["Open urgent alerts or safety incidents require immediate review on Admin Dashboard."])
+               .slice(0, 8)
+               .map(
+                 (item: string) =>
+                   `<div style="font-size:13px;line-height:1.55;color:#191421;margin-bottom:4px;">• ${escapeHtml(String(item))}</div>`
+               )
+               .join("")}
+           </div>`
+        : `<div style="margin:0 0 18px;border-left:3px solid #10B981;padding:6px 0 6px 14px;font-size:13px;color:#065F46;">
+             No urgent safety incidents or unresolved critical alerts right now.
+           </div>`;
+
+      const topServicesHtml =
+        topServices.length > 0
+          ? `<div style="margin:18px 0 8px;">
+               <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Top viewed services</div>
+               ${topServices
+                 .slice(0, 5)
+                 .map(
+                   (line: string) =>
+                     `<div style="border-left:2px solid #6C35A6;padding:2px 0 2px 12px;margin-bottom:6px;font-size:13px;color:#3F3A4C;">${escapeHtml(String(line))}</div>`
+                 )
+                 .join("")}
+             </div>`
+          : "";
+
       const alertsHtml =
         lines.length > 0
           ? `<div style="margin:18px 0 8px;">
-               <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Recent dashboard alerts</div>
+               <div style="font-size:13px;font-weight:700;color:#191421;margin-bottom:8px;">Recent platform alerts</div>
                ${lines
             .slice(0, 6)
             .map(
@@ -798,33 +837,44 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
             )
             .join("")}
              </div>`
-          : `<p style="margin:14px 0 0;font-size:13px;color:#6E657A;">No unresolved alerts logged recently.</p>`;
+          : "";
 
       return {
-        subject: `Daily Operations & Safety Summary — ${data.dateLabel || "Everything Beauty"}`,
+        subject: `${hasUrgent ? "[Attention Needed] " : ""}${periodLabel} — ${data.dateLabel || "Everything Beauty"}`,
         html: renderEmailShell({
-          preheader: `Bookings, escrow, Booking Protection revenue, and safety status for ${data.dateLabel || "today"}.`,
-          heading: `Daily operations summary`,
+          preheader: `Live views, bookings, urgent alerts, escrow, and signups for ${data.dateLabel || "today"}.`,
+          heading: periodLabel,
           bodyHtml: `
-            <p style="margin:0 0 12px;">Hi Everything Beauty Admin,</p>
-            <p style="margin:0 0 14px;">Here is your live platform summary for <strong>${escapeHtml(data.dateLabel || "today")}</strong>:</p>
+            <p style="margin:0 0 12px;">Hi Everything Beauty Team,</p>
+            <p style="margin:0 0 14px;">Here is your automated live platform report for <strong>${escapeHtml(data.dateLabel || "today")}</strong>:</p>
+            ${urgentHtml}
+            <div style="font-size:13px;font-weight:700;color:#191421;margin:14px 0 4px;">Traffic &amp; engagement</div>
             ${renderDetailRows([
-            { label: "New bookings (24h)", value: String(data.bookings24h ?? 0) },
+            { label: "Total service views (24h / all-time)", value: `${data.views24h ?? 0} today · ${data.totalViews ?? 0} total` },
+            { label: "Likes & saves", value: `${data.totalLikes ?? 0} likes · ${data.totalSaves ?? 0} saves` },
+            { label: "Active visitor areas", value: activeAreas.length > 0 ? activeAreas.join(", ") : "Tracking live visits" },
+            { label: "New signups (24h)", value: `${data.newSignups24h ?? 0} (${data.totalCustomers ?? 0} customers · ${data.verifiedAgents ?? 0} verified beauty agents)` },
+            { label: "Live services & reviews", value: `${data.totalServices ?? 0} services · ${data.totalReviews ?? 0} reviews` },
+          ])}
+            <div style="font-size:13px;font-weight:700;color:#191421;margin:18px 0 4px;">Bookings, escrow &amp; operations</div>
+            ${renderDetailRows([
+            { label: "New bookings (24h / total)", value: `${data.bookings24h ?? 0} in 24h · ${data.totalBookings ?? 0} total` },
             { label: "Active visits in progress", value: String(data.activeInProgress ?? 0) },
             { label: "Gross paid volume", value: formatNaira(data.grossPaidNgn) || "₦0" },
             { label: "Active in escrow", value: formatNaira(data.activeEscrowNgn) || "₦0" },
-            { label: "Booking Protection fees (commission)", value: formatNaira(data.commissionEarnedNgn) || "₦0" },
+            { label: "Booking Protection fees", value: formatNaira(data.commissionEarnedNgn) || "₦0" },
             { label: "Released payouts", value: formatNaira(data.payoutsReleasedNgn) || "₦0" },
-            { label: "Total refunded", value: formatNaira(data.refundsTotalNgn) || "₦0" },
-            { label: "Unread dashboard alerts", value: String(data.unreadAlertsCount ?? 0) },
-            { label: "Open safety incidents", value: String(data.openIncidentsCount ?? 0) },
-            { label: "Pending beauty agent verifications", value: String(data.pendingVerificationsCount ?? 0) },
+            { label: "Refunded / pending refunds", value: `${formatNaira(data.refundsTotalNgn) || "₦0"} / ${formatNaira(data.pendingRefundsNgn) || "₦0"}` },
+            { label: "Pending verifications", value: String(data.pendingVerificationsCount ?? 0) },
+            { label: "Open support desk chats", value: String(data.openSupportCount ?? 0) },
+            { label: "Unread alerts / safety incidents", value: `${data.unreadAlertsCount ?? 0} unread · ${data.openIncidentsCount ?? 0} open incidents` },
           ])}
+            ${topServicesHtml}
             ${alertsHtml}
           `,
           ctaLabel: "Open Admin Dashboard",
-          ctaUrl: `${APP_URL}/admin/dashboard?tab=alerts`,
-          footerNote: "Sent periodically to ebeautyuniversal@gmail.com from Everything Beauty Operations.",
+          ctaUrl: `${APP_URL}/admin/dashboard`,
+          footerNote: "Sent automatically to ebeautyuniversal@gmail.com and confidenceorok30@gmail.com by Everything Beauty Operations.",
         }),
       };
     }
@@ -858,7 +908,7 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
           `,
           ctaLabel: "Review on Admin Dashboard",
           ctaUrl: `${APP_URL}/admin/dashboard?tab=alerts`,
-          footerNote: "Sent automatically by Everything Beauty Operations to ebeautyuniversal@gmail.com.",
+          footerNote: "Sent automatically by Everything Beauty Operations to ebeautyuniversal@gmail.com and confidenceorok30@gmail.com.",
         }),
       };
     }
@@ -1572,8 +1622,8 @@ serve(async (req: Request) => {
             adminClient,
           });
           if (limited) return limited;
-          // Force contact form messages strictly to Everything Beauty's support inbox
-          payload.to = SUPPORT_INBOX_EMAIL;
+          // Force contact form messages strictly to Everything Beauty's company inboxes
+          payload.to = SUPPORT_INBOX_EMAILS;
           payload.recipientUserId = undefined;
         } else {
           // WELCOME_CLIENT / WELCOME_AGENT right after signup

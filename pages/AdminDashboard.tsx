@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'framer-motion';
 import {
   Activity,
@@ -38,7 +38,12 @@ import {
   Download,
   Pencil,
   Trash2,
+  Eye,
+  Heart,
+  Bookmark,
+  Radio,
 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
   VerificationStatus,
@@ -264,6 +269,10 @@ const AdminDashboard: React.FC = () => {
   const [lifecycleByBooking, setLifecycleByBooking] = useState<Record<string, BookingLifecycleEvent[]>>({});
   const [loadingTimelineId, setLoadingTimelineId] = useState<string | null>(null);
   const [sendingDigest, setSendingDigest] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const realtimeTimerRef = useRef<number | null>(null);
 
   // Strict route guard: only authenticated ADMIN users may view AdminDashboard
   useEffect(() => {
@@ -300,7 +309,7 @@ const AdminDashboard: React.FC = () => {
     async (isManual = false) => {
       if (!user || role !== UserRole.ADMIN) return;
       if (isManual) setRefreshing(true);
-      else if (!snapshot) setLoading(true);
+      else if (!hasLoadedOnceRef.current) setLoading(true);
 
       try {
         const [
@@ -351,6 +360,8 @@ const AdminDashboard: React.FC = () => {
         setManualTransfers(transfersRes);
         setAdminServices(servicesAdminRes);
         setAdminReviews(reviewsAdminRes);
+        hasLoadedOnceRef.current = true;
+        setLastSyncedAt(new Date().toISOString());
         if (isManual) {
           setSignedKycUrls({});
         }
@@ -363,18 +374,65 @@ const AdminDashboard: React.FC = () => {
         setRefreshing(false);
       }
     },
-    [user, role, snapshot, showSnackbar]
+    [user, role, showSnackbar]
   );
 
   useEffect(() => {
-    if (!authLoading && user && role === UserRole.ADMIN) {
+    if (authLoading || !user || role !== UserRole.ADMIN) return;
+
+    void loadAdminData(false);
+
+    // Fallback poll every 45s alongside real-time Postgres change streaming
+    const timer = window.setInterval(() => {
       void loadAdminData(false);
-      const timer = setInterval(() => {
+    }, 45_000);
+
+    const scheduleRealtimeRefresh = () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
         void loadAdminData(false);
-      }, 30_000);
-      return () => clearInterval(timer);
+      }, 650);
+    };
+
+    const realtimeTables = [
+      'bookings',
+      'admin_alerts',
+      'services',
+      'service_engagement_events',
+      'service_likes',
+      'favorites',
+      'support_threads',
+      'profiles',
+      'reviews',
+      'specialist_verifications',
+    ] as const;
+
+    let channel = supabase.channel('eb-admin-live-ops');
+    for (const table of realtimeTables) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        scheduleRealtimeRefresh
+      );
     }
-  }, [authLoading, user, role]);
+
+    channel.subscribe((status) => {
+      setRealtimeConnected(status === 'SUBSCRIBED');
+    });
+
+    return () => {
+      window.clearInterval(timer);
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
+      }
+      void supabase.removeChannel(channel);
+      setRealtimeConnected(false);
+    };
+  }, [authLoading, user, role, loadAdminData]);
 
   const handleVerify = async (agentId: string) => {
     setProcessingId(agentId);
@@ -564,7 +622,10 @@ const AdminDashboard: React.FC = () => {
     const res = await sendAdminSummaryDigestNow();
     setSendingDigest(false);
     if (res.success) {
-      showSnackbar('Operations & alerts summary sent to ebeautyuniversal@gmail.com.', 'success');
+      showSnackbar(
+        'Summary email sent to ebeautyuniversal@gmail.com and confidenceorok30@gmail.com.',
+        'success'
+      );
     } else {
       showSnackbar(res.error || 'Could not send summary email right now.', 'error');
     }
@@ -1234,11 +1295,31 @@ const AdminDashboard: React.FC = () => {
                         ? 'Safety escalations, payout flags, refund events, and account notices.'
                         : activeTab === 'users'
                           ? 'Search accounts, edit profiles, verify or ban members, delete test accounts, send payouts, or email directly.'
-                          : 'Real-time bookings, Paystack escrow, refunds, signups, and customer support.'}
+                          : 'Real-time traffic, bookings, Paystack escrow, refunds, signups, and customer support.'}
+                </p>
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {realtimeConnected ? 'Live updates connected' : 'Syncing live data'}
+                    {lastSyncedAt ? ` · synced ${formatChatListTimestamp(lastSyncedAt)}` : ''}
+                  </span>
                 </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={sendingDigest}
+                  onClick={() => void handleSendSummaryEmailNow()}
+                  className="min-h-[42px] px-4 py-2 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                >
+                  {sendingDigest ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Mail className="w-3.5 h-3.5" />
+                  )}
+                  <span>{sendingDigest ? 'Sending...' : 'Send Summary'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void loadAdminData(true)}
@@ -1247,14 +1328,6 @@ const AdminDashboard: React.FC = () => {
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                   <span>Refresh</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsSignOutModalOpen(true)}
-                  className="lg:hidden min-h-[42px] px-4 py-2 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
                 </button>
               </div>
             </header>
@@ -1367,8 +1440,10 @@ const AdminDashboard: React.FC = () => {
                 {/* Operational Counts */}
                 <section className="grid grid-cols-2 sm:grid-cols-5 gap-4 pb-5 border-b border-[#E5DCF2] dark:border-white/[0.08] text-sm">
                   <div>
-                    <div className="text-lg font-bold tabular-nums">{stats?.todayBookings || 0}</div>
-                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Visits today</div>
+                    <div className="text-lg font-bold tabular-nums">{stats?.totalBookings || 0}</div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
+                      Total bookings · {stats?.todayBookings || 0} today
+                    </div>
                   </div>
                   <div>
                     <div className="text-lg font-bold tabular-nums">
@@ -1384,13 +1459,253 @@ const AdminDashboard: React.FC = () => {
                     <div className="text-lg font-bold tabular-nums">
                       {stats?.totalCustomers || 0} / {stats?.verifiedSpecialists || 0}
                     </div>
-                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Customers / Verified Beauty Agents</div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
+                      Customers / Verified Beauty Agents
+                    </div>
                   </div>
                   <div>
                     <div className="text-lg font-bold tabular-nums">
                       {stats?.totalServices || 0} · {stats?.averageRating || 0} avg
                     </div>
                     <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Services &amp; Rating</div>
+                  </div>
+                </section>
+
+                {/* Live Platform Traffic, Views, Likes & Saves Analytics */}
+                <section
+                  aria-label="Live platform traffic and engagement"
+                  className="pb-6 border-b border-[#E5DCF2] dark:border-white/[0.08] space-y-5"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-[#191521] dark:text-white">
+                        Live Traffic &amp; Engagement
+                      </h2>
+                      <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        Real views, likes, saves, and visitor locations updated automatically as people browse.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectAdminTab('catalog')}
+                      className="text-xs font-bold text-brand-interactive dark:text-brand-accent hover:underline inline-flex items-center gap-1 self-start sm:self-auto cursor-pointer"
+                    >
+                      <span>Manage Services &amp; Reviews</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                    <div>
+                      <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Total Views</span>
+                      </div>
+                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
+                        {(stats?.totalViews || 0).toLocaleString()}
+                      </div>
+                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        {stats?.views24h || 0} in the last 24h
+                      </p>
+                    </div>
+                    <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                      <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 inline-flex items-center gap-1.5">
+                        <Heart className="w-3.5 h-3.5" />
+                        <span>Total Likes</span>
+                      </div>
+                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
+                        {(stats?.totalLikes || 0).toLocaleString()}
+                      </div>
+                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        Across {stats?.totalServices || 0} listings
+                      </p>
+                    </div>
+                    <div className="sm:pl-4 sm:border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                      <div className="text-xs font-semibold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1.5">
+                        <Bookmark className="w-3.5 h-3.5" />
+                        <span>Total Saves</span>
+                      </div>
+                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
+                        {(stats?.totalSaves || 0).toLocaleString()}
+                      </div>
+                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        Bookmarked to book later
+                      </p>
+                    </div>
+                    <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                      <div className="text-xs font-semibold text-brand-interactive inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" />
+                        <span>New Signups (24h)</span>
+                      </div>
+                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
+                        {(stats?.newSignups24h || 0).toLocaleString()}
+                      </div>
+                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        {stats?.pendingVerifications || 0} agents awaiting ID check
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Top Viewed Services */}
+                    <div className="space-y-2.5">
+                      <h3 className="text-xs font-bold text-[#5E586B] dark:text-[#A09BAE]">
+                        Most viewed services
+                      </h3>
+                      {(snapshot?.topServices || []).length > 0 ? (
+                        <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                          {(snapshot?.topServices || []).map((svc) => (
+                            <div
+                              key={svc.id}
+                              className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-bold text-[#191521] dark:text-white truncate">
+                                  {svc.name}
+                                </p>
+                                <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] truncate">
+                                  {svc.agentName}
+                                </p>
+                              </div>
+                              <div className="shrink-0 text-right tabular-nums text-[11.5px] font-semibold text-[#4E475B] dark:text-[#C5BFD6]">
+                                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                  {svc.views} views
+                                </span>
+                                {' · '}
+                                {svc.likes} likes · {svc.saves} saves
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#6E677D] dark:text-[#9690A6] py-3">
+                          No service views recorded yet.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Active Visitor Areas + Summary Bot Status */}
+                    <div className="space-y-4">
+                      <div className="space-y-2.5">
+                        <h3 className="text-xs font-bold text-[#5E586B] dark:text-[#A09BAE]">
+                          Active visitor locations
+                        </h3>
+                        {(snapshot?.topVisitorAreas || []).length > 0 ? (
+                          <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
+                            {(snapshot?.topVisitorAreas || []).map((loc) => (
+                              <div
+                                key={loc.area}
+                                className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                              >
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-[#191521] dark:text-white truncate">
+                                  <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                                  <span className="truncate">{loc.area}</span>
+                                </span>
+                                <span className="font-bold tabular-nums text-brand-interactive shrink-0">
+                                  {loc.eventsCount} {loc.eventsCount === 1 ? 'visit' : 'visits'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[#6E677D] dark:text-[#9690A6] py-2">
+                            Visitor cities appear here as customers browse services.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="border-l-2 border-brand-interactive pl-3.5 py-1 space-y-1">
+                        <p className="text-xs font-bold text-[#191521] dark:text-white">
+                          Automated summary email bot is active
+                        </p>
+                        <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] leading-relaxed">
+                          Sends morning (9 AM WAT) &amp; evening (7 PM WAT) summaries plus urgent attention alerts to{' '}
+                          <span className="font-semibold text-[#191521] dark:text-white">
+                            ebeautyuniversal@gmail.com
+                          </span>{' '}
+                          and{' '}
+                          <span className="font-semibold text-[#191521] dark:text-white">
+                            confidenceorok30@gmail.com
+                          </span>
+                          .
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Quick Admin Controls Directory (makes every Admin tool 1-tap reachable on Phone & Desktop) */}
+                <section
+                  aria-label="Admin control shortcuts"
+                  className="pb-6 border-b border-[#E5DCF2] dark:border-white/[0.08] space-y-3"
+                >
+                  <div>
+                    <h2 className="text-base font-bold text-[#191521] dark:text-white">
+                      Admin Controls
+                    </h2>
+                    <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                      Jump straight into bookings, catalog moderation, KYC checks, user controls, or exports.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:gap-x-6 sm:gap-y-2 border-y border-[#E5DCF2] dark:border-white/[0.08] py-2">
+                    {[
+                      {
+                        tab: 'bookings' as AdminTab,
+                        title: 'Bookings & Escrow',
+                        subtitle: `${stats?.totalBookings || 0} bookings · override status, unlock refunds, CSV`,
+                        icon: <Calendar className="w-4 h-4 text-brand-interactive" />,
+                      },
+                      {
+                        tab: 'catalog' as AdminTab,
+                        title: 'Services & Reviews',
+                        subtitle: `${adminServices.length} services · ${adminReviews.length} reviews · edit or delete`,
+                        icon: <Briefcase className="w-4 h-4 text-brand-interactive" />,
+                      },
+                      {
+                        tab: 'verification' as AdminTab,
+                        title: 'Verify Beauty Agents',
+                        subtitle: `${pendingAgents.length} pending · inspect ID & selfie, approve, decline`,
+                        icon: <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+                      },
+                      {
+                        tab: 'users' as AdminTab,
+                        title: 'Users, Bans & Payouts',
+                        subtitle: `${managedUsers.length} accounts · edit profiles, ban, delete, send money`,
+                        icon: <Users className="w-4 h-4 text-brand-interactive" />,
+                      },
+                      {
+                        tab: 'support' as AdminTab,
+                        title: 'Support Desk & Chats',
+                        subtitle: `${openSupportThreads.length} open tickets · ${auditThreads.length} chats`,
+                        icon: <Headphones className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
+                      },
+                      {
+                        tab: 'broadcast' as AdminTab,
+                        title: 'Email Broadcast',
+                        subtitle: `${broadcastRecipients.length} verified emails · send announcements`,
+                        icon: <Mail className="w-4 h-4 text-brand-interactive" />,
+                      },
+                    ].map((ctl) => (
+                      <button
+                        key={ctl.tab}
+                        type="button"
+                        onClick={() => selectAdminTab(ctl.tab)}
+                        className="w-full min-h-[56px] py-3 px-2 -mx-2 rounded-2xl hover:bg-brand-interactive/[0.05] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span className="mt-0.5 shrink-0">{ctl.icon}</span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#191521] dark:text-white group-hover:text-brand-interactive transition-colors truncate">
+                              {ctl.title}
+                            </p>
+                            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] truncate mt-0.5">
+                              {ctl.subtitle}
+                            </p>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#8C859B] group-hover:text-brand-interactive shrink-0 transition-colors" />
+                      </button>
+                    ))}
                   </div>
                 </section>
 
@@ -1797,9 +2112,13 @@ const AdminDashboard: React.FC = () => {
                       Refunds &amp; Operations Alerts
                     </h2>
                     <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                      Every declined paid booking and refund event logs here and emails{' '}
+                      Every declined paid booking, safety alert, and twice-daily summary logs here and emails{' '}
                       <span className="font-semibold text-[#191521] dark:text-white">
                         ebeautyuniversal@gmail.com
+                      </span>{' '}
+                      and{' '}
+                      <span className="font-semibold text-[#191521] dark:text-white">
+                        confidenceorok30@gmail.com
                       </span>{' '}
                       automatically.
                     </p>

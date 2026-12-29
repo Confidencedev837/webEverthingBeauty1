@@ -11,6 +11,7 @@ export interface AdminLiveStats {
   averageRating: number;
   totalBookings: number;
   pendingBookings: number;
+  pendingPaidBookings: number;
   confirmedBookings: number;
   completedBookings: number;
   cancelledBookings: number;
@@ -22,6 +23,25 @@ export interface AdminLiveStats {
   pendingRefundsNgn: number;
   refundedNgn: number;
   openSupportCount: number;
+  totalViews: number;
+  views24h: number;
+  totalLikes: number;
+  totalSaves: number;
+  newSignups24h: number;
+}
+
+export interface AdminTopServiceStat {
+  id: string;
+  name: string;
+  agentName: string;
+  views: number;
+  likes: number;
+  saves: number;
+}
+
+export interface AdminVisitorAreaStat {
+  area: string;
+  eventsCount: number;
 }
 
 export interface AdminProfileSafetySummary {
@@ -77,6 +97,8 @@ export interface AdminLiveSnapshot {
   bookings: AdminBookingRecord[];
   activity: AdminActivityItem[];
   profileSafetyById: Record<string, AdminProfileSafetySummary>;
+  topServices: AdminTopServiceStat[];
+  topVisitorAreas: AdminVisitorAreaStat[];
 }
 
 export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
@@ -87,10 +109,14 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     reviewsRes,
     txRes,
     supportRes,
+    likesRes,
+    favoritesRes,
+    engagementRes,
   ] = await Promise.all([
     supabase
       .from('profiles')
       .select('id, full_name, user_type, verification_status, phone, date_of_birth, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, created_at')
+      .is('archived_at', null)
       .order('created_at', { ascending: false })
       .limit(200),
     supabase
@@ -121,13 +147,15 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
         customer:customer_id ( full_name, avatar_url ),
         agent:agent_id ( full_name, avatar_url, slug )
       `)
+      .is('archived_at', null)
       .order('created_at', { ascending: false })
       .limit(200),
     supabase
       .from('services')
-      .select('id, name, price, created_at, agent:agent_id ( full_name )')
+      .select('id, name, price, views_count, created_at, agent:agent_id ( full_name )')
+      .is('archived_at', null)
       .order('created_at', { ascending: false })
-      .limit(150),
+      .limit(200),
     supabase
       .from('reviews')
       .select('id, rating, comment, created_at, service:service_id ( name )')
@@ -143,6 +171,19 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       .select('id, user_name, user_role, status, last_message_preview, last_message_at, unread_for_admin')
       .order('last_message_at', { ascending: false })
       .limit(100),
+    supabase
+      .from('service_likes')
+      .select('service_id')
+      .limit(5000),
+    supabase
+      .from('favorites')
+      .select('service_id')
+      .limit(5000),
+    supabase
+      .from('service_engagement_events')
+      .select('service_id, event_type, viewer_area, viewer_city, created_at')
+      .order('created_at', { ascending: false })
+      .limit(1000),
   ]);
 
   const profiles = profilesRes.data || [];
@@ -151,16 +192,25 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   const reviewsRaw = reviewsRes.data || [];
   const txRaw = txRes.data || [];
   const supportRaw = supportRes.data || [];
+  const likesRaw = likesRes.data || [];
+  const favoritesRaw = favoritesRes.data || [];
+  const engagementRaw = engagementRes.data || [];
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const nowMs = Date.now();
+  const since24hMs = nowMs - 24 * 60 * 60 * 1000;
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
 
   let totalCustomers = 0;
   let totalSpecialists = 0;
   let verifiedSpecialists = 0;
   let pendingVerifications = 0;
+  let newSignups24h = 0;
   const profileSafetyById: Record<string, AdminProfileSafetySummary> = {};
 
   for (const p of profiles as any[]) {
+    if (p.created_at && new Date(p.created_at).getTime() >= since24hMs) {
+      newSignups24h += 1;
+    }
     profileSafetyById[String(p.id)] = {
       id: String(p.id),
       dateOfBirth: p.date_of_birth || undefined,
@@ -181,6 +231,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   }
 
   let pendingBookings = 0;
+  let pendingPaidBookings = 0;
   let confirmedBookings = 0;
   let completedBookings = 0;
   let cancelledBookings = 0;
@@ -196,36 +247,38 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     const status = String(b.status || 'pending').toLowerCase();
     const payStatus = String(b.payment_status || 'unpaid').toLowerCase();
     const payoutStatus = String(b.payout_status || 'unpaid').toLowerCase();
-    const paidNgn =
+    const paidFromKobo =
       typeof b.amount_paid_kobo === 'number' && b.amount_paid_kobo > 0
         ? Math.round(b.amount_paid_kobo / 100)
         : 0;
-    const displayNgn = paidNgn > 0 ? paidNgn : Math.round(Number(b.total_amount || 0));
+    const displayNgn = paidFromKobo > 0 ? paidFromKobo : Math.round(Number(b.total_amount || 0));
     const commissionNgn = typeof b.platform_fee_ngn === 'number' ? Math.round(b.platform_fee_ngn) : 0;
 
-    if (status === 'pending') pendingBookings += 1;
-    else if (status === 'confirmed') confirmedBookings += 1;
+    if (status === 'pending') {
+      pendingBookings += 1;
+      if (payStatus === 'paid') pendingPaidBookings += 1;
+    } else if (status === 'confirmed') confirmedBookings += 1;
     else if (status === 'completed') completedBookings += 1;
     else if (status === 'cancelled') cancelledBookings += 1;
 
     if (String(b.date || '') === todayIso) todayBookings += 1;
 
-    if (payStatus === 'paid' && paidNgn > 0) {
-      grossPaidNgn += paidNgn;
+    if (payStatus === 'paid' && displayNgn > 0) {
+      grossPaidNgn += displayNgn;
       if (status !== 'cancelled' && commissionNgn > 0) {
         totalCommissionNgn += commissionNgn;
       }
       if (payoutStatus === 'paid' || payoutStatus === 'released') {
-        releasedPayoutsNgn += paidNgn;
+        releasedPayoutsNgn += displayNgn;
       } else if (status === 'cancelled') {
-        pendingRefundsNgn += paidNgn;
+        pendingRefundsNgn += displayNgn;
       } else {
-        protectedEscrowNgn += paidNgn;
+        protectedEscrowNgn += displayNgn;
       }
-    } else if (payStatus === 'refund_pending' && paidNgn > 0) {
-      pendingRefundsNgn += paidNgn;
-    } else if (payStatus === 'refunded' && paidNgn > 0) {
-      refundedNgn += paidNgn;
+    } else if (payStatus === 'refund_pending' && displayNgn > 0) {
+      pendingRefundsNgn += displayNgn;
+    } else if (payStatus === 'refunded' && displayNgn > 0) {
+      refundedNgn += displayNgn;
     }
 
     const serviceObj = Array.isArray(b.service) ? b.service[0] : b.service;
@@ -270,6 +323,80 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   const openSupportCount = supportRaw.filter(
     (s: any) => s.status !== 'resolved' || Number(s.unread_for_admin || 0) > 0
   ).length;
+
+  // Real platform-wide views, likes, saves, top services, and active visitor areas (scoped strictly to active non-archived services)
+  const activeServiceIds = new Set(servicesRaw.map((s: any) => String(s.id)));
+
+  const likesByService = new Map<string, number>();
+  let totalLikes = 0;
+  for (const row of likesRaw as Array<{ service_id?: string }>) {
+    if (row.service_id && activeServiceIds.has(row.service_id)) {
+      likesByService.set(row.service_id, (likesByService.get(row.service_id) || 0) + 1);
+      totalLikes += 1;
+    }
+  }
+
+  const savesByService = new Map<string, number>();
+  let totalSaves = 0;
+  for (const row of favoritesRaw as Array<{ service_id?: string }>) {
+    if (row.service_id && activeServiceIds.has(row.service_id)) {
+      savesByService.set(row.service_id, (savesByService.get(row.service_id) || 0) + 1);
+      totalSaves += 1;
+    }
+  }
+
+  const eventViewsByService = new Map<string, number>();
+  const areaCounts = new Map<string, number>();
+  let views24h = 0;
+
+  for (const ev of engagementRaw as Array<{
+    service_id?: string;
+    event_type?: string;
+    viewer_area?: string | null;
+    viewer_city?: string | null;
+    created_at?: string;
+  }>) {
+    if (ev.service_id && !activeServiceIds.has(ev.service_id)) continue;
+    const evType = String(ev.event_type || '').toLowerCase();
+    if (evType === 'view') {
+      if (ev.service_id) {
+        eventViewsByService.set(ev.service_id, (eventViewsByService.get(ev.service_id) || 0) + 1);
+      }
+      if (ev.created_at && new Date(ev.created_at).getTime() >= since24hMs) {
+        views24h += 1;
+      }
+    }
+    const area = String(ev.viewer_area || ev.viewer_city || '').trim();
+    if (area) {
+      areaCounts.set(area, (areaCounts.get(area) || 0) + 1);
+    }
+  }
+
+  const serviceStatsList: AdminTopServiceStat[] = servicesRaw.map((s: any) => {
+    const sid = String(s.id);
+    const agentObj = Array.isArray(s.agent) ? s.agent[0] : s.agent;
+    const colViews = Math.max(0, Number(s.views_count || 0));
+    const evViews = eventViewsByService.get(sid) || 0;
+    return {
+      id: sid,
+      name: String(s.name || 'Untitled Service'),
+      agentName: String(agentObj?.full_name || 'Beauty Agent'),
+      views: Math.max(colViews, evViews),
+      likes: likesByService.get(sid) || 0,
+      saves: savesByService.get(sid) || 0,
+    };
+  });
+
+  const totalViews = serviceStatsList.reduce((sum, s) => sum + s.views, 0);
+
+  const topServices = [...serviceStatsList]
+    .sort((a, b) => (b.views + b.likes * 3 + b.saves * 4) - (a.views + a.likes * 3 + a.saves * 4))
+    .slice(0, 6);
+
+  const topVisitorAreas: AdminVisitorAreaStat[] = Array.from(areaCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([area, eventsCount]) => ({ area, eventsCount }));
 
   // Build unified chronological live activity stream
   const activity: AdminActivityItem[] = [];
@@ -358,6 +485,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       averageRating,
       totalBookings: bookings.length,
       pendingBookings,
+      pendingPaidBookings,
       confirmedBookings,
       completedBookings,
       cancelledBookings,
@@ -369,10 +497,17 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       pendingRefundsNgn,
       refundedNgn,
       openSupportCount,
+      totalViews,
+      views24h,
+      totalLikes,
+      totalSaves,
+      newSignups24h,
     },
     bookings,
     activity: activity.slice(0, 60),
     profileSafetyById,
+    topServices,
+    topVisitorAreas,
   };
 }
 
@@ -393,6 +528,7 @@ export async function fetchAdminBroadcastRecipients(): Promise<BroadcastRecipien
     .from('profiles')
     .select('id, email, full_name, user_type')
     .in('user_type', ['customer', 'agent'])
+    .is('archived_at', null)
     .not('email', 'is', null);
 
   if (error || !Array.isArray(data)) return [];
@@ -560,6 +696,7 @@ export async function fetchAllUsersForAdmin(): Promise<AdminManagedUser[]> {
       'id, slug, full_name, email, phone, location, avatar_url, specialization, bio, years_exp, user_type, verification_status, is_banned, banned_at, banned_reason, created_at'
     )
     .in('user_type', ['agent', 'customer'])
+    .is('archived_at', null)
     .order('created_at', { ascending: false })
     .limit(500);
 
@@ -601,6 +738,7 @@ export async function fetchAllServicesForAdmin(limit = 300): Promise<AdminServic
       created_at,
       agent:agent_id ( id, slug, full_name, avatar_url, location )
     `)
+    .is('archived_at', null)
     .order('created_at', { ascending: false })
     .limit(limit);
 

@@ -354,7 +354,7 @@ export const AgentInsightsTab: React.FC<AgentInsightsTabProps> = ({
           (b) => b.serviceId === s.id && b.status !== BookingStatus.CANCELLED
         ).length;
         const metrics: CombinedServiceMetrics = {
-          views: a?.views ?? 0,
+          views: Math.max(a?.views ?? 0, s.viewsCount ?? 0),
           likes: a?.likes ?? 0,
           saves: a?.saves ?? 0,
           bookings: bookingCount,

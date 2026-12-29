@@ -76,6 +76,7 @@ import {
   SpecialistVerificationRecord
 } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
 import {
   getBookingsForUser,
   getServices,
@@ -441,6 +442,12 @@ const AgentDashboard: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const agentId = user?.id;
+  const serviceIdsRef = useRef<string[]>([]);
+  const realtimeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    serviceIdsRef.current = services.map((s) => s.id);
+  }, [services]);
 
   // Sync tab from query param if changed (including ?checkin=<bookingId> from live visit check-in email)
   useEffect(() => {
@@ -525,6 +532,77 @@ const AgentDashboard: React.FC = () => {
     window.addEventListener('eb:chat-updated', onChatUpdated);
     return () => window.removeEventListener('eb:chat-updated', onChatUpdated);
   }, [user, authLoading]);
+
+  // Live Supabase Realtime subscription so views, likes, saves, and bookings update without reloading
+  useEffect(() => {
+    if (!agentId) return;
+
+    const refreshLiveAgentMetrics = async () => {
+      try {
+        const [bookingsRes, myServicesRes] = await Promise.all([
+          getBookingsForUser(agentId, 'agent', true),
+          getServicesByAgentId(agentId, true),
+        ]);
+        if (bookingsRes.data) setBookings(bookingsRes.data);
+        const latestServices = myServicesRes.data || [];
+        if (myServicesRes.data) setServices(latestServices);
+        const ids = latestServices.length > 0 ? latestServices.map((s) => s.id) : serviceIdsRef.current;
+        if (ids.length > 0) {
+          const freshAnalytics = await getAgentServicesAnalytics(ids);
+          setAnalyticsByService(freshAnalytics);
+        }
+      } catch {
+        // Keep current rendered metrics on transient network blip
+      }
+    };
+
+    const scheduleRefresh = () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        void refreshLiveAgentMetrics();
+      }, 700);
+    };
+
+    const channel = supabase
+      .channel(`eb-agent-live-${agentId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'services', filter: `agent_id=eq.${agentId}` },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'service_engagement_events', filter: `agent_id=eq.${agentId}` },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings', filter: `agent_id=eq.${agentId}` },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'service_likes' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'favorites' },
+        scheduleRefresh
+      )
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
+      }
+      void supabase.removeChannel(channel);
+    };
+  }, [agentId]);
 
   const unreadChatTotal = useMemo(
     () => chatThreads.reduce((sum, t) => sum + (t.unreadCount || 0), 0),
@@ -961,7 +1039,10 @@ const AgentDashboard: React.FC = () => {
 
   // Real post performance totals across the beauty agent's services (counts only real paid/confirmed/completed bookings)
   const postStatsSummary = useMemo(() => {
-    const totalViews = services.reduce((sum, s) => sum + Number(analyticsByService[s.id]?.views || 0), 0);
+    const totalViews = services.reduce(
+      (sum, s) => sum + Math.max(Number(analyticsByService[s.id]?.views || 0), Number(s.viewsCount || 0)),
+      0
+    );
     const totalLikes = services.reduce((sum, s) => sum + Number(analyticsByService[s.id]?.likes || 0), 0);
     const totalSaves = services.reduce((sum, s) => sum + Number(analyticsByService[s.id]?.saves || 0), 0);
     const paidBookings = bookings.filter(
@@ -2241,7 +2322,7 @@ const AgentDashboard: React.FC = () => {
                             (b) => b.serviceId === s.id && b.status !== BookingStatus.CANCELLED
                           ).length;
                           const rowMetrics = {
-                            views: stats?.views ?? 0,
+                            views: Math.max(stats?.views ?? 0, s.viewsCount ?? 0),
                             likes: stats?.likes ?? 0,
                             saves: stats?.saves ?? 0,
                             bookings: bookingCount,

@@ -1,5 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import {
+  buildInternalFunctionHeaders,
+  isServiceRoleBearer,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,10 +71,9 @@ serve(async (req: Request) => {
     }
 
     const reqSecret = (req.headers.get("x-monitor-secret") || "").trim();
-    const authHeader = (req.headers.get("Authorization") || "").trim();
     const isAuthorized =
       (cronSecret && reqSecret === cronSecret) ||
-      authHeader === `Bearer ${serviceRoleKey}`;
+      isServiceRoleBearer(req, serviceRoleKey);
 
     if (!isAuthorized) {
       return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), {
@@ -138,10 +141,7 @@ serve(async (req: Request) => {
       if (!b.reminder_24h_sent_at && diffHours >= 22 && diffHours <= 26) {
         const res = await fetch(sendEmailUrl, {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${serviceRoleKey}`,
-            "Content-Type": "application/json",
-          },
+          headers: buildInternalFunctionHeaders(serviceRoleKey),
           body: JSON.stringify({
             recipientUserId: b.customer_id,
             template: "BOOKING_REMINDER",
@@ -172,10 +172,7 @@ serve(async (req: Request) => {
       if (!b.reminder_2h_sent_at && diffHours >= 1 && diffHours <= 3) {
         const res = await fetch(sendEmailUrl, {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${serviceRoleKey}`,
-            "Content-Type": "application/json",
-          },
+          headers: buildInternalFunctionHeaders(serviceRoleKey),
           body: JSON.stringify({
             recipientUserId: b.customer_id,
             template: "BOOKING_REMINDER",

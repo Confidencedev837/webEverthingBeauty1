@@ -261,6 +261,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
             verification_status
           )
         `)
+        .is('archived_at', null)
         .order('created_at', { ascending: false }),
       supabase
         .from('reviews')
@@ -390,7 +391,8 @@ async function executeFetchServiceById(idOrSlug: string, CACHE_KEY: string): Pro
           bio,
           verification_status
         )
-      `);
+      `)
+      .is('archived_at', null);
 
     const serviceRes = await (isUuid
       ? serviceQuery.eq('id', idOrSlug).maybeSingle()
@@ -501,10 +503,12 @@ async function executeFetchAgents(CACHE_KEY: string): Promise<{ data: Agent[]; e
         .from('profiles')
         .select('id, slug, full_name, specialization, years_exp, avatar_url, banner_url, bio, location, phone, service_type, gallery, verification_status, is_banned')
         .eq('user_type', 'agent')
+        .is('archived_at', null)
         .or('is_banned.is.null,is_banned.eq.false'),
       supabase
         .from('services')
-        .select('id, agent_id'),
+        .select('id, agent_id')
+        .is('archived_at', null),
       supabase
         .from('reviews')
         .select('service_id, rating')
@@ -616,9 +620,9 @@ async function executeFetchAgentById(idOrSlug: string, CACHE_KEY: string): Promi
 
     if (isUuid) {
       const [profileRes, servicesRes, completedRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('id', idOrSlug).maybeSingle(),
-        supabase.from('services').select('id').eq('agent_id', idOrSlug),
-        supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', idOrSlug).eq('status', 'completed')
+        supabase.from('profiles').select('*').eq('id', idOrSlug).is('archived_at', null).maybeSingle(),
+        supabase.from('services').select('id').eq('agent_id', idOrSlug).is('archived_at', null),
+        supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', idOrSlug).eq('status', 'completed').is('archived_at', null)
       ]);
 
       if (!profileRes.error && profileRes.data) a = profileRes.data;
@@ -630,13 +634,14 @@ async function executeFetchAgentById(idOrSlug: string, CACHE_KEY: string): Promi
         .select('*')
         .eq('slug', cleanedSlug)
         .eq('user_type', 'agent')
+        .is('archived_at', null)
         .maybeSingle();
 
       if (!slugErr && slugProfile) {
         a = slugProfile;
         const [servicesRes, completedRes] = await Promise.all([
-          supabase.from('services').select('id').eq('agent_id', a.id),
-          supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', a.id).eq('status', 'completed')
+          supabase.from('services').select('id').eq('agent_id', a.id).is('archived_at', null),
+          supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('agent_id', a.id).eq('status', 'completed').is('archived_at', null)
         ]);
         services = servicesRes.data || [];
         completedCount = completedRes.count || 0;
@@ -748,6 +753,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         )
       `)
       .eq('agent_id', agentId)
+      .is('archived_at', null)
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -902,13 +908,15 @@ export async function getServicesByIds(ids: string[]): Promise<{ data: Service[]
       let { data: dbServices, error } = await supabase
         .from('services')
         .select(selectWithBan)
-        .in('id', cleanIds);
+        .in('id', cleanIds)
+        .is('archived_at', null);
 
       if (error && /is_banned/i.test(error.message)) {
         const retry = await supabase
           .from('services')
           .select(selectFallback)
-          .in('id', cleanIds);
+          .in('id', cleanIds)
+          .is('archived_at', null);
         dbServices = retry.data as typeof dbServices;
         error = retry.error;
       }
@@ -1064,6 +1072,7 @@ export async function getBookingsForUser(userId: string, role: 'customer' | 'age
               phone
             )
           `)
+          .is('archived_at', null)
           .order('created_at', { ascending: false });
 
         if (role === 'customer') {
@@ -1715,7 +1724,9 @@ export async function incrementServiceView(serviceId: string): Promise<number | 
 }
 
 /**
- * Loads real per-service performance counters (views, likes, saves) for a specialist's listings.
+ * Loads real per-service performance counters (views, likes, saves) for a Beauty Agent's listings.
+ * Combines `services.views_count` with `service_engagement_events` (taking the higher real count)
+ * alongside live `service_likes` and `favorites` rows.
  */
 export async function getAgentServicesAnalytics(
   serviceIds: string[]
@@ -1728,16 +1739,36 @@ export async function getAgentServicesAnalytics(
   if (uniqueIds.length === 0) return result;
 
   try {
-    const [viewsRes, likesRes, savesRes] = await Promise.all([
+    const [viewsRes, likesRes, savesRes, eventsRes] = await Promise.all([
       supabase.from('services').select('id, views_count').in('id', uniqueIds),
       supabase.from('service_likes').select('service_id').in('service_id', uniqueIds),
       supabase.from('favorites').select('service_id').in('service_id', uniqueIds),
+      supabase
+        .from('service_engagement_events')
+        .select('service_id, event_type')
+        .in('service_id', uniqueIds)
+        .eq('event_type', 'view')
+        .limit(2000),
     ]);
 
     if (Array.isArray(viewsRes.data)) {
       for (const row of viewsRes.data as Array<{ id: string; views_count?: number | null }>) {
         if (result[row.id]) {
           result[row.id].views = Math.max(0, Number(row.views_count || 0));
+        }
+      }
+    }
+
+    if (Array.isArray(eventsRes.data)) {
+      const eventViewsByService = new Map<string, number>();
+      for (const row of eventsRes.data as Array<{ service_id?: string }>) {
+        if (row.service_id) {
+          eventViewsByService.set(row.service_id, (eventViewsByService.get(row.service_id) || 0) + 1);
+        }
+      }
+      for (const [sid, evCount] of eventViewsByService.entries()) {
+        if (result[sid]) {
+          result[sid].views = Math.max(result[sid].views, evCount);
         }
       }
     }
@@ -1807,9 +1838,9 @@ export async function getPlatformMetrics(forceRefresh = false): Promise<Platform
   return withInFlight(CACHE_KEY, async () => {
     try {
       const [agentsRes, servicesRes, bookingsRes, reviewsRes] = await Promise.all([
-        supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('user_type', 'agent'),
-        supabase.from('services').select('id', { count: 'exact', head: true }),
-        supabase.from('bookings').select('id, status'),
+        supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('user_type', 'agent').is('archived_at', null),
+        supabase.from('services').select('id', { count: 'exact', head: true }).is('archived_at', null),
+        supabase.from('bookings').select('id, status').is('archived_at', null),
         supabase.from('reviews').select('rating')
       ]);
 

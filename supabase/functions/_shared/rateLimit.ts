@@ -83,12 +83,35 @@ export async function hashIdentifier(raw: string): Promise<string> {
   }
 }
 
+export const ADMIN_NOTIFICATION_EMAILS: readonly string[] = [
+  "ebeautyuniversal@gmail.com",
+  "confidenceorok30@gmail.com",
+];
+
+/**
+ * Canonical internal Edge-Function-to-Edge-Function headers.
+ * Sends `sb_secret_` strictly in `apikey` (never mixed with `sb_publishable_` or
+ * duplicated in `Authorization`) to satisfy Supabase's gateway without 401 conflicts.
+ */
+export function buildInternalFunctionHeaders(serviceRoleKey: string): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    apikey: serviceRoleKey,
+  };
+}
+
 export function isServiceRoleBearer(req: Request, serviceRoleKey?: string | null): boolean {
   if (!serviceRoleKey) return false;
+  const apiKeyHeader = (req.headers.get("apikey") || "").trim();
+  if (apiKeyHeader.length > 0 && apiKeyHeader === serviceRoleKey) {
+    return true;
+  }
   const authHeader = req.headers.get("Authorization") || "";
-  if (!authHeader.startsWith("Bearer ")) return false;
-  const token = authHeader.slice(7).trim();
-  return token.length > 0 && token === serviceRoleKey;
+  if (authHeader.startsWith("Bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token.length > 0 && token === serviceRoleKey) return true;
+  }
+  return false;
 }
 
 export function formatWaitPhrase(seconds: number): string {

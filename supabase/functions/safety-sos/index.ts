@@ -1,6 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { enforceRateLimit } from "../_shared/rateLimit.ts";
+import {
+  ADMIN_NOTIFICATION_EMAILS,
+  buildInternalFunctionHeaders,
+  enforceRateLimit,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -8,7 +12,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const ADMIN_EMAIL = "ebeautyuniversal@gmail.com";
+const ADMIN_EMAILS = [...ADMIN_NOTIFICATION_EMAILS];
 
 type SafetyActionMode =
   | "sos_emergency"
@@ -129,13 +133,9 @@ serve(async (req: Request) => {
 
       await fetch(`${supabaseUrl}/functions/v1/send-email`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${serviceRoleKey}`,
-          apikey: supabaseAnonKey,
-        },
+        headers: buildInternalFunctionHeaders(serviceRoleKey),
         body: JSON.stringify({
-          to: ADMIN_EMAIL,
+          to: ADMIN_EMAILS,
           template: "ADMIN_ALERT",
           data: {
             category: "verification_submitted",
@@ -350,13 +350,9 @@ serve(async (req: Request) => {
 
     await fetch(`${supabaseUrl}/functions/v1/send-email`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${serviceRoleKey}`,
-        apikey: supabaseAnonKey,
-      },
+      headers: buildInternalFunctionHeaders(serviceRoleKey),
       body: JSON.stringify({
-        to: ADMIN_EMAIL,
+        to: ADMIN_EMAILS,
         template: "SAFETY_SOS",
         data: {
           bookingId: booking.id,

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { buildInternalFunctionHeaders } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -144,11 +145,7 @@ serve(async (req: Request) => {
     // Notify the banned user via email with clear Customer Service appeal path
     await fetch(`${supabaseUrl}/functions/v1/send-email`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${serviceRoleKey}`,
-        apikey: serviceRoleKey,
-      },
+      headers: buildInternalFunctionHeaders(serviceRoleKey),
       body: JSON.stringify({
         recipientUserId: targetUserId,
         to: targetProfile.email || undefined,
@@ -196,11 +193,7 @@ serve(async (req: Request) => {
 
   await fetch(`${supabaseUrl}/functions/v1/send-email`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${serviceRoleKey}`,
-      apikey: serviceRoleKey,
-    },
+    headers: buildInternalFunctionHeaders(serviceRoleKey),
     body: JSON.stringify({
       recipientUserId: targetUserId,
       to: targetProfile.email || undefined,

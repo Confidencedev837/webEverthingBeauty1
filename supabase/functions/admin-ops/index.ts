@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { enforceRateLimit } from "../_shared/rateLimit.ts";
+import { buildInternalFunctionHeaders, enforceRateLimit } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -71,11 +71,7 @@ async function sendInternalEmail(
   try {
     await fetch(`${supabaseUrl}/functions/v1/send-email`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${serviceRoleKey}`,
-        apikey: serviceRoleKey,
-      },
+      headers: buildInternalFunctionHeaders(serviceRoleKey),
       body: JSON.stringify(payload),
     });
   } catch {
