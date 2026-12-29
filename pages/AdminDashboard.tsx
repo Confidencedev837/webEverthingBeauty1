@@ -592,17 +592,6 @@ const AdminDashboard: React.FC = () => {
       .slice(0, 20);
   }, [snapshot?.bookings, bookingQuery]);
 
-  if (authLoading || (!user && loading) || (user && role !== UserRole.ADMIN)) {
-    return (
-      <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] pt-24 px-4 sm:px-8">
-        <div className="max-w-6xl mx-auto space-y-5 animate-pulse">
-          <div className="h-10 w-56 rounded-xl bg-brand-interactive/10" />
-          <div className="h-44 rounded-3xl bg-white dark:bg-white/[0.04]" />
-        </div>
-      </div>
-    );
-  }
-
   const unreadAlerts = useMemo(() => alerts.filter((a) => !a.isRead), [alerts]);
   const urgentSafetyAlerts = useMemo(
     () =>
@@ -1101,6 +1090,18 @@ const AdminDashboard: React.FC = () => {
   };
 
   const stats = snapshot?.stats;
+
+  // Keep auth/loading early return strictly AFTER all React hooks to prevent Error #310
+  if (authLoading || (!user && loading) || (user && role !== UserRole.ADMIN)) {
+    return (
+      <div className="min-h-screen bg-[#FAF8FD] dark:bg-[#0D0C11] pt-24 px-4 sm:px-8">
+        <div className="max-w-6xl mx-auto space-y-5 animate-pulse">
+          <div className="h-10 w-56 rounded-xl bg-brand-interactive/10" />
+          <div className="h-44 rounded-3xl bg-white dark:bg-white/[0.04]" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <LayoutGroup id="admin-ops-v2">
