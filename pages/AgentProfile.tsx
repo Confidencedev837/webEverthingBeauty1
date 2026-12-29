@@ -537,8 +537,22 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
                 </>
               )}
             </div>
-            <p className="text-[12px] text-[#6C6578] dark:text-[#9A95A6] truncate leading-tight mt-0.5">
-              {service.agentLocation || agent.location || 'Doorstep service'}
+            <p className="text-[12px] text-[#6C6578] dark:text-[#9A95A6] flex items-center gap-1 min-w-0 leading-tight mt-0.5">
+              <span className="truncate">
+                {service.agentLocation || agent.location || 'Doorstep service'}
+              </span>
+              {service.createdAt && formatInstagramPostTime(service.createdAt) && (
+                <>
+                  <span className="shrink-0 opacity-60">·</span>
+                  <time
+                    dateTime={service.createdAt}
+                    title={formatExactPostTooltip(service.createdAt)}
+                    className="shrink-0 text-[#8A8496] dark:text-[#8E8999]"
+                  >
+                    {formatInstagramPostTime(service.createdAt)}
+                  </time>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -672,16 +686,6 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
           prefixTitle={service.name}
           className="text-[14px] leading-[1.48] text-[#191521] dark:text-[#EDEDED] break-words [overflow-wrap:anywhere]"
         />
-
-        {service.createdAt && formatInstagramPostTime(service.createdAt) && (
-          <time
-            dateTime={service.createdAt}
-            title={formatExactPostTooltip(service.createdAt)}
-            className="block text-[11.5px] font-medium text-[#7A7485] dark:text-[#8E8999] pt-0.5"
-          >
-            {formatInstagramPostTime(service.createdAt)}
-          </time>
-        )}
 
         {/* 5. COMPACT GOOGLE-ROUNDED BOOK CTA + DETAILS LINK */}
         <div className="pt-2.5 flex items-center justify-between gap-3">

@@ -981,18 +981,25 @@ const ServiceDetail: React.FC = () => {
                 )}
 
                 {/* Humanized Posted Timestamp */}
-                {service.createdAt && formatInstagramPostTime(service.createdAt) && (
-                  <>
-                    <span className="text-gray-300 dark:text-[#333] font-black select-none text-xs">•</span>
-                    <time
-                      dateTime={service.createdAt}
-                      title={formatExactPostTooltip(service.createdAt)}
-                      className="text-xs sm:text-sm font-medium text-[#6C757D] dark:text-[#9A95A6]"
-                    >
-                      Posted {formatInstagramPostTime(service.createdAt)}
-                    </time>
-                  </>
-                )}
+                {service.createdAt && formatInstagramPostTime(service.createdAt) && (() => {
+                  const rawLabel = formatInstagramPostTime(service.createdAt);
+                  const lowered =
+                    rawLabel === 'Just now' || rawLabel === 'Yesterday' || rawLabel === 'A long time ago'
+                      ? rawLabel.charAt(0).toLowerCase() + rawLabel.slice(1)
+                      : rawLabel;
+                  return (
+                    <>
+                      <span className="text-gray-300 dark:text-[#333] font-black select-none text-xs">•</span>
+                      <time
+                        dateTime={service.createdAt}
+                        title={formatExactPostTooltip(service.createdAt)}
+                        className="text-xs sm:text-sm font-medium text-[#6C757D] dark:text-[#9A95A6]"
+                      >
+                        Posted {lowered}
+                      </time>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Specialist Row with Direct Pre-Booking / Unified Chat Trigger */}

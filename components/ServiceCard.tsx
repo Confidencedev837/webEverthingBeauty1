@@ -323,6 +323,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
 
   const agentName = service?.agentName || 'Verified Beauty Agent';
   const subtitleParts = [service.category, service.agentLocation].filter(Boolean);
+  const postedTimeLabel = service.createdAt ? formatInstagramPostTime(service.createdAt) : '';
   const hasRating = (service?.rating ?? 0) > 0;
 
   // Locked-60fps pure-GPU reverse FLIP morph when returning from full-page ServiceDetail
@@ -438,9 +439,25 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
                     aria-label="Verified beauty agent"
                   />
                 </div>
-                {subtitleParts.length > 0 && (
-                  <p className="text-xs font-medium leading-tight mt-0.5 text-[#6C757D] dark:text-[#A0A0A0] truncate">
-                    {subtitleParts.join(' \u00b7 ')}
+                {(subtitleParts.length > 0 || postedTimeLabel) && (
+                  <p className="text-xs font-medium leading-tight mt-0.5 text-[#6C757D] dark:text-[#A0A0A0] flex items-center gap-1 min-w-0">
+                    {subtitleParts.length > 0 && (
+                      <span className="truncate">{subtitleParts.join(' \u00b7 ')}</span>
+                    )}
+                    {postedTimeLabel && (
+                      <>
+                        {subtitleParts.length > 0 && (
+                          <span className="shrink-0 opacity-60">{'\u00b7'}</span>
+                        )}
+                        <time
+                          dateTime={service.createdAt}
+                          title={formatExactPostTooltip(service.createdAt)}
+                          className="shrink-0 text-[#8A8496] dark:text-[#8E8999]"
+                        >
+                          {postedTimeLabel}
+                        </time>
+                      </>
+                    )}
                   </p>
                 )}
                 {distanceLabel && (
@@ -693,16 +710,6 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
                   isExpanded={isExpanded}
                   onToggleExpand={setIsExpanded}
                 />
-              )}
-
-              {service.createdAt && formatInstagramPostTime(service.createdAt) && (
-                <time
-                  dateTime={service.createdAt}
-                  title={formatExactPostTooltip(service.createdAt)}
-                  className="block text-[11.5px] font-medium text-[#7A7485] dark:text-[#8E8999] pt-0.5"
-                >
-                  {formatInstagramPostTime(service.createdAt)}
-                </time>
               )}
             </div>
 

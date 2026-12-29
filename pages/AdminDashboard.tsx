@@ -107,7 +107,7 @@ import { prepareAuthRedirect } from '../services/navigationState';
 import {
   formatChatListTimestamp,
   formatHumanDateTime,
-  formatInstagramPostTime,
+  formatAdminPostTime,
 } from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
@@ -2376,7 +2376,7 @@ const AdminDashboard: React.FC = () => {
                                 .join(' · ')}
                             </p>
                             <p className="text-[11px] text-[#8C859B] mt-0.5">
-                              Joined {formatInstagramPostTime(member.createdAt)}
+                              Joined {formatAdminPostTime(member.createdAt)}
                             </p>
                             {member.isBanned && member.bannedReason && (
                               <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 border-l-2 border-rose-500 pl-2">

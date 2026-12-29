@@ -138,11 +138,51 @@ export function formatChatDayDivider(isoStr: string): string {
 }
 
 /**
- * Instagram-style humanized relative timestamp for service posts and feeds:
+ * Frontend Instagram-style humanized relative timestamp for service posts:
  * "Just now", "5 mins ago", "3 hours ago", "Yesterday", "4 days ago",
- * "2 weeks ago", "Dec 14", or "Nov 18, 2025".
+ * "2 weeks ago", "1 month ago", "2 months ago", or "A long time ago" (3+ months).
  */
 export function formatInstagramPostTime(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  if (diffMs < 0) return 'Just now';
+
+  const diffMins = Math.floor(diffMs / 60_000);
+  if (diffMins < 1) return 'Just now';
+  if (diffMins < 60) return `${diffMins} ${diffMins === 1 ? 'min' : 'mins'} ago`;
+
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours} ${diffHours === 1 ? 'hour' : 'hours'} ago`;
+
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const postDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.round((today.getTime() - postDay.getTime()) / 86_400_000);
+
+  if (diffDays <= 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays} days ago`;
+
+  if (diffDays < 30) {
+    const weeks = Math.floor(diffDays / 7);
+    return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`;
+  }
+
+  if (diffDays < 90) {
+    const months = Math.floor(diffDays / 30);
+    return `${months} ${months === 1 ? 'month' : 'months'} ago`;
+  }
+
+  return 'A long time ago';
+}
+
+/**
+ * Admin / back-office relative timestamp that keeps exact calendar dates
+ * ("Dec 14", "Nov 18, 2025") for older records instead of "A long time ago".
+ */
+export function formatAdminPostTime(isoStr?: string): string {
   if (!isoStr) return '';
   const d = new Date(isoStr);
   if (Number.isNaN(d.getTime())) return '';

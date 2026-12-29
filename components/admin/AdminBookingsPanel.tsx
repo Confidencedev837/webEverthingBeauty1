@@ -20,7 +20,7 @@ import {
   exportRowsToCsv,
 } from '../../services/adminOpsService';
 import { formatVenueTypeLabel } from '../../services/safetyService';
-import { formatHumanDateTime, formatInstagramPostTime } from '../../services/dateFormatter';
+import { formatHumanDateTime, formatAdminPostTime } from '../../services/dateFormatter';
 import OriginMorphModal from '../motion/OriginMorphModal';
 import { useSnackbar } from '../Snackbar';
 
@@ -326,7 +326,7 @@ const AdminBookingsPanel: React.FC<AdminBookingsPanelProps> = ({
                       {b.bookingCity ? ` (${b.bookingCity})` : ''}
                     </p>
                     <p className="text-[11px] text-[#8C859B] mt-0.5">
-                      Created {formatInstagramPostTime(b.createdAt)}
+                      Created {formatAdminPostTime(b.createdAt)}
                       {b.address ? ` · ${b.address}` : ''}
                     </p>
                   </button>

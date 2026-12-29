@@ -23,7 +23,7 @@ import {
 } from '../../services/adminOpsService';
 import { isVideoUrl } from '../../services/supabaseService';
 import { CANONICAL_SERVICE_CATEGORIES } from '../../constants';
-import { formatInstagramPostTime, formatExactPostTooltip } from '../../services/dateFormatter';
+import { formatAdminPostTime, formatExactPostTooltip } from '../../services/dateFormatter';
 import ServiceCaptionText from '../ServiceCaptionText';
 import OriginMorphModal from '../motion/OriginMorphModal';
 import { useSnackbar } from '../Snackbar';
@@ -357,7 +357,7 @@ const AdminServicesReviewsPanel: React.FC<AdminServicesReviewsPanelProps> = ({
                             dateTime={svc.createdAt}
                             title={formatExactPostTooltip(svc.createdAt)}
                           >
-                            Posted {formatInstagramPostTime(svc.createdAt)}
+                            Posted {formatAdminPostTime(svc.createdAt)}
                           </time>
                           <span className="inline-flex items-center gap-1 tabular-nums">
                             <Clock className="w-3 h-3" />
@@ -511,7 +511,7 @@ const AdminServicesReviewsPanel: React.FC<AdminServicesReviewsPanelProps> = ({
                       title={formatExactPostTooltip(rev.createdAt)}
                       className="block text-[11px] text-[#8C859B]"
                     >
-                      {formatInstagramPostTime(rev.createdAt)}
+                      {formatAdminPostTime(rev.createdAt)}
                     </time>
                   </div>
 
