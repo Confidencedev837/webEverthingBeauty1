@@ -25,6 +25,7 @@ import OriginMorphModal from '../motion/OriginMorphModal';
 import { useSnackbar } from '../Snackbar';
 
 type BookingFilter =
+  | 'active'
   | 'all'
   | 'pending'
   | 'confirmed'
@@ -64,7 +65,7 @@ const AdminBookingsPanel: React.FC<AdminBookingsPanelProps> = ({
   const { showSnackbar } = useSnackbar();
   const prefersReducedMotion = useReducedMotion() ?? false;
 
-  const [filter, setFilter] = useState<BookingFilter>('all');
+  const [filter, setFilter] = useState<BookingFilter>('active');
   const [query, setQuery] = useState('');
 
   // Status override modal state
@@ -76,10 +77,13 @@ const AdminBookingsPanel: React.FC<AdminBookingsPanelProps> = ({
   const [savingStatus, setSavingStatus] = useState(false);
 
   const counts = useMemo(() => {
+    const pending = bookings.filter((b) => b.status === 'pending').length;
+    const confirmed = bookings.filter((b) => b.status === 'confirmed').length;
     return {
+      active: pending + confirmed,
       all: bookings.length,
-      pending: bookings.filter((b) => b.status === 'pending').length,
-      confirmed: bookings.filter((b) => b.status === 'confirmed').length,
+      pending,
+      confirmed,
       completed: bookings.filter((b) => b.status === 'completed').length,
       cancelled: bookings.filter((b) => b.status === 'cancelled').length,
       paid: bookings.filter((b) => b.paymentStatus === 'paid' || b.paymentStatus === 'refund_pending').length,
@@ -90,6 +94,7 @@ const AdminBookingsPanel: React.FC<AdminBookingsPanelProps> = ({
   const filteredBookings = useMemo(() => {
     const q = query.trim().toLowerCase();
     return bookings.filter((b) => {
+      if (filter === 'active' && b.status !== 'pending' && b.status !== 'confirmed') return false;
       if (filter === 'pending' && b.status !== 'pending') return false;
       if (filter === 'confirmed' && b.status !== 'confirmed') return false;
       if (filter === 'completed' && b.status !== 'completed') return false;
@@ -200,7 +205,8 @@ const AdminBookingsPanel: React.FC<AdminBookingsPanelProps> = ({
   };
 
   const filterTabs: Array<{ id: BookingFilter; label: string; count: number }> = [
-    { id: 'all', label: 'All', count: counts.all },
+    { id: 'active', label: 'Active', count: counts.active },
+    { id: 'all', label: 'All Live', count: counts.all },
     { id: 'pending', label: 'Pending', count: counts.pending },
     { id: 'confirmed', label: 'Confirmed', count: counts.confirmed },
     { id: 'completed', label: 'Completed', count: counts.completed },

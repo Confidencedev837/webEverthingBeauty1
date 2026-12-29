@@ -8,7 +8,8 @@ import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import LoadingState from './components/LoadingState';
 import { lazyWithRetry } from './services/lazyWithRetry';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { flushActiveVisitHeartbeat, recordPageVisit } from './services/visitorAnalyticsTracker';
 import { SnackbarProvider } from './components/Snackbar';
 import ErrorBoundary from './components/ErrorBoundary';
 import SmoothScroll from './components/SmoothScroll';
@@ -135,10 +136,14 @@ const RouteTitleManager: React.FC = () => {
       title = 'Add a Service — Everything Beauty';
     } else if (cleanPath === '/admin/dashboard') {
       const adminMap: Record<string, string> = {
+        visitors: 'Visitor Analytics · Admin Operations',
+        bookings: 'Bookings & Escrow · Admin Operations',
+        catalog: 'Services & Reviews · Admin Operations',
+        archive: 'Archive Vault · Admin Operations',
         alerts: 'Alerts · Admin Operations',
         support: 'Support Desk · Admin Operations',
         verification: 'Verification · Admin Operations',
-        users: 'Beauty Agents · Admin Operations',
+        users: 'Users & Beauty Agents · Admin Operations',
         audit: 'Chat Audit · Admin Operations',
         broadcast: 'Email Broadcast · Admin Operations',
       };
@@ -167,6 +172,59 @@ const RouteTitleManager: React.FC = () => {
 
     document.title = title;
   }, [pathname, search]);
+
+  return null;
+};
+
+/**
+ * First-party site-wide visitor analytics tracker powered by Vercel edge geo headers.
+ * Captures every route view + active stay duration without cookies or raw IP storage.
+ */
+const VisitorTracker: React.FC = () => {
+  const { pathname, search } = useLocation();
+  const { user, role, loading } = useAuth();
+
+  useEffect(() => {
+    if (loading) return;
+    const roleStr = user ? String(role || 'customer').toLowerCase() : 'guest';
+    const timer = window.setTimeout(() => {
+      void recordPageVisit({
+        pathname,
+        search,
+        userId: user?.id || null,
+        userRole: roleStr,
+      });
+    }, 150);
+
+    return () => window.clearTimeout(timer);
+  }, [pathname, search, user?.id, role, loading]);
+
+  useEffect(() => {
+    const heartbeatInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        flushActiveVisitHeartbeat(false);
+      }
+    }, 30_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveVisitHeartbeat(true);
+      }
+    };
+
+    const handlePageHide = () => {
+      flushActiveVisitHeartbeat(true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      window.clearInterval(heartbeatInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, []);
 
   return null;
 };
@@ -304,6 +362,7 @@ const App: React.FC = () => {
       <RouteTitleManager />
       <SmoothScroll>
         <AuthProvider>
+          <VisitorTracker />
           <SnackbarProvider>
             <ScrollProgressBar />
             <div className="min-h-screen transition-colors duration-300">

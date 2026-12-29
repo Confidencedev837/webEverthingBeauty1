@@ -42,6 +42,8 @@ import {
   Heart,
   Bookmark,
   Radio,
+  BarChart3,
+  Archive,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
@@ -81,6 +83,7 @@ import {
   fetchAllServicesForAdmin,
   fetchAllReviewsForAdmin,
   fetchAdminManualTransfers,
+  fetchAdminArchiveVault,
   adminToggleUserBan,
   adminResolveBankAccount,
   adminSendMoney,
@@ -92,7 +95,13 @@ import {
   AdminServiceRecord,
   AdminReviewRecord,
   AdminManualTransferRecord,
+  AdminArchiveVaultData,
 } from '../services/adminOpsService';
+import {
+  fetchAdminVisitorAnalytics,
+  AdminVisitorAnalyticsReport,
+  VisitorAnalyticsRange,
+} from '../services/adminVisitorAnalyticsService';
 import {
   SupportThread,
   listAllSupportThreadsForAdmin,
@@ -120,29 +129,35 @@ import ConfirmActionModal from '../components/ConfirmActionModal';
 import OriginMorphModal from '../components/motion/OriginMorphModal';
 import AdminBookingsPanel from '../components/admin/AdminBookingsPanel';
 import AdminServicesReviewsPanel from '../components/admin/AdminServicesReviewsPanel';
+import AdminVisitorAnalyticsPanel from '../components/admin/AdminVisitorAnalyticsPanel';
+import AdminArchiveVaultPanel from '../components/admin/AdminArchiveVaultPanel';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
 import { CANONICAL_SERVICE_CATEGORIES } from '../constants';
 
 type AdminTab =
   | 'pulse'
+  | 'visitors'
   | 'bookings'
   | 'catalog'
   | 'alerts'
   | 'support'
   | 'verification'
   | 'users'
+  | 'archive'
   | 'audit'
   | 'broadcast';
 
 const ADMIN_TABS: readonly AdminTab[] = [
   'pulse',
+  'visitors',
   'bookings',
   'catalog',
   'alerts',
   'support',
   'verification',
   'users',
+  'archive',
   'audit',
   'broadcast',
 ];
@@ -271,6 +286,15 @@ const AdminDashboard: React.FC = () => {
   const [sendingDigest, setSendingDigest] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [visitorRange, setVisitorRange] = useState<VisitorAnalyticsRange>('7d');
+  const [includeAdminVisits, setIncludeAdminVisits] = useState(false);
+  const [visitorReport, setVisitorReport] = useState<AdminVisitorAnalyticsReport | null>(null);
+  const [loadingVisitors, setLoadingVisitors] = useState(true);
+  const [archiveVault, setArchiveVault] = useState<AdminArchiveVaultData>({
+    services: [],
+    accounts: [],
+    bookings: [],
+  });
   const hasLoadedOnceRef = useRef(false);
   const realtimeTimerRef = useRef<number | null>(null);
 
@@ -325,6 +349,8 @@ const AdminDashboard: React.FC = () => {
           transfersRes,
           servicesAdminRes,
           reviewsAdminRes,
+          vaultRes,
+          visitorsRes,
         ] = await Promise.all([
           getAgents(isManual),
           getChatThreadsForUser(user.id, 'admin'),
@@ -338,6 +364,8 @@ const AdminDashboard: React.FC = () => {
           fetchAdminManualTransfers(30),
           fetchAllServicesForAdmin(300),
           fetchAllReviewsForAdmin(200),
+          fetchAdminArchiveVault(),
+          fetchAdminVisitorAnalytics(visitorRange, includeAdminVisits),
         ]);
 
         if (agentsRes.error) {
@@ -360,6 +388,9 @@ const AdminDashboard: React.FC = () => {
         setManualTransfers(transfersRes);
         setAdminServices(servicesAdminRes);
         setAdminReviews(reviewsAdminRes);
+        setArchiveVault(vaultRes);
+        setVisitorReport(visitorsRes);
+        setLoadingVisitors(false);
         hasLoadedOnceRef.current = true;
         setLastSyncedAt(new Date().toISOString());
         if (isManual) {
@@ -372,10 +403,26 @@ const AdminDashboard: React.FC = () => {
       } finally {
         setLoading(false);
         setRefreshing(false);
+        setLoadingVisitors(false);
       }
     },
-    [user, role, showSnackbar]
+    [user, role, showSnackbar, visitorRange, includeAdminVisits]
   );
+
+  // Instant re-fetch of Visitor Analytics whenever timeframe or admin-filter changes
+  useEffect(() => {
+    if (authLoading || !user || role !== UserRole.ADMIN) return;
+    let active = true;
+    setLoadingVisitors(true);
+    void fetchAdminVisitorAnalytics(visitorRange, includeAdminVisits).then((report) => {
+      if (!active) return;
+      setVisitorReport(report);
+      setLoadingVisitors(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user, role, visitorRange, includeAdminVisits]);
 
   useEffect(() => {
     if (authLoading || !user || role !== UserRole.ADMIN) return;
@@ -398,6 +445,7 @@ const AdminDashboard: React.FC = () => {
     };
 
     const realtimeTables = [
+      'site_visits',
       'bookings',
       'admin_alerts',
       'services',
@@ -639,7 +687,10 @@ const AdminDashboard: React.FC = () => {
   const matchingBookings = useMemo(() => {
     const list = snapshot?.bookings || [];
     const q = bookingQuery.trim().toLowerCase();
-    if (!q) return list.slice(0, 12);
+    if (!q) {
+      const activeOnly = list.filter((b) => b.status === 'pending' || b.status === 'confirmed');
+      return (activeOnly.length > 0 ? activeOnly : list).slice(0, 12);
+    }
     return list
       .filter(
         (b) =>
@@ -1040,11 +1091,18 @@ const AdminDashboard: React.FC = () => {
         icon: <Activity className="w-[18px] h-[18px]" />,
       },
       {
+        id: 'visitors',
+        label: 'Visitor Analytics',
+        mobileLabel: 'Visitors',
+        icon: <BarChart3 className="w-[18px] h-[18px]" />,
+        badge: (visitorReport?.liveOnlineCount || 0) > 0 ? visitorReport?.liveOnlineCount : undefined,
+      },
+      {
         id: 'bookings',
         label: 'Bookings',
         mobileLabel: 'Bookings',
         icon: <Calendar className="w-[18px] h-[18px]" />,
-        badge: (snapshot?.stats?.pendingBookings || 0) > 0 ? snapshot?.stats?.pendingBookings : undefined,
+        badge: (snapshot?.stats?.activeBookings || 0) > 0 ? snapshot?.stats?.activeBookings : undefined,
       },
       {
         id: 'catalog',
@@ -1078,6 +1136,16 @@ const AdminDashboard: React.FC = () => {
         label: 'Users & Agents',
         mobileLabel: 'Users',
         icon: <Users className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'archive',
+        label: 'Archive Vault',
+        mobileLabel: 'Archive',
+        icon: <Archive className="w-[18px] h-[18px]" />,
+        badge:
+          archiveVault.services.length + archiveVault.accounts.length + archiveVault.bookings.length > 0
+            ? archiveVault.services.length + archiveVault.accounts.length + archiveVault.bookings.length
+            : undefined,
       },
       {
         id: 'audit',
@@ -1270,32 +1338,40 @@ const AdminDashboard: React.FC = () => {
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#191521] dark:text-white">
                   {activeTab === 'pulse'
                     ? 'Company Live Pulse'
-                    : activeTab === 'bookings'
-                      ? 'Bookings & Escrow Control'
-                      : activeTab === 'catalog'
-                        ? 'Services & Reviews Moderation'
-                        : activeTab === 'alerts'
-                          ? 'Operations & Safety Alerts'
-                          : activeTab === 'support'
-                            ? 'Support Desk'
-                            : activeTab === 'verification'
-                              ? 'Beauty Agent Verification'
-                              : activeTab === 'users'
-                                ? 'Users & Beauty Agents'
-                                : activeTab === 'broadcast'
-                                  ? 'Email Broadcast'
-                                  : 'Customer & Beauty Agent Chats'}
+                    : activeTab === 'visitors'
+                      ? 'Detailed Visitor Analytics'
+                      : activeTab === 'bookings'
+                        ? 'Bookings & Escrow Control'
+                        : activeTab === 'catalog'
+                          ? 'Services & Reviews Moderation'
+                          : activeTab === 'alerts'
+                            ? 'Operations & Safety Alerts'
+                            : activeTab === 'support'
+                              ? 'Support Desk'
+                              : activeTab === 'verification'
+                                ? 'Beauty Agent Verification'
+                                : activeTab === 'users'
+                                  ? 'Users & Beauty Agents'
+                                  : activeTab === 'archive'
+                                    ? 'Pre-Launch Archive Vault'
+                                    : activeTab === 'broadcast'
+                                      ? 'Email Broadcast'
+                                      : 'Customer & Beauty Agent Chats'}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                  {activeTab === 'bookings'
-                    ? 'Filter bookings, override statuses, unlock customer refunds, open chats, and export CSV.'
-                    : activeTab === 'catalog'
-                      ? 'Edit or delete service listings, clean up media storage, and moderate customer reviews.'
-                      : activeTab === 'alerts'
-                        ? 'Safety escalations, payout flags, refund events, and account notices.'
-                        : activeTab === 'users'
-                          ? 'Search accounts, edit profiles, verify or ban members, delete test accounts, send payouts, or email directly.'
-                          : 'Real-time traffic, bookings, Paystack escrow, refunds, signups, and customer support.'}
+                  {activeTab === 'visitors'
+                    ? 'Real-time Vercel edge geolocation, traffic sources, pages, devices, browsers, conversion funnel, and live session log.'
+                    : activeTab === 'bookings'
+                      ? 'Filter bookings, override statuses, unlock customer refunds, open chats, and export CSV.'
+                      : activeTab === 'catalog'
+                        ? 'Edit or delete service listings, clean up media storage, and moderate customer reviews.'
+                        : activeTab === 'archive'
+                          ? 'Inspect and restore temporarily archived mock services, accounts, and older test bookings with one tap.'
+                          : activeTab === 'alerts'
+                            ? 'Safety escalations, payout flags, refund events, and account notices.'
+                            : activeTab === 'users'
+                              ? 'Search accounts, edit profiles, verify or ban members, delete test accounts, send payouts, or email directly.'
+                              : 'Real-time traffic, bookings, Paystack escrow, refunds, signups, and customer support.'}
                 </p>
                 <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-400">
                   <Radio className="w-3.5 h-3.5 shrink-0" />
@@ -1440,16 +1516,12 @@ const AdminDashboard: React.FC = () => {
                 {/* Operational Counts */}
                 <section className="grid grid-cols-2 sm:grid-cols-5 gap-4 pb-5 border-b border-[#E5DCF2] dark:border-white/[0.08] text-sm">
                   <div>
-                    <div className="text-lg font-bold tabular-nums">{stats?.totalBookings || 0}</div>
+                    <div className="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {stats?.activeBookings || 0} active
+                    </div>
                     <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
-                      Total bookings · {stats?.todayBookings || 0} today
+                      {stats?.pendingBookings || 0} pending · {stats?.confirmedBookings || 0} confirmed ({stats?.totalBookings || 0} live total)
                     </div>
-                  </div>
-                  <div>
-                    <div className="text-lg font-bold tabular-nums">
-                      {stats?.pendingBookings || 0} / {stats?.confirmedBookings || 0}
-                    </div>
-                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Pending / Confirmed</div>
                   </div>
                   <div>
                     <div className="text-lg font-bold tabular-nums">{stats?.completedBookings || 0}</div>
@@ -1457,21 +1529,63 @@ const AdminDashboard: React.FC = () => {
                   </div>
                   <div>
                     <div className="text-lg font-bold tabular-nums">
-                      {stats?.totalCustomers || 0} / {stats?.verifiedSpecialists || 0}
+                      {stats?.totalCustomers || 0} / {stats?.totalSpecialists || 0}
                     </div>
                     <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
-                      Customers / Verified Beauty Agents
+                      Customers / Beauty Agents ({stats?.verifiedSpecialists || 0} verified)
                     </div>
                   </div>
                   <div>
                     <div className="text-lg font-bold tabular-nums">
-                      {stats?.totalServices || 0} · {stats?.averageRating || 0} avg
+                      {stats?.totalServices || 0} live
                     </div>
-                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">Services &amp; Rating</div>
+                    <div className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
+                      Services · {stats?.totalReviews || 0} reviews
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-bold tabular-nums text-brand-interactive">
+                      {(stats?.archivedServicesCount || 0) + (stats?.archivedAccountsCount || 0) + (stats?.archivedBookingsCount || 0)} archived
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectAdminTab('archive')}
+                      className="text-xs font-semibold text-brand-interactive hover:underline cursor-pointer text-left"
+                    >
+                      {stats?.archivedServicesCount || 0} svcs · {stats?.archivedAccountsCount || 0} users · {stats?.archivedBookingsCount || 0} bks
+                    </button>
                   </div>
                 </section>
 
-                {/* Live Platform Traffic, Views, Likes & Saves Analytics */}
+                {/* Pre-Launch Archive Readiness Banner (Clean Visibility + 1-Tap Restore Vault) */}
+                {((stats?.archivedServicesCount || 0) +
+                  (stats?.archivedAccountsCount || 0) +
+                  (stats?.archivedBookingsCount || 0)) > 0 && (
+                  <section
+                    aria-label="Pre-launch archive status"
+                    className="border-l-2 border-brand-interactive pl-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-bold text-[#191521] dark:text-white inline-flex items-center gap-1.5">
+                        <Archive className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                        <span>Pre-Launch Cleanup Active — Launch Feed Is Clean</span>
+                      </p>
+                      <p className="text-xs text-[#5E586B] dark:text-[#A09BAE]">
+                        Kept {stats?.activeBookings || 0} active bookings and {(stats?.totalCustomers || 0) + (stats?.totalSpecialists || 0)} live accounts. Temporarily archived {stats?.archivedServicesCount || 0} mock services, {stats?.archivedAccountsCount || 0} mock accounts, and {stats?.archivedBookingsCount || 0} older bookings (100% restorable anytime).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectAdminTab('archive')}
+                      className="self-start sm:self-center shrink-0 min-h-[40px] px-4 rounded-full bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 hover:border-brand-interactive/50 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                    >
+                      <span>Open Archive Vault</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </section>
+                )}
+
+                {/* Live Platform Traffic, Vercel Visitors, Views, Likes & Saves Analytics */}
                 <section
                   aria-label="Live platform traffic and engagement"
                   className="pb-6 border-b border-[#E5DCF2] dark:border-white/[0.08] space-y-5"
@@ -1479,18 +1593,18 @@ const AdminDashboard: React.FC = () => {
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                     <div>
                       <h2 className="text-base font-bold text-[#191521] dark:text-white">
-                        Live Traffic &amp; Engagement
+                        Live Visitor Telemetry &amp; Engagement
                       </h2>
                       <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                        Real views, likes, saves, and visitor locations updated automatically as people browse.
+                        Real-time site-wide visitor analytics via Vercel edge geolocation plus live service engagement.
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => selectAdminTab('catalog')}
+                      onClick={() => selectAdminTab('visitors')}
                       className="text-xs font-bold text-brand-interactive dark:text-brand-accent hover:underline inline-flex items-center gap-1 self-start sm:self-auto cursor-pointer"
                     >
-                      <span>Manage Services &amp; Reviews</span>
+                      <span>Open Full Visitor Breakdown</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -1498,42 +1612,42 @@ const AdminDashboard: React.FC = () => {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-[#E5DCF2] dark:border-white/[0.08]">
                     <div>
                       <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                        <Radio className="w-3.5 h-3.5" />
+                        <span>Online Now</span>
+                      </div>
+                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
+                        {(visitorReport?.liveOnlineCount || 0).toLocaleString()}
+                      </div>
+                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        Active in last 5 mins
+                      </p>
+                    </div>
+                    <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                      <div className="text-xs font-semibold text-brand-interactive inline-flex items-center gap-1.5">
                         <Eye className="w-3.5 h-3.5" />
-                        <span>Total Views</span>
+                        <span>Site Pageviews ({visitorRange})</span>
+                      </div>
+                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
+                        {(visitorReport?.totalPageviews || 0).toLocaleString()}
+                      </div>
+                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                        {(visitorReport?.uniqueVisitors || 0).toLocaleString()} unique · {visitorReport?.bounceRatePct || 0}% bounce
+                      </p>
+                    </div>
+                    <div className="sm:pl-4 sm:border-l border-[#E5DCF2] dark:border-white/[0.08]">
+                      <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 inline-flex items-center gap-1.5">
+                        <Heart className="w-3.5 h-3.5" />
+                        <span>Listing Activity</span>
                       </div>
                       <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
                         {(stats?.totalViews || 0).toLocaleString()}
                       </div>
                       <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                        {stats?.views24h || 0} in the last 24h
+                        {stats?.totalLikes || 0} likes · {stats?.totalSaves || 0} saves
                       </p>
                     </div>
                     <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
-                      <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 inline-flex items-center gap-1.5">
-                        <Heart className="w-3.5 h-3.5" />
-                        <span>Total Likes</span>
-                      </div>
-                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
-                        {(stats?.totalLikes || 0).toLocaleString()}
-                      </div>
-                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                        Across {stats?.totalServices || 0} listings
-                      </p>
-                    </div>
-                    <div className="sm:pl-4 sm:border-l border-[#E5DCF2] dark:border-white/[0.08]">
                       <div className="text-xs font-semibold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1.5">
-                        <Bookmark className="w-3.5 h-3.5" />
-                        <span>Total Saves</span>
-                      </div>
-                      <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#191521] dark:text-white mt-1">
-                        {(stats?.totalSaves || 0).toLocaleString()}
-                      </div>
-                      <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                        Bookmarked to book later
-                      </p>
-                    </div>
-                    <div className="pl-4 border-l border-[#E5DCF2] dark:border-white/[0.08]">
-                      <div className="text-xs font-semibold text-brand-interactive inline-flex items-center gap-1.5">
                         <Users className="w-3.5 h-3.5" />
                         <span>New Signups (24h)</span>
                       </div>
@@ -1547,69 +1661,67 @@ const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Top Viewed Services */}
+                    {/* Top Visitor Channels & Pages Preview */}
                     <div className="space-y-2.5">
                       <h3 className="text-xs font-bold text-[#5E586B] dark:text-[#A09BAE]">
-                        Most viewed services
+                        Top traffic sources ({visitorRange})
                       </h3>
-                      {(snapshot?.topServices || []).length > 0 ? (
+                      {(visitorReport?.trafficSources || []).length > 0 ? (
                         <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
-                          {(snapshot?.topServices || []).map((svc) => (
+                          {(visitorReport?.trafficSources || []).slice(0, 5).map((src) => (
                             <div
-                              key={svc.id}
+                              key={src.label}
                               className="py-2.5 flex items-center justify-between gap-3 text-xs"
                             >
-                              <div className="min-w-0">
-                                <p className="font-bold text-[#191521] dark:text-white truncate">
-                                  {svc.name}
-                                </p>
-                                <p className="text-[11px] text-[#5E586B] dark:text-[#A09BAE] truncate">
-                                  {svc.agentName}
-                                </p>
-                              </div>
-                              <div className="shrink-0 text-right tabular-nums text-[11.5px] font-semibold text-[#4E475B] dark:text-[#C5BFD6]">
-                                <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                                  {svc.views} views
+                              <span className="font-bold text-[#191521] dark:text-white truncate">
+                                {src.label}
+                              </span>
+                              <span className="shrink-0 tabular-nums text-[11.5px] font-semibold text-[#4E475B] dark:text-[#C5BFD6]">
+                                <span className="font-bold text-brand-interactive">
+                                  {src.count} views
                                 </span>
                                 {' · '}
-                                {svc.likes} likes · {svc.saves} saves
-                              </div>
+                                {src.uniqueVisitors} uniq · {src.sharePct}%
+                              </span>
                             </div>
                           ))}
                         </div>
                       ) : (
                         <p className="text-xs text-[#6E677D] dark:text-[#9690A6] py-3">
-                          No service views recorded yet.
+                          Traffic channels stream in live as visitors open everythingbeauty.app.
                         </p>
                       )}
                     </div>
 
-                    {/* Active Visitor Areas + Summary Bot Status */}
+                    {/* Active Visitor Cities (Vercel Geo) + Summary Bot Status */}
                     <div className="space-y-4">
                       <div className="space-y-2.5">
                         <h3 className="text-xs font-bold text-[#5E586B] dark:text-[#A09BAE]">
-                          Active visitor locations
+                          Top visitor cities (Vercel edge)
                         </h3>
-                        {(snapshot?.topVisitorAreas || []).length > 0 ? (
+                        {(visitorReport?.cities || []).length > 0 ? (
                           <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
-                            {(snapshot?.topVisitorAreas || []).map((loc) => (
+                            {(visitorReport?.cities || []).slice(0, 5).map((loc) => (
                               <div
-                                key={loc.area}
+                                key={`${loc.label}-${loc.secondary || ''}`}
                                 className="py-2.5 flex items-center justify-between gap-3 text-xs"
                               >
                                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#191521] dark:text-white truncate">
                                   <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                                  <span className="truncate">{loc.area}</span>
+                                  <span className="truncate">
+                                    {loc.label}
+                                    {loc.secondary ? `, ${loc.secondary}` : ''}
+                                  </span>
                                 </span>
                                 <span className="font-bold tabular-nums text-brand-interactive shrink-0">
-                                  {loc.eventsCount} {loc.eventsCount === 1 ? 'visit' : 'visits'}
+                                  {loc.count} {loc.count === 1 ? 'visit' : 'visits'}
                                 </span>
                               </div>
                             ))}
                           </div>
                         ) : (
                           <p className="text-xs text-[#6E677D] dark:text-[#9690A6] py-2">
-                            Visitor cities appear here as customers browse services.
+                            Visitor cities appear here automatically from Vercel edge geolocation.
                           </p>
                         )}
                       </div>
@@ -1644,21 +1756,27 @@ const AdminDashboard: React.FC = () => {
                       Admin Controls
                     </h2>
                     <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                      Jump straight into bookings, catalog moderation, KYC checks, user controls, or exports.
+                      Jump straight into visitor telemetry, bookings, catalog moderation, KYC checks, user controls, or the archive vault.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:gap-x-6 sm:gap-y-2 border-y border-[#E5DCF2] dark:border-white/[0.08] py-2">
                     {[
                       {
+                        tab: 'visitors' as AdminTab,
+                        title: 'Detailed Visitor Analytics',
+                        subtitle: `${visitorReport?.totalPageviews || 0} views (${visitorRange}) · cities, sources, devices, funnel`,
+                        icon: <BarChart3 className="w-4 h-4 text-brand-interactive" />,
+                      },
+                      {
                         tab: 'bookings' as AdminTab,
                         title: 'Bookings & Escrow',
-                        subtitle: `${stats?.totalBookings || 0} bookings · override status, unlock refunds, CSV`,
+                        subtitle: `${stats?.activeBookings || 0} active (${stats?.totalBookings || 0} live) · override status, refunds, CSV`,
                         icon: <Calendar className="w-4 h-4 text-brand-interactive" />,
                       },
                       {
                         tab: 'catalog' as AdminTab,
                         title: 'Services & Reviews',
-                        subtitle: `${adminServices.length} services · ${adminReviews.length} reviews · edit or delete`,
+                        subtitle: `${adminServices.length} live services · ${adminReviews.length} reviews · edit or delete`,
                         icon: <Briefcase className="w-4 h-4 text-brand-interactive" />,
                       },
                       {
@@ -1670,20 +1788,14 @@ const AdminDashboard: React.FC = () => {
                       {
                         tab: 'users' as AdminTab,
                         title: 'Users, Bans & Payouts',
-                        subtitle: `${managedUsers.length} accounts · edit profiles, ban, delete, send money`,
+                        subtitle: `${managedUsers.length} live accounts · edit profiles, ban, delete, send money`,
                         icon: <Users className="w-4 h-4 text-brand-interactive" />,
                       },
                       {
-                        tab: 'support' as AdminTab,
-                        title: 'Support Desk & Chats',
-                        subtitle: `${openSupportThreads.length} open tickets · ${auditThreads.length} chats`,
-                        icon: <Headphones className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
-                      },
-                      {
-                        tab: 'broadcast' as AdminTab,
-                        title: 'Email Broadcast',
-                        subtitle: `${broadcastRecipients.length} verified emails · send announcements`,
-                        icon: <Mail className="w-4 h-4 text-brand-interactive" />,
+                        tab: 'archive' as AdminTab,
+                        title: 'Pre-Launch Archive Vault',
+                        subtitle: `${archiveVault.services.length} svcs · ${archiveVault.accounts.length} accounts · ${archiveVault.bookings.length} bks · 1-tap restore`,
+                        icon: <Archive className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
                       },
                     ].map((ctl) => (
                       <button
@@ -2080,6 +2192,18 @@ const AdminDashboard: React.FC = () => {
               </div>
             )}
 
+            {/* TAB 1V: DETAILED VISITOR ANALYTICS (VERCEL EDGE GEO + LIVE SESSIONS) */}
+            {activeTab === 'visitors' && (
+              <AdminVisitorAnalyticsPanel
+                report={visitorReport}
+                loading={loadingVisitors}
+                range={visitorRange}
+                includeAdmin={includeAdminVisits}
+                onChangeRange={setVisitorRange}
+                onToggleIncludeAdmin={setIncludeAdminVisits}
+              />
+            )}
+
             {/* TAB 1A: ACTIONABLE BOOKINGS & ESCROW MANAGEMENT */}
             {activeTab === 'bookings' && (
               <AdminBookingsPanel
@@ -2099,6 +2223,20 @@ const AdminDashboard: React.FC = () => {
               <AdminServicesReviewsPanel
                 services={adminServices}
                 reviews={adminReviews}
+                onRefresh={() => void loadAdminData(true)}
+              />
+            )}
+
+            {/* TAB 1D: REVERSIBLE PRE-LAUNCH ARCHIVE VAULT */}
+            {activeTab === 'archive' && (
+              <AdminArchiveVaultPanel
+                vault={archiveVault}
+                liveCounts={{
+                  services: adminServices.length,
+                  accounts: managedUsers.length,
+                  activeBookings: stats?.activeBookings || 0,
+                  totalBookings: stats?.totalBookings || 0,
+                }}
                 onRefresh={() => void loadAdminData(true)}
               />
             )}
@@ -2300,11 +2438,10 @@ const AdminDashboard: React.FC = () => {
                         key={f.id}
                         type="button"
                         onClick={() => setVerificationFilter(f.id)}
-                        className={`relative pb-2.5 text-xs sm:text-[13px] whitespace-nowrap inline-flex items-baseline gap-1.5 transition-colors cursor-pointer ${
-                          active
+                        className={`relative pb-2.5 text-xs sm:text-[13px] whitespace-nowrap inline-flex items-baseline gap-1.5 transition-colors cursor-pointer ${active
                             ? 'font-bold text-[#191521] dark:text-white'
                             : 'font-medium text-[#6C6578] dark:text-[#9A95A6] hover:text-[#191521] dark:hover:text-white'
-                        }`}
+                          }`}
                       >
                         <span>{f.label}</span>
                         <span className="text-[11px] font-semibold tabular-nums opacity-70">
@@ -2323,264 +2460,264 @@ const AdminDashboard: React.FC = () => {
                 </div>
 
                 <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-b border-[#E5DCF2] dark:border-white/[0.08]">
-                {verificationAgentsList.length > 0 ? (
-                  verificationAgentsList.map((agent) => {
-                    const kyc = verificationsByAgent[agent.id];
-                    const safetyProfile = snapshot?.profileSafetyById?.[agent.id];
-                    const isExpanded = expandedKycAgentId === agent.id;
-                    const media = signedKycUrls[agent.id];
-                    return (
-                      <div key={agent.id} className="py-5 space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                          <div className="flex items-center gap-3.5 min-w-0">
-                            <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center font-bold shrink-0 overflow-hidden">
-                              {agent.image ? (
-                                <img
-                                  src={agent.image}
-                                  alt={agent.name}
-                                  className="w-full h-full rounded-full aspect-square object-cover"
-                                />
-                              ) : (
-                                <User className="w-5 h-5" />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="font-bold text-base truncate">{agent.name}</h3>
-                                {kyc ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                    <FileCheck2 className="w-3.5 h-3.5" />
-                                    <span>ID &amp; Guarantor submitted</span>
-                                  </span>
+                  {verificationAgentsList.length > 0 ? (
+                    verificationAgentsList.map((agent) => {
+                      const kyc = verificationsByAgent[agent.id];
+                      const safetyProfile = snapshot?.profileSafetyById?.[agent.id];
+                      const isExpanded = expandedKycAgentId === agent.id;
+                      const media = signedKycUrls[agent.id];
+                      return (
+                        <div key={agent.id} className="py-5 space-y-4">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <div className="w-12 h-12 rounded-full aspect-square bg-brand-interactive/12 text-brand-interactive flex items-center justify-center font-bold shrink-0 overflow-hidden">
+                                {agent.image ? (
+                                  <img
+                                    src={agent.image}
+                                    alt={agent.name}
+                                    className="w-full h-full rounded-full aspect-square object-cover"
+                                  />
                                 ) : (
-                                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                                    Awaiting ID upload
-                                  </span>
+                                  <User className="w-5 h-5" />
                                 )}
                               </div>
-                              <p className="text-xs text-brand-interactive font-semibold truncate">
-                                {agent.specialty} · {agent.location}
-                                {safetyProfile?.dateOfBirth ? ` · DOB ${safetyProfile.dateOfBirth}` : ''}
-                              </p>
-                              {agent.bio && (
-                                <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] line-clamp-2 mt-1">
-                                  {agent.bio}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="font-bold text-base truncate">{agent.name}</h3>
+                                  {kyc ? (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                      <FileCheck2 className="w-3.5 h-3.5" />
+                                      <span>ID &amp; Guarantor submitted</span>
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                      Awaiting ID upload
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-brand-interactive font-semibold truncate">
+                                  {agent.specialty} · {agent.location}
+                                  {safetyProfile?.dateOfBirth ? ` · DOB ${safetyProfile.dateOfBirth}` : ''}
                                 </p>
-                              )}
+                                {agent.bio && (
+                                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] line-clamp-2 mt-1">
+                                    {agent.bio}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={processingId === agent.id}
+                                onClick={() => void handleVerify(agent.id)}
+                                className="min-h-[40px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                              >
+                                <CheckCircle className="w-4 h-4" />
+                                <span>Approve</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={processingId === agent.id}
+                                onClick={() => openDeclineModal(agent)}
+                                className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                              >
+                                <XCircle className="w-4 h-4" />
+                                <span>Decline</span>
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              disabled={processingId === agent.id}
-                              onClick={() => void handleVerify(agent.id)}
-                              className="min-h-[40px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
-                            >
-                              <CheckCircle className="w-4 h-4" />
-                              <span>Approve</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={processingId === agent.id}
-                              onClick={() => openDeclineModal(agent)}
-                              className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
-                            >
-                              <XCircle className="w-4 h-4" />
-                              <span>Decline</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="sm:pl-16">
-                          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleKycInspect(agent.id)}
-                              className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>
-                                {isExpanded ? 'Hide Private ID & Guarantor' : 'Inspect Private ID, Selfie & Guarantor'}
-                              </span>
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                              />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => openDirectEmailModal(agent)}
-                              className="text-xs font-bold text-[#5E586B] dark:text-[#B0A9BE] hover:text-brand-interactive inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Mail className="w-3.5 h-3.5" />
-                              <span>Email Beauty Agent</span>
-                            </button>
-                          </div>
-
-                          <AnimatePresence initial={false}>
-                            {isExpanded && (
-                              <motion.div
-                                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
-                                animate={{ opacity: 1, height: 'auto' }}
-                                exit={{ opacity: 0, height: 0 }}
-                                className="overflow-hidden"
+                          <div className="sm:pl-16">
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleKycInspect(agent.id)}
+                                className="text-xs font-bold text-brand-interactive hover:underline inline-flex items-center gap-1.5 cursor-pointer"
                               >
-                                <div className="mt-3 pt-3 border-t border-[#E5DCF2] dark:border-white/[0.08] space-y-4 text-xs">
-                                  {/* Contacts & Guarantor row */}
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <div className="space-y-1">
-                                      <p className="font-bold text-[#191521] dark:text-white">
-                                        Emergency Contact
-                                      </p>
-                                      {safetyProfile?.emergencyContactPhone ? (
-                                        <p className="text-[#5E586B] dark:text-[#A09BAE]">
-                                          {safetyProfile.emergencyContactName || 'Contact'} (
-                                          {safetyProfile.emergencyContactRelationship || 'Emergency'}) ·{' '}
-                                          <a
-                                            href={`tel:${safetyProfile.emergencyContactPhone}`}
-                                            className="font-bold text-brand-interactive hover:underline inline-flex items-center gap-1"
-                                          >
-                                            <Phone className="w-3 h-3" />
-                                            <span>{safetyProfile.emergencyContactPhone}</span>
-                                          </a>
-                                        </p>
-                                      ) : (
-                                        <p className="text-amber-700 dark:text-amber-300">Not added yet</p>
-                                      )}
-                                    </div>
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>
+                                  {isExpanded ? 'Hide Private ID & Guarantor' : 'Inspect Private ID, Selfie & Guarantor'}
+                                </span>
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                />
+                              </button>
 
-                                    <div className="space-y-1">
-                                      <p className="font-bold text-[#191521] dark:text-white">
-                                        Guarantor
-                                      </p>
-                                      {kyc?.guarantorName ? (
-                                        <div className="text-[#5E586B] dark:text-[#A09BAE] space-y-0.5">
-                                          <p>
-                                            {kyc.guarantorName} ({kyc.guarantorRelationship}) ·{' '}
+                              <button
+                                type="button"
+                                onClick={() => openDirectEmailModal(agent)}
+                                className="text-xs font-bold text-[#5E586B] dark:text-[#B0A9BE] hover:text-brand-interactive inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Mail className="w-3.5 h-3.5" />
+                                <span>Email Beauty Agent</span>
+                              </button>
+                            </div>
+
+                            <AnimatePresence initial={false}>
+                              {isExpanded && (
+                                <motion.div
+                                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  className="overflow-hidden"
+                                >
+                                  <div className="mt-3 pt-3 border-t border-[#E5DCF2] dark:border-white/[0.08] space-y-4 text-xs">
+                                    {/* Contacts & Guarantor row */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                      <div className="space-y-1">
+                                        <p className="font-bold text-[#191521] dark:text-white">
+                                          Emergency Contact
+                                        </p>
+                                        {safetyProfile?.emergencyContactPhone ? (
+                                          <p className="text-[#5E586B] dark:text-[#A09BAE]">
+                                            {safetyProfile.emergencyContactName || 'Contact'} (
+                                            {safetyProfile.emergencyContactRelationship || 'Emergency'}) ·{' '}
                                             <a
-                                              href={`tel:${kyc.guarantorPhone}`}
+                                              href={`tel:${safetyProfile.emergencyContactPhone}`}
                                               className="font-bold text-brand-interactive hover:underline inline-flex items-center gap-1"
                                             >
                                               <Phone className="w-3 h-3" />
-                                              <span>{kyc.guarantorPhone}</span>
+                                              <span>{safetyProfile.emergencyContactPhone}</span>
                                             </a>
                                           </p>
-                                          <p>{kyc.guarantorAddress}</p>
+                                        ) : (
+                                          <p className="text-amber-700 dark:text-amber-300">Not added yet</p>
+                                        )}
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <p className="font-bold text-[#191521] dark:text-white">
+                                          Guarantor
+                                        </p>
+                                        {kyc?.guarantorName ? (
+                                          <div className="text-[#5E586B] dark:text-[#A09BAE] space-y-0.5">
+                                            <p>
+                                              {kyc.guarantorName} ({kyc.guarantorRelationship}) ·{' '}
+                                              <a
+                                                href={`tel:${kyc.guarantorPhone}`}
+                                                className="font-bold text-brand-interactive hover:underline inline-flex items-center gap-1"
+                                              >
+                                                <Phone className="w-3 h-3" />
+                                                <span>{kyc.guarantorPhone}</span>
+                                              </a>
+                                            </p>
+                                            <p>{kyc.guarantorAddress}</p>
+                                          </div>
+                                        ) : (
+                                          <p className="text-amber-700 dark:text-amber-300">Not submitted yet</p>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {/* Private Signed ID & Selfie Previews */}
+                                    {kyc ? (
+                                      media?.loading ? (
+                                        <div className="inline-flex items-center gap-2 text-[#5E586B] dark:text-[#A09BAE]">
+                                          <Loader2 className="w-4 h-4 animate-spin" />
+                                          <span>Loading private ID &amp; selfie preview...</span>
                                         </div>
                                       ) : (
-                                        <p className="text-amber-700 dark:text-amber-300">Not submitted yet</p>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Private Signed ID & Selfie Previews */}
-                                  {kyc ? (
-                                    media?.loading ? (
-                                      <div className="inline-flex items-center gap-2 text-[#5E586B] dark:text-[#A09BAE]">
-                                        <Loader2 className="w-4 h-4 animate-spin" />
-                                        <span>Loading private ID &amp; selfie preview...</span>
-                                      </div>
-                                    ) : (
-                                      <div className="space-y-3">
-                                        {kyc.adminNotes && (
-                                          <div className="border-l-2 border-amber-500 pl-3 py-0.5 text-xs">
-                                            <p className="font-bold text-amber-700 dark:text-amber-300">
-                                              Previous review note
-                                            </p>
-                                            <p className="text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                                              {kyc.adminNotes}
-                                            </p>
-                                          </div>
-                                        )}
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                          <div className="space-y-1.5">
-                                            <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
-                                              Government ID ({kyc.idType.replace(/_/g, ' ')})
-                                            </p>
-                                            {media?.idUrl ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setLightboxMedia({
-                                                    title: `${agent.name} — Government ID (${kyc.idType.replace(/_/g, ' ')})`,
-                                                    url: media.idUrl as string,
-                                                  })
-                                                }
-                                                className="group relative block w-full overflow-hidden rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5 cursor-pointer text-left"
-                                              >
-                                                <img
-                                                  src={media.idUrl}
-                                                  alt={`${agent.name} Government ID`}
-                                                  className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                                                />
-                                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
-                                                <span className="absolute bottom-2.5 right-3 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
-                                                  <ZoomIn className="w-3.5 h-3.5" />
-                                                  <span>Inspect Full Size</span>
-                                                </span>
-                                              </button>
-                                            ) : (
-                                              <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
-                                                ID file unavailable
-                                              </div>
-                                            )}
-                                          </div>
-                                          <div className="space-y-1.5">
-                                            <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
-                                              Live Verification Selfie
-                                            </p>
-                                            {media?.selfieUrl ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setLightboxMedia({
-                                                    title: `${agent.name} — Live Verification Selfie`,
-                                                    url: media.selfieUrl as string,
-                                                  })
-                                                }
-                                                className="group relative block w-full overflow-hidden rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5 cursor-pointer text-left"
-                                              >
-                                                <img
-                                                  src={media.selfieUrl}
-                                                  alt={`${agent.name} Live Selfie`}
-                                                  className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                                                />
-                                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
-                                                <span className="absolute bottom-2.5 right-3 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
-                                                  <ZoomIn className="w-3.5 h-3.5" />
-                                                  <span>Inspect Full Size</span>
-                                                </span>
-                                              </button>
-                                            ) : (
-                                              <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
-                                                Selfie file unavailable
-                                              </div>
-                                            )}
+                                        <div className="space-y-3">
+                                          {kyc.adminNotes && (
+                                            <div className="border-l-2 border-amber-500 pl-3 py-0.5 text-xs">
+                                              <p className="font-bold text-amber-700 dark:text-amber-300">
+                                                Previous review note
+                                              </p>
+                                              <p className="text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
+                                                {kyc.adminNotes}
+                                              </p>
+                                            </div>
+                                          )}
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div className="space-y-1.5">
+                                              <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                                Government ID ({kyc.idType.replace(/_/g, ' ')})
+                                              </p>
+                                              {media?.idUrl ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setLightboxMedia({
+                                                      title: `${agent.name} — Government ID (${kyc.idType.replace(/_/g, ' ')})`,
+                                                      url: media.idUrl as string,
+                                                    })
+                                                  }
+                                                  className="group relative block w-full overflow-hidden rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5 cursor-pointer text-left"
+                                                >
+                                                  <img
+                                                    src={media.idUrl}
+                                                    alt={`${agent.name} Government ID`}
+                                                    className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                                                  />
+                                                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                                                  <span className="absolute bottom-2.5 right-3 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                                                    <ZoomIn className="w-3.5 h-3.5" />
+                                                    <span>Inspect Full Size</span>
+                                                  </span>
+                                                </button>
+                                              ) : (
+                                                <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
+                                                  ID file unavailable
+                                                </div>
+                                              )}
+                                            </div>
+                                            <div className="space-y-1.5">
+                                              <p className="font-semibold text-[#5E586B] dark:text-[#A09BAE]">
+                                                Live Verification Selfie
+                                              </p>
+                                              {media?.selfieUrl ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setLightboxMedia({
+                                                      title: `${agent.name} — Live Verification Selfie`,
+                                                      url: media.selfieUrl as string,
+                                                    })
+                                                  }
+                                                  className="group relative block w-full overflow-hidden rounded-2xl border border-[#E5DCF2] dark:border-white/10 bg-black/5 cursor-pointer text-left"
+                                                >
+                                                  <img
+                                                    src={media.selfieUrl}
+                                                    alt={`${agent.name} Live Selfie`}
+                                                    className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                                                  />
+                                                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                                                  <span className="absolute bottom-2.5 right-3 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                                                    <ZoomIn className="w-3.5 h-3.5" />
+                                                    <span>Inspect Full Size</span>
+                                                  </span>
+                                                </button>
+                                              ) : (
+                                                <div className="w-full aspect-[4/3] rounded-2xl bg-black/5 dark:bg-white/5 flex items-center justify-center text-[#8C859B]">
+                                                  Selfie file unavailable
+                                                </div>
+                                              )}
+                                            </div>
                                           </div>
                                         </div>
-                                      </div>
-                                    )
-                                  ) : (
-                                    <p className="text-[#6E677D] dark:text-[#9690A6]">
-                                      This beauty agent has not uploaded their Government ID and live selfie yet. Ask them to complete Safety Verification from their dashboard before approving.
-                                    </p>
-                                  )}
-                                </div>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
+                                      )
+                                    ) : (
+                                      <p className="text-[#6E677D] dark:text-[#9690A6]">
+                                        This beauty agent has not uploaded their Government ID and live selfie yet. Ask them to complete Safety Verification from their dashboard before approving.
+                                      </p>
+                                    )}
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="py-12 text-center text-sm text-[#5E586B]">
-                    {verificationFilter === 'pending'
-                      ? 'All beauty agent applications have been reviewed.'
-                      : 'No beauty agents in this verification group yet.'}
-                  </div>
-                )}
+                      );
+                    })
+                  ) : (
+                    <div className="py-12 text-center text-sm text-[#5E586B]">
+                      {verificationFilter === 'pending'
+                        ? 'All beauty agent applications have been reviewed.'
+                        : 'No beauty agents in this verification group yet.'}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2673,13 +2810,12 @@ const AdminDashboard: React.FC = () => {
                               </span>
                               {member.userType === 'agent' && (
                                 <span
-                                  className={`text-[11px] font-semibold capitalize ${
-                                    member.verificationStatus === 'verified'
+                                  className={`text-[11px] font-semibold capitalize ${member.verificationStatus === 'verified'
                                       ? 'text-emerald-600 dark:text-emerald-400'
                                       : member.verificationStatus === 'rejected'
                                         ? 'text-rose-600 dark:text-rose-400'
                                         : 'text-amber-600 dark:text-amber-400'
-                                  }`}
+                                    }`}
                                 >
                                   · {member.verificationStatus}
                                 </span>
@@ -3593,15 +3729,14 @@ const AdminDashboard: React.FC = () => {
                             key={st.id}
                             type="button"
                             onClick={() => setEditUserVerification(st.id)}
-                            className={`min-h-[40px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                              editUserVerification === st.id
+                            className={`min-h-[40px] rounded-full text-xs font-bold transition-colors cursor-pointer ${editUserVerification === st.id
                                 ? st.id === 'verified'
                                   ? 'bg-emerald-600 text-white'
                                   : st.id === 'rejected'
                                     ? 'bg-rose-600 text-white'
                                     : 'bg-brand-interactive text-white'
                                 : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
-                            }`}
+                              }`}
                           >
                             {st.label}
                           </button>
@@ -3711,11 +3846,10 @@ const AdminDashboard: React.FC = () => {
                       key={preset}
                       type="button"
                       onClick={() => setDeleteUserReason(preset)}
-                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${
-                        deleteUserReason.trim() === preset
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${deleteUserReason.trim() === preset
                           ? 'border-rose-500 bg-rose-500/10 font-semibold text-[#191521] dark:text-white'
                           : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0]'
-                      }`}
+                        }`}
                     >
                       {preset}
                     </button>

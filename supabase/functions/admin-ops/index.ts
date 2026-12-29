@@ -125,6 +125,17 @@ type AdminOpsPayload =
       action: "delete_user";
       targetUserId: string;
       reason: string;
+    }
+  | {
+      action: "set_archive_state";
+      entity: "service" | "profile" | "booking";
+      id: string;
+      archived: boolean;
+      reason?: string;
+    }
+  | {
+      action: "bulk_restore_archive";
+      entity: "service" | "profile" | "booking";
     };
 
 serve(async (req: Request) => {
@@ -748,6 +759,110 @@ serve(async (req: Request) => {
     });
 
     return jsonResponse({ success: true, cleanedFiles });
+  }
+
+  // =========================================================================
+  // 7. REVERSIBLE ARCHIVE / RESTORE (SINGLE SERVICE, ACCOUNT, OR BOOKING)
+  // =========================================================================
+  if (body.action === "set_archive_state") {
+    if (!isValidUuid(body.id)) {
+      return jsonResponse({ success: false, error: "Valid record ID required." }, 400);
+    }
+
+    const entity = body.entity;
+    if (entity !== "service" && entity !== "profile" && entity !== "booking") {
+      return jsonResponse({ success: false, error: "Unsupported archive entity." }, 400);
+    }
+
+    const nextArchivedAt = body.archived ? nowIso : null;
+    const tableName = entity === "service" ? "services" : entity === "profile" ? "profiles" : "bookings";
+
+    if (entity === "profile") {
+      if (body.id === caller.id) {
+        return jsonResponse({ success: false, error: "You cannot archive your own admin account." }, 400);
+      }
+      const { data: targetProfile } = await admin
+        .from("profiles")
+        .select("id, full_name, email, user_type")
+        .eq("id", body.id)
+        .maybeSingle();
+
+      if (!targetProfile) {
+        return jsonResponse({ success: false, error: "Account not found." }, 404);
+      }
+      if (String(targetProfile.user_type || "").toLowerCase() === "admin") {
+        return jsonResponse({ success: false, error: "Admin accounts cannot be archived." }, 400);
+      }
+    }
+
+    const { error: archErr } = await admin
+      .from(tableName)
+      .update({ archived_at: nextArchivedAt })
+      .eq("id", body.id);
+
+    if (archErr) {
+      return jsonResponse(
+        { success: false, error: "Could not update archive status right now." },
+        500
+      );
+    }
+
+    const actionWord = body.archived ? "Archived" : "Restored";
+    await admin.from("admin_alerts").insert({
+      category: "system",
+      severity: "info",
+      title: `${actionWord} ${entity} (${body.id.slice(0, 8).toUpperCase()})`,
+      message: body.reason
+        ? `${actionWord} ${entity} record. Note: ${body.reason.trim().slice(0, 200)}`
+        : `${actionWord} ${entity} record from Admin Archive Vault.`,
+      metadata: {
+        action: "set_archive_state",
+        entity,
+        id: body.id,
+        archived: body.archived,
+        adminId: caller.id,
+      },
+    });
+
+    return jsonResponse({ success: true, entity, id: body.id, archived: body.archived });
+  }
+
+  // =========================================================================
+  // 8. BULK RESTORE ARCHIVED CATEGORY
+  // =========================================================================
+  if (body.action === "bulk_restore_archive") {
+    const entity = body.entity;
+    if (entity !== "service" && entity !== "profile" && entity !== "booking") {
+      return jsonResponse({ success: false, error: "Unsupported archive entity." }, 400);
+    }
+
+    const tableName = entity === "service" ? "services" : entity === "profile" ? "profiles" : "bookings";
+    const { data: restoredRows, error: bulkErr } = await admin
+      .from(tableName)
+      .update({ archived_at: null })
+      .not("archived_at", "is", null)
+      .select("id");
+
+    if (bulkErr) {
+      return jsonResponse({ success: false, error: "Could not restore archived items right now." }, 500);
+    }
+
+    const restoredCount = Array.isArray(restoredRows) ? restoredRows.length : 0;
+
+    await admin.from("admin_alerts").insert({
+      category: "system",
+      severity: "info",
+      title: `Restored ${restoredCount} archived ${entity}${restoredCount === 1 ? "" : "s"}`,
+      message: `Bulk-restored ${restoredCount} ${entity} record${restoredCount === 1 ? "" : "s"} from Admin Archive Vault.`,
+      metadata: {
+        action: "bulk_restore_archive",
+        entity,
+        restoredCount,
+        adminId: caller.id,
+      },
+    });
+
+    return jsonResponse({ success: true, entity, restoredCount });
   }
 
   return jsonResponse({ success: false, error: "Unsupported admin action." }, 400);

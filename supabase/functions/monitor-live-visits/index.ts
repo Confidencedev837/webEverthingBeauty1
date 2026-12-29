@@ -112,6 +112,7 @@ async function buildAndSendDailyDigest(
     events24hRes,
     supportRes,
     reviewsRes,
+    siteVisits24hRes,
   ] = await Promise.all([
     admin
       .from("bookings")
@@ -156,7 +157,13 @@ async function buildAndSendDailyDigest(
       .from("support_threads")
       .select("id, user_name, status, unread_for_admin")
       .limit(100),
-    admin.from("reviews").select("id", { count: "exact", head: true }),
+    admin.from("reviews").select("id, service_id").limit(500),
+    admin
+      .from("site_visits")
+      .select("id, visitor_hash, city, region, country_name, traffic_source, user_role")
+      .eq("is_bot", false)
+      .gte("created_at", since24hIso)
+      .limit(2000),
   ]);
 
   const bookings = bookingsRes.data || [];
@@ -166,6 +173,9 @@ async function buildAndSendDailyDigest(
   const servicesList = servicesRes.data || [];
   const events24h = events24hRes.data || [];
   const supportThreads = supportRes.data || [];
+  const siteVisits24h = (siteVisits24hRes.data || []).filter(
+    (v) => String(v.user_role || "").toLowerCase() !== "admin"
+  );
 
   const urgentUnreadAlerts = unreadAlerts.filter(
     (a) => a.severity === "urgent" || a.category === "safety_sos" || a.category === "overdue_visit"
@@ -262,16 +272,22 @@ async function buildAndSendDailyDigest(
 
   const activeServiceIds = new Set(servicesList.map((s) => String(s.id)));
   const activeEvents24h = events24h.filter((e) => !e.service_id || activeServiceIds.has(String(e.service_id)));
-  const totalViews = servicesList.reduce((sum, s) => sum + Math.max(0, Number(s.views_count || 0)), 0);
-  const views24h = activeEvents24h.filter((e) => e.event_type === "view").length;
+  const serviceViewsTotal = servicesList.reduce((sum, s) => sum + Math.max(0, Number(s.views_count || 0)), 0);
+  const serviceViews24h = activeEvents24h.filter((e) => e.event_type === "view").length;
+  const totalViews = Math.max(serviceViewsTotal, siteVisits24h.length);
+  const views24h = siteVisits24h.length > 0 ? siteVisits24h.length : serviceViews24h;
   const totalLikes = (likesRes.data || []).filter((r) => r.service_id && activeServiceIds.has(String(r.service_id))).length;
   const totalSaves = (favoritesRes.data || []).filter((r) => r.service_id && activeServiceIds.has(String(r.service_id))).length;
-  const totalReviews = reviewsRes.count ?? 0;
+  const totalReviews = (reviewsRes.data || []).filter((r) => !r.service_id || activeServiceIds.has(String(r.service_id))).length;
   const openSupportCount = supportThreads.filter(
     (s) => s.status !== "resolved" || Number(s.unread_for_admin || 0) > 0
   ).length;
 
   const areaCounts = new Map<string, number>();
+  for (const v of siteVisits24h) {
+    const loc = [v.city, v.region].filter(Boolean).join(", ") || String(v.country_name || "").trim();
+    if (loc) areaCounts.set(loc, (areaCounts.get(loc) || 0) + 1);
+  }
   for (const ev of activeEvents24h) {
     const area = String(ev.viewer_area || ev.viewer_city || "").trim();
     if (area) areaCounts.set(area, (areaCounts.get(area) || 0) + 1);

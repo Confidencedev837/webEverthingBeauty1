@@ -10,6 +10,7 @@ export interface AdminLiveStats {
   totalReviews: number;
   averageRating: number;
   totalBookings: number;
+  activeBookings: number;
   pendingBookings: number;
   pendingPaidBookings: number;
   confirmedBookings: number;
@@ -28,6 +29,9 @@ export interface AdminLiveStats {
   totalLikes: number;
   totalSaves: number;
   newSignups24h: number;
+  archivedBookingsCount: number;
+  archivedServicesCount: number;
+  archivedAccountsCount: number;
 }
 
 export interface AdminTopServiceStat {
@@ -112,6 +116,9 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     likesRes,
     favoritesRes,
     engagementRes,
+    archivedBookingsCountRes,
+    archivedServicesCountRes,
+    archivedProfilesCountRes,
   ] = await Promise.all([
     supabase
       .from('profiles')
@@ -158,7 +165,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       .limit(200),
     supabase
       .from('reviews')
-      .select('id, rating, comment, created_at, service:service_id ( name )')
+      .select('id, service_id, rating, comment, created_at, service:service_id ( name, archived_at )')
       .order('created_at', { ascending: false })
       .limit(100),
     supabase
@@ -168,7 +175,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       .limit(150),
     supabase
       .from('support_threads')
-      .select('id, user_name, user_role, status, last_message_preview, last_message_at, unread_for_admin')
+      .select('id, user_id, user_name, user_role, status, last_message_preview, last_message_at, unread_for_admin')
       .order('last_message_at', { ascending: false })
       .limit(100),
     supabase
@@ -184,17 +191,45 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       .select('service_id, event_type, viewer_area, viewer_city, created_at')
       .order('created_at', { ascending: false })
       .limit(1000),
+    supabase
+      .from('bookings')
+      .select('id', { count: 'exact', head: true })
+      .not('archived_at', 'is', null),
+    supabase
+      .from('services')
+      .select('id', { count: 'exact', head: true })
+      .not('archived_at', 'is', null),
+    supabase
+      .from('profiles')
+      .select('id', { count: 'exact', head: true })
+      .not('archived_at', 'is', null),
   ]);
 
   const profiles = profilesRes.data || [];
   const bookingsRaw = bookingsRes.data || [];
   const servicesRaw = servicesRes.data || [];
-  const reviewsRaw = reviewsRes.data || [];
-  const txRaw = txRes.data || [];
-  const supportRaw = supportRes.data || [];
+  const liveProfileIds = new Set(profiles.map((p: any) => String(p.id)));
+  const liveBookingIds = new Set(bookingsRaw.map((b: any) => String(b.id)));
+  const activeServiceIds = new Set(servicesRaw.map((s: any) => String(s.id)));
+
+  // Exclude reviews, transactions, and support threads tied to archived mock rows
+  const reviewsRaw = (reviewsRes.data || []).filter((r: any) => {
+    const svc = Array.isArray(r.service) ? r.service[0] : r.service;
+    if (svc && svc.archived_at) return false;
+    return !r.service_id || activeServiceIds.has(String(r.service_id));
+  });
+  const txRaw = (txRes.data || []).filter((tx: any) =>
+    tx.booking_id ? liveBookingIds.has(String(tx.booking_id)) : true
+  );
+  const supportRaw = (supportRes.data || []).filter((st: any) =>
+    st.user_id ? liveProfileIds.has(String(st.user_id)) : true
+  );
   const likesRaw = likesRes.data || [];
   const favoritesRaw = favoritesRes.data || [];
   const engagementRaw = engagementRes.data || [];
+  const archivedBookingsCount = archivedBookingsCountRes.count || 0;
+  const archivedServicesCount = archivedServicesCountRes.count || 0;
+  const archivedAccountsCount = archivedProfilesCountRes.count || 0;
 
   const nowMs = Date.now();
   const since24hMs = nowMs - 24 * 60 * 60 * 1000;
@@ -325,8 +360,6 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
   ).length;
 
   // Real platform-wide views, likes, saves, top services, and active visitor areas (scoped strictly to active non-archived services)
-  const activeServiceIds = new Set(servicesRaw.map((s: any) => String(s.id)));
-
   const likesByService = new Map<string, number>();
   let totalLikes = 0;
   for (const row of likesRaw as Array<{ service_id?: string }>) {
@@ -484,6 +517,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       totalReviews: reviewsRaw.length,
       averageRating,
       totalBookings: bookings.length,
+      activeBookings: pendingBookings + confirmedBookings,
       pendingBookings,
       pendingPaidBookings,
       confirmedBookings,
@@ -502,6 +536,9 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       totalLikes,
       totalSaves,
       newSignups24h,
+      archivedBookingsCount,
+      archivedServicesCount,
+      archivedAccountsCount,
     },
     bookings,
     activity: activity.slice(0, 60),
@@ -527,7 +564,7 @@ export async function fetchAdminBroadcastRecipients(): Promise<BroadcastRecipien
   const { data, error } = await supabase
     .from('profiles')
     .select('id, email, full_name, user_type')
-    .in('user_type', ['customer', 'agent'])
+    .or('user_type.is.null,user_type.neq.admin')
     .is('archived_at', null)
     .not('email', 'is', null);
 
@@ -695,7 +732,7 @@ export async function fetchAllUsersForAdmin(): Promise<AdminManagedUser[]> {
     .select(
       'id, slug, full_name, email, phone, location, avatar_url, specialization, bio, years_exp, user_type, verification_status, is_banned, banned_at, banned_reason, created_at'
     )
-    .in('user_type', ['agent', 'customer'])
+    .or('user_type.is.null,user_type.neq.admin')
     .is('archived_at', null)
     .order('created_at', { ascending: false })
     .limit(500);
@@ -782,28 +819,172 @@ export async function fetchAllReviewsForAdmin(limit = 200): Promise<AdminReviewR
       created_at,
       service_id,
       customer_id,
-      service:service_id ( name ),
-      customer:customer_id ( full_name, avatar_url )
+      service:service_id ( name, archived_at ),
+      customer:customer_id ( full_name, avatar_url, archived_at )
     `)
     .order('created_at', { ascending: false })
     .limit(limit);
 
   if (error || !Array.isArray(data)) return [];
-  return data.map((row: any) => {
-    const svcObj = Array.isArray(row.service) ? row.service[0] : row.service;
-    const custObj = Array.isArray(row.customer) ? row.customer[0] : row.customer;
+  return data
+    .filter((row: any) => {
+      const svcObj = Array.isArray(row.service) ? row.service[0] : row.service;
+      const custObj = Array.isArray(row.customer) ? row.customer[0] : row.customer;
+      if (svcObj && svcObj.archived_at) return false;
+      if (custObj && custObj.archived_at) return false;
+      return true;
+    })
+    .map((row: any) => {
+      const svcObj = Array.isArray(row.service) ? row.service[0] : row.service;
+      const custObj = Array.isArray(row.customer) ? row.customer[0] : row.customer;
+      return {
+        id: String(row.id),
+        rating: Math.max(1, Math.min(5, Number(row.rating || 5))),
+        comment: String(row.comment || ''),
+        createdAt: String(row.created_at || new Date().toISOString()),
+        serviceId: row.service_id ? String(row.service_id) : undefined,
+        serviceName: String(svcObj?.name || 'Beauty Service'),
+        customerId: row.customer_id ? String(row.customer_id) : undefined,
+        customerName: String(custObj?.full_name || 'Customer'),
+        customerAvatar: custObj?.avatar_url ? String(custObj.avatar_url) : undefined,
+      };
+    });
+}
+
+export interface ArchivedServiceItem {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  agentName: string;
+  archivedAt: string;
+}
+
+export interface ArchivedAccountItem {
+  id: string;
+  name: string;
+  email: string;
+  userType: 'agent' | 'customer';
+  verificationStatus: string;
+  archivedAt: string;
+}
+
+export interface ArchivedBookingItem {
+  id: string;
+  shortCode: string;
+  serviceName: string;
+  customerName: string;
+  agentName: string;
+  status: string;
+  paymentStatus: string;
+  amountNgn: number;
+  date: string;
+  archivedAt: string;
+}
+
+export interface AdminArchiveVaultData {
+  services: ArchivedServiceItem[];
+  accounts: ArchivedAccountItem[];
+  bookings: ArchivedBookingItem[];
+}
+
+export async function fetchAdminArchiveVault(): Promise<AdminArchiveVaultData> {
+  const [servicesRes, accountsRes, bookingsRes] = await Promise.all([
+    supabase
+      .from('services')
+      .select('id, name, category, price, archived_at, agent:agent_id ( full_name )')
+      .not('archived_at', 'is', null)
+      .order('archived_at', { ascending: false })
+      .limit(200),
+    supabase
+      .from('profiles')
+      .select('id, full_name, email, user_type, verification_status, archived_at')
+      .not('archived_at', 'is', null)
+      .order('archived_at', { ascending: false })
+      .limit(200),
+    supabase
+      .from('bookings')
+      .select(`
+        id,
+        status,
+        payment_status,
+        total_amount,
+        amount_paid_kobo,
+        date,
+        archived_at,
+        service:service_id ( name ),
+        customer:customer_id ( full_name ),
+        agent:agent_id ( full_name )
+      `)
+      .not('archived_at', 'is', null)
+      .order('archived_at', { ascending: false })
+      .limit(200),
+  ]);
+
+  const services: ArchivedServiceItem[] = (servicesRes.data || []).map((row: any) => {
+    const agentObj = Array.isArray(row.agent) ? row.agent[0] : row.agent;
     return {
       id: String(row.id),
-      rating: Math.max(1, Math.min(5, Number(row.rating || 5))),
-      comment: String(row.comment || ''),
-      createdAt: String(row.created_at || new Date().toISOString()),
-      serviceId: row.service_id ? String(row.service_id) : undefined,
-      serviceName: String(svcObj?.name || 'Beauty Service'),
-      customerId: row.customer_id ? String(row.customer_id) : undefined,
-      customerName: String(custObj?.full_name || 'Customer'),
-      customerAvatar: custObj?.avatar_url ? String(custObj.avatar_url) : undefined,
+      name: String(row.name || 'Untitled Service'),
+      category: String(row.category || 'General'),
+      price: Math.round(Number(row.price || 0)),
+      agentName: String(agentObj?.full_name || 'Beauty Agent'),
+      archivedAt: String(row.archived_at || ''),
     };
   });
+
+  const accounts: ArchivedAccountItem[] = (accountsRes.data || []).map((row: any) => ({
+    id: String(row.id),
+    name: String(row.full_name || 'Member'),
+    email: String(row.email || ''),
+    userType: String(row.user_type || '').toLowerCase() === 'agent' ? 'agent' : 'customer',
+    verificationStatus: String(row.verification_status || 'pending'),
+    archivedAt: String(row.archived_at || ''),
+  }));
+
+  const bookings: ArchivedBookingItem[] = (bookingsRes.data || []).map((row: any) => {
+    const serviceObj = Array.isArray(row.service) ? row.service[0] : row.service;
+    const customerObj = Array.isArray(row.customer) ? row.customer[0] : row.customer;
+    const agentObj = Array.isArray(row.agent) ? row.agent[0] : row.agent;
+    const paidFromKobo =
+      typeof row.amount_paid_kobo === 'number' && row.amount_paid_kobo > 0
+        ? Math.round(row.amount_paid_kobo / 100)
+        : 0;
+    return {
+      id: String(row.id),
+      shortCode: `EB-${String(row.id).slice(0, 8).toUpperCase()}`,
+      serviceName: String(serviceObj?.name || 'Beauty Service'),
+      customerName: String(customerObj?.full_name || 'Customer'),
+      agentName: String(agentObj?.full_name || 'Beauty Agent'),
+      status: String(row.status || 'cancelled').toLowerCase(),
+      paymentStatus: String(row.payment_status || 'unpaid').toLowerCase(),
+      amountNgn: paidFromKobo > 0 ? paidFromKobo : Math.round(Number(row.total_amount || 0)),
+      date: String(row.date || ''),
+      archivedAt: String(row.archived_at || ''),
+    };
+  });
+
+  return { services, accounts, bookings };
+}
+
+export async function adminSetArchiveState(params: {
+  entity: 'service' | 'profile' | 'booking';
+  id: string;
+  archived: boolean;
+  reason?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const res = await invokeAdminOps({ action: 'set_archive_state', ...params });
+  return { success: res.success, error: res.error };
+}
+
+export async function adminBulkRestoreArchive(
+  entity: 'service' | 'profile' | 'booking'
+): Promise<{ success: boolean; restoredCount?: number; error?: string }> {
+  const res = await invokeAdminOps<{ restoredCount?: number }>({
+    action: 'bulk_restore_archive',
+    entity,
+  });
+  return { success: res.success, restoredCount: res.data?.restoredCount, error: res.error };
 }
 
 export async function fetchAdminManualTransfers(limit = 30): Promise<AdminManualTransferRecord[]> {
