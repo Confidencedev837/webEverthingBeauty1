@@ -35,6 +35,8 @@ import InstagramMediaCarousel, {
   CarouselMediaSlide,
   InstagramCarouselDots,
 } from './InstagramMediaCarousel';
+import ServiceCaptionText from './ServiceCaptionText';
+import { formatInstagramPostTime, formatExactPostTooltip } from '../services/dateFormatter';
 
 /** Compact counter text for tight mobile action rows: 950 -> "950", 1200 -> "1.2k". */
 const formatCompactCount = (value: number): string => {
@@ -685,41 +687,22 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
               </Link>
 
               {service.description && (
-                <p className="text-[13.5px] sm:text-sm text-[#4A4A5A] dark:text-[#B0B0B0] leading-relaxed break-words [overflow-wrap:anywhere]">
-                  {isExpanded || service.description.length <= 82 ? (
-                    <span>{service.description}</span>
-                  ) : (
-                    <span>
-                      {service.description.slice(0, 82).trimEnd()}...{' '}
-                      <button
-                        type="button"
-                        aria-expanded={false}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setIsExpanded(true);
-                        }}
-                        className="font-semibold text-[#6C757D] dark:text-[#9A9AA6] hover:text-brand-interactive cursor-pointer inline focus:outline-none"
-                      >
-                        more
-                      </button>
-                    </span>
-                  )}
-                  {isExpanded && service.description.length > 82 && (
-                    <button
-                      type="button"
-                      aria-expanded={true}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsExpanded(false);
-                      }}
-                      className="ml-1.5 text-xs font-semibold text-[#6C757D] dark:text-[#9A9AA6] hover:text-brand-interactive cursor-pointer inline focus:outline-none"
-                    >
-                      less
-                    </button>
-                  )}
-                </p>
+                <ServiceCaptionText
+                  description={service.description}
+                  maxChars={84}
+                  isExpanded={isExpanded}
+                  onToggleExpand={setIsExpanded}
+                />
+              )}
+
+              {service.createdAt && formatInstagramPostTime(service.createdAt) && (
+                <time
+                  dateTime={service.createdAt}
+                  title={formatExactPostTooltip(service.createdAt)}
+                  className="block text-[11.5px] font-medium text-[#7A7485] dark:text-[#8E8999] pt-0.5"
+                >
+                  {formatInstagramPostTime(service.createdAt)}
+                </time>
               )}
             </div>
 

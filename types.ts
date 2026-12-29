@@ -87,6 +87,7 @@ export interface Service {
   favoritesCount?: number;
   isLiked?: boolean;
   isFavorite?: boolean;
+  createdAt?: string;
 }
 
 export interface Agent {

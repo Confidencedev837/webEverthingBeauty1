@@ -35,8 +35,11 @@ import {
   Ban,
   ShieldOff,
   Banknote,
+  Download,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
-import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
   VerificationStatus,
   Agent,
@@ -70,12 +73,19 @@ import {
   markAdminAlertRead,
   markAllAdminAlertsRead,
   fetchAllUsersForAdmin,
+  fetchAllServicesForAdmin,
+  fetchAllReviewsForAdmin,
   fetchAdminManualTransfers,
   adminToggleUserBan,
   adminResolveBankAccount,
   adminSendMoney,
+  adminUpdateUserProfile,
+  adminDeleteUser,
+  exportRowsToCsv,
   NIGERIAN_ADMIN_TRANSFER_BANKS,
   AdminManagedUser,
+  AdminServiceRecord,
+  AdminReviewRecord,
   AdminManualTransferRecord,
 } from '../services/adminOpsService';
 import {
@@ -94,18 +104,36 @@ import {
   calculateDynamicBookingFee,
 } from '../services/platformSettingsService';
 import { prepareAuthRedirect } from '../services/navigationState';
-import { formatChatListTimestamp, formatHumanDateTime } from '../services/dateFormatter';
+import {
+  formatChatListTimestamp,
+  formatHumanDateTime,
+  formatInstagramPostTime,
+} from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
 import ConfirmActionModal from '../components/ConfirmActionModal';
 import OriginMorphModal from '../components/motion/OriginMorphModal';
+import AdminBookingsPanel from '../components/admin/AdminBookingsPanel';
+import AdminServicesReviewsPanel from '../components/admin/AdminServicesReviewsPanel';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
+import { CANONICAL_SERVICE_CATEGORIES } from '../constants';
 
-type AdminTab = 'pulse' | 'alerts' | 'support' | 'verification' | 'users' | 'audit' | 'broadcast';
+type AdminTab =
+  | 'pulse'
+  | 'bookings'
+  | 'catalog'
+  | 'alerts'
+  | 'support'
+  | 'verification'
+  | 'users'
+  | 'audit'
+  | 'broadcast';
 
 const ADMIN_TABS: readonly AdminTab[] = [
   'pulse',
+  'bookings',
+  'catalog',
   'alerts',
   'support',
   'verification',
@@ -191,14 +219,31 @@ const AdminDashboard: React.FC = () => {
   const [bookingFeeLabel, setBookingFeeLabel] = useState<string>(DEFAULT_BOOKING_FEE.label);
   const [savingBookingFee, setSavingBookingFee] = useState(false);
 
-  // Full User Moderation (All Beauty Agents + Customers) & Manual Admin Money Transfers
+  // Full User Moderation (All Beauty Agents + Customers), Services/Reviews & Manual Transfers
   const [managedUsers, setManagedUsers] = useState<AdminManagedUser[]>([]);
+  const [adminServices, setAdminServices] = useState<AdminServiceRecord[]>([]);
+  const [adminReviews, setAdminReviews] = useState<AdminReviewRecord[]>([]);
+  const [verificationFilter, setVerificationFilter] = useState<'pending' | 'verified' | 'rejected' | 'all'>('pending');
   const [userFilter, setUserFilter] = useState<'all' | 'agent' | 'customer' | 'banned'>('all');
   const [userQuery, setUserQuery] = useState('');
   const [userPendingBan, setUserPendingBan] = useState<AdminManagedUser | null>(null);
   const [banReason, setBanReason] = useState('');
-  const [banModalError, setBanModalError] = useState<string | null>(null);
   const [processingBan, setProcessingBan] = useState(false);
+
+  // Edit User Profile & Safe Account Deletion Modals
+  const [editingUser, setEditingUser] = useState<AdminManagedUser | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserLocation, setEditUserLocation] = useState('');
+  const [editUserPhone, setEditUserPhone] = useState('');
+  const [editUserSpecialty, setEditUserSpecialty] = useState('');
+  const [editUserBio, setEditUserBio] = useState('');
+  const [editUserYearsExp, setEditUserYearsExp] = useState('0');
+  const [editUserVerification, setEditUserVerification] = useState<'verified' | 'pending' | 'rejected'>('pending');
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
+
+  const [userPendingDelete, setUserPendingDelete] = useState<AdminManagedUser | null>(null);
+  const [deleteUserReason, setDeleteUserReason] = useState('');
+  const [deletingUser, setDeletingUser] = useState(false);
 
   const [manualTransfers, setManualTransfers] = useState<AdminManualTransferRecord[]>([]);
   const [transferRecipient, setTransferRecipient] = useState<AdminManagedUser | null>(null);
@@ -210,7 +255,6 @@ const AdminDashboard: React.FC = () => {
   const [transferReason, setTransferReason] = useState('');
   const [resolvingTransferAcct, setResolvingTransferAcct] = useState(false);
   const [sendingTransfer, setSendingTransfer] = useState(false);
-  const [transferModalError, setTransferModalError] = useState<string | null>(null);
 
   // Trust & Safety Admin state: private KYC docs, immutable booking lifecycle timelines, manual summary digest
   const [verificationsByAgent, setVerificationsByAgent] = useState<Record<string, SpecialistVerificationRecord>>({});
@@ -270,8 +314,10 @@ const AdminDashboard: React.FC = () => {
           kycMap,
           allUsersRes,
           transfersRes,
+          servicesAdminRes,
+          reviewsAdminRes,
         ] = await Promise.all([
-          getAgents(),
+          getAgents(isManual),
           getChatThreadsForUser(user.id, 'admin'),
           fetchAdminLiveSnapshot(),
           listAllSupportThreadsForAdmin(),
@@ -281,6 +327,8 @@ const AdminDashboard: React.FC = () => {
           getAllSpecialistVerificationsForAdmin(),
           fetchAllUsersForAdmin(),
           fetchAdminManualTransfers(30),
+          fetchAllServicesForAdmin(300),
+          fetchAllReviewsForAdmin(200),
         ]);
 
         if (agentsRes.error) {
@@ -301,6 +349,8 @@ const AdminDashboard: React.FC = () => {
         setVerificationsByAgent(kycMap);
         setManagedUsers(allUsersRes);
         setManualTransfers(transfersRes);
+        setAdminServices(servicesAdminRes);
+        setAdminReviews(reviewsAdminRes);
         if (isManual) {
           setSignedKycUrls({});
         }
@@ -468,6 +518,17 @@ const AdminDashboard: React.FC = () => {
     [agents, verificationsByAgent]
   );
 
+  const verificationAgentsList = useMemo(() => {
+    if (verificationFilter === 'pending') return pendingAgents;
+    if (verificationFilter === 'verified') {
+      return agents.filter((a) => a.verificationStatus === VerificationStatus.VERIFIED);
+    }
+    if (verificationFilter === 'rejected') {
+      return agents.filter((a) => a.verificationStatus === VerificationStatus.REJECTED);
+    }
+    return agents;
+  }, [agents, pendingAgents, verificationFilter]);
+
   const handleToggleKycInspect = async (agentId: string) => {
     if (expandedKycAgentId === agentId) {
       setExpandedKycAgentId(null);
@@ -613,7 +674,150 @@ const AdminDashboard: React.FC = () => {
   const openBanModal = (target: AdminManagedUser) => {
     setUserPendingBan(target);
     setBanReason('');
-    setBanModalError(null);
+  };
+
+  const openEditUserModal = (target: AdminManagedUser) => {
+    setEditingUser(target);
+    setEditUserName(target.name);
+    setEditUserLocation(target.location || '');
+    setEditUserPhone(target.phone || '');
+    setEditUserSpecialty(target.specialty || CANONICAL_SERVICE_CATEGORIES[0]);
+    setEditUserBio(target.bio || '');
+    setEditUserYearsExp(String(target.yearsExp || 0));
+    const v = target.verificationStatus.toLowerCase();
+    setEditUserVerification(
+      v === 'verified' || v === 'rejected' ? v : 'pending'
+    );
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (editUserName.trim().length < 2) {
+      showSnackbar('Full name must be at least 2 characters.', 'error', { key: 'admin-user-edit-error' });
+      return;
+    }
+
+    setSavingUserEdit(true);
+    const res = await adminUpdateUserProfile({
+      targetUserId: editingUser.id,
+      fullName: editUserName.trim(),
+      location: editUserLocation.trim(),
+      phone: editUserPhone.trim(),
+      bio: editUserBio.trim(),
+      specialty: editingUser.userType === 'agent' ? editUserSpecialty.trim() : undefined,
+      yearsExp: editingUser.userType === 'agent' ? Math.max(0, Number(editUserYearsExp) || 0) : undefined,
+      verificationStatus: editingUser.userType === 'agent' ? editUserVerification : undefined,
+      notifyVerificationChange: true,
+    });
+    setSavingUserEdit(false);
+
+    if (!res.success) {
+      showSnackbar(res.error || 'Could not save profile changes right now.', 'error', {
+        key: 'admin-user-edit-error',
+      });
+      return;
+    }
+
+    const updatedName = editUserName.trim();
+    setEditingUser(null);
+    showSnackbar(`Saved changes for ${updatedName}.`, 'success');
+    void loadAdminData(true);
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userPendingDelete) return;
+    const reason = deleteUserReason.trim();
+    if (reason.length < 6) {
+      showSnackbar('Provide a short reason (at least 6 characters) before deleting this account.', 'error', {
+        key: 'admin-user-delete-error',
+      });
+      return;
+    }
+
+    setDeletingUser(true);
+    const res = await adminDeleteUser({
+      targetUserId: userPendingDelete.id,
+      reason,
+    });
+    setDeletingUser(false);
+
+    if (!res.success) {
+      showSnackbar(res.error || 'Could not delete that account right now.', 'error', {
+        key: 'admin-user-delete-error',
+      });
+      return;
+    }
+
+    const deletedName = userPendingDelete.name;
+    setUserPendingDelete(null);
+    setDeleteUserReason('');
+    setEditingUser(null);
+    showSnackbar(`Account "${deletedName}" permanently deleted.`, 'info');
+    void loadAdminData(true);
+  };
+
+  const handleExportUsersCsv = () => {
+    if (filteredManagedUsers.length === 0) {
+      showSnackbar('No accounts in the current view to export.', 'info');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    exportRowsToCsv(
+      `everything-beauty-users-${today}.csv`,
+      [
+        'Name',
+        'Role',
+        'Email',
+        'Phone',
+        'Location',
+        'Specialty',
+        'Verification Status',
+        'Banned',
+        'Joined At',
+      ],
+      filteredManagedUsers.map((u) => [
+        u.name,
+        u.userType === 'agent' ? 'Beauty Agent' : 'Customer',
+        u.email,
+        u.phone,
+        u.location,
+        u.specialty,
+        u.userType === 'agent' ? u.verificationStatus : 'N/A',
+        u.isBanned ? 'Yes' : 'No',
+        u.createdAt,
+      ])
+    );
+    showSnackbar(`Exported ${filteredManagedUsers.length} accounts to CSV.`, 'success');
+  };
+
+  const handleOpenSendMoneyById = (
+    userId: string,
+    fallbackName: string,
+    targetRole: 'customer' | 'agent'
+  ) => {
+    const existing = managedUsers.find((u) => u.id === userId);
+    if (existing) {
+      openTransferModal(existing);
+      return;
+    }
+    openTransferModal({
+      id: userId,
+      name: fallbackName,
+      email: '',
+      phone: '',
+      location: '',
+      avatar: '',
+      specialty: '',
+      bio: '',
+      yearsExp: 0,
+      userType: targetRole,
+      verificationStatus: 'pending',
+      isBanned: false,
+      bannedAt: null,
+      bannedReason: null,
+      createdAt: new Date().toISOString(),
+    });
   };
 
   const handleConfirmBanToggle = async () => {
@@ -621,10 +825,11 @@ const AdminDashboard: React.FC = () => {
     const isUnban = userPendingBan.isBanned;
     const trimmed = banReason.trim();
     if (!isUnban && trimmed.length < 8) {
-      setBanModalError('Select a compliance reason or write a short explanation before banning.');
+      showSnackbar('Select a compliance reason or write a short explanation before banning.', 'error', {
+        key: 'admin-ban-error',
+      });
       return;
     }
-    setBanModalError(null);
     setProcessingBan(true);
     const res = await adminToggleUserBan({
       action: isUnban ? 'unban' : 'ban',
@@ -633,7 +838,9 @@ const AdminDashboard: React.FC = () => {
     });
     setProcessingBan(false);
     if (!res.success) {
-      setBanModalError(res.error || 'Could not update account status right now.');
+      showSnackbar(res.error || 'Could not update account status right now.', 'error', {
+        key: 'admin-ban-error',
+      });
       return;
     }
     const affected = userPendingBan;
@@ -663,24 +870,27 @@ const AdminDashboard: React.FC = () => {
     setTransferAccountNumber('');
     setTransferAccountName('');
     setTransferReason('');
-    setTransferModalError(null);
   };
 
   const handleResolveTransferAccount = async () => {
     const digits = transferAccountNumber.replace(/\D/g, '');
     if (digits.length !== 10) {
-      setTransferModalError('Enter a 10-digit Nigerian account number first.');
+      showSnackbar('Enter a 10-digit Nigerian account number first.', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
-    setTransferModalError(null);
     setResolvingTransferAcct(true);
     const res = await adminResolveBankAccount(transferBank, digits);
     setResolvingTransferAcct(false);
     if (!res.success || !res.accountName) {
-      setTransferModalError(res.error || 'Could not verify that account number.');
+      showSnackbar(res.error || 'Could not verify that account number.', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
     setTransferAccountName(res.accountName);
+    showSnackbar(`Account verified: ${res.accountName}`, 'success');
   };
 
   const handleConfirmSendMoney = async (e: React.FormEvent) => {
@@ -689,23 +899,30 @@ const AdminDashboard: React.FC = () => {
     const amt = Math.round(Number(transferAmount));
     const digits = transferAccountNumber.replace(/\D/g, '');
     if (!Number.isInteger(amt) || amt < 100 || amt > 2_000_000) {
-      setTransferModalError('Enter a valid amount between ₦100 and ₦2,000,000.');
+      showSnackbar('Enter a valid amount between ₦100 and ₦2,000,000.', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
     if (digits.length !== 10) {
-      setTransferModalError('Enter a valid 10-digit bank account number.');
+      showSnackbar('Enter a valid 10-digit bank account number.', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
     if (transferAccountName.trim().length < 2) {
-      setTransferModalError('Tap Verify Account Name (or enter the verified recipient name) before sending.');
+      showSnackbar('Tap Verify Name (or enter the verified recipient name) before sending.', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
     if (transferReason.trim().length < 6) {
-      setTransferModalError('Enter a brief reason for this transfer (saved to the permanent ledger).');
+      showSnackbar('Enter a brief reason for this transfer (saved to the permanent ledger).', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
 
-    setTransferModalError(null);
     setSendingTransfer(true);
     const res = await adminSendMoney({
       recipientUserId: transferRecipient.id,
@@ -719,7 +936,9 @@ const AdminDashboard: React.FC = () => {
     setSendingTransfer(false);
 
     if (!res.success) {
-      setTransferModalError(res.error || 'Transfer failed right now. Check Paystack balance and retry.');
+      showSnackbar(res.error || 'Transfer failed right now. Check Paystack balance and retry.', 'error', {
+        key: 'admin-transfer-error',
+      });
       return;
     }
 
@@ -769,6 +988,19 @@ const AdminDashboard: React.FC = () => {
         label: 'Live Pulse',
         mobileLabel: 'Pulse',
         icon: <Activity className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'bookings',
+        label: 'Bookings',
+        mobileLabel: 'Bookings',
+        icon: <Calendar className="w-[18px] h-[18px]" />,
+        badge: (snapshot?.stats?.pendingBookings || 0) > 0 ? snapshot?.stats?.pendingBookings : undefined,
+      },
+      {
+        id: 'catalog',
+        label: 'Services & Reviews',
+        mobileLabel: 'Catalog',
+        icon: <Briefcase className="w-[18px] h-[18px]" />,
       },
       {
         id: 'alerts',
@@ -976,24 +1208,32 @@ const AdminDashboard: React.FC = () => {
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#191521] dark:text-white">
                   {activeTab === 'pulse'
                     ? 'Company Live Pulse'
-                    : activeTab === 'alerts'
-                      ? 'Operations & Safety Alerts'
-                      : activeTab === 'support'
-                        ? 'Support Desk'
-                        : activeTab === 'verification'
-                          ? 'Beauty Agent Verification'
-                          : activeTab === 'users'
-                            ? 'Users & Beauty Agents'
-                            : activeTab === 'broadcast'
-                              ? 'Email Broadcast'
-                              : 'Customer & Beauty Agent Chats'}
+                    : activeTab === 'bookings'
+                      ? 'Bookings & Escrow Control'
+                      : activeTab === 'catalog'
+                        ? 'Services & Reviews Moderation'
+                        : activeTab === 'alerts'
+                          ? 'Operations & Safety Alerts'
+                          : activeTab === 'support'
+                            ? 'Support Desk'
+                            : activeTab === 'verification'
+                              ? 'Beauty Agent Verification'
+                              : activeTab === 'users'
+                                ? 'Users & Beauty Agents'
+                                : activeTab === 'broadcast'
+                                  ? 'Email Broadcast'
+                                  : 'Customer & Beauty Agent Chats'}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
-                  {activeTab === 'alerts'
-                    ? 'Safety escalations, payout flags, refund events, and account notices.'
-                    : activeTab === 'users'
-                      ? 'Search accounts, review bans, send payouts, or email any member directly.'
-                      : 'Real-time bookings, Paystack escrow, refunds, signups, and customer support.'}
+                  {activeTab === 'bookings'
+                    ? 'Filter bookings, override statuses, unlock customer refunds, open chats, and export CSV.'
+                    : activeTab === 'catalog'
+                      ? 'Edit or delete service listings, clean up media storage, and moderate customer reviews.'
+                      : activeTab === 'alerts'
+                        ? 'Safety escalations, payout flags, refund events, and account notices.'
+                        : activeTab === 'users'
+                          ? 'Search accounts, edit profiles, verify or ban members, delete test accounts, send payouts, or email directly.'
+                          : 'Real-time bookings, Paystack escrow, refunds, signups, and customer support.'}
                 </p>
               </div>
 
@@ -1287,7 +1527,17 @@ const AdminDashboard: React.FC = () => {
                 {/* Booking Code & Reference Lookup (EB-XXXXXXXX) */}
                 <section className="space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <h2 className="text-base font-bold">Booking Lookup (`EB-XXXXXXXX`)</h2>
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-base font-bold">Booking Lookup (EB-XXXXXXXX)</h2>
+                      <button
+                        type="button"
+                        onClick={() => selectAdminTab('bookings')}
+                        className="text-xs font-bold text-brand-interactive dark:text-brand-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Manage All</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                     <div className="relative w-full sm:w-72">
                       <Search className="w-3.5 h-3.5 text-[#8C859B] absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
@@ -1514,6 +1764,29 @@ const AdminDashboard: React.FC = () => {
               </div>
             )}
 
+            {/* TAB 1A: ACTIONABLE BOOKINGS & ESCROW MANAGEMENT */}
+            {activeTab === 'bookings' && (
+              <AdminBookingsPanel
+                bookings={snapshot?.bookings || []}
+                expandedBookingId={expandedBookingId}
+                lifecycleByBooking={lifecycleByBooking}
+                loadingTimelineId={loadingTimelineId}
+                onToggleBookingTimeline={(id) => void handleToggleBookingTimeline(id)}
+                onOpenChat={(target) => setSelectedAuditTarget(target)}
+                onOpenSendMoneyForUser={handleOpenSendMoneyById}
+                onRefresh={() => void loadAdminData(true)}
+              />
+            )}
+
+            {/* TAB 1C: SERVICES & REVIEWS MODERATION */}
+            {activeTab === 'catalog' && (
+              <AdminServicesReviewsPanel
+                services={adminServices}
+                reviews={adminReviews}
+                onRefresh={() => void loadAdminData(true)}
+              />
+            )}
+
             {/* TAB 1B: OPERATIONS ALERTS (Refund Unlocks, Refund Transfers, Paid Declines) */}
             {activeTab === 'alerts' && (
               <div className="space-y-5">
@@ -1683,9 +1956,55 @@ const AdminDashboard: React.FC = () => {
 
             {/* TAB 3: AGENT VERIFICATION (Private KYC ID + Live Selfie + 18+ DOB + Guarantor) */}
             {activeTab === 'verification' && (
-              <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
-                {pendingAgents.length > 0 ? (
-                  pendingAgents.map((agent) => {
+              <div className="space-y-5">
+                <div className="flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-black/[0.08] dark:border-white/[0.09]">
+                  {(
+                    [
+                      { id: 'pending', label: 'Pending Review', count: pendingAgents.length },
+                      {
+                        id: 'verified',
+                        label: 'Verified',
+                        count: agents.filter((a) => a.verificationStatus === VerificationStatus.VERIFIED).length,
+                      },
+                      {
+                        id: 'rejected',
+                        label: 'Declined',
+                        count: agents.filter((a) => a.verificationStatus === VerificationStatus.REJECTED).length,
+                      },
+                      { id: 'all', label: 'All Beauty Agents', count: agents.length },
+                    ] as const
+                  ).map((f) => {
+                    const active = verificationFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setVerificationFilter(f.id)}
+                        className={`relative pb-2.5 text-xs sm:text-[13px] whitespace-nowrap inline-flex items-baseline gap-1.5 transition-colors cursor-pointer ${
+                          active
+                            ? 'font-bold text-[#191521] dark:text-white'
+                            : 'font-medium text-[#6C6578] dark:text-[#9A95A6] hover:text-[#191521] dark:hover:text-white'
+                        }`}
+                      >
+                        <span>{f.label}</span>
+                        <span className="text-[11px] font-semibold tabular-nums opacity-70">
+                          {f.count}
+                        </span>
+                        {active && (
+                          <motion.span
+                            layoutId="admin-verify-filter-underline"
+                            transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 460, damping: 32 }}
+                            className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-brand-interactive dark:bg-brand-accent"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-b border-[#E5DCF2] dark:border-white/[0.08]">
+                {verificationAgentsList.length > 0 ? (
+                  verificationAgentsList.map((agent) => {
                     const kyc = verificationsByAgent[agent.id];
                     const safetyProfile = snapshot?.profileSafetyById?.[agent.id];
                     const isExpanded = expandedKycAgentId === agent.id;
@@ -1937,9 +2256,12 @@ const AdminDashboard: React.FC = () => {
                   })
                 ) : (
                   <div className="py-12 text-center text-sm text-[#5E586B]">
-                    All beauty agent applications have been reviewed.
+                    {verificationFilter === 'pending'
+                      ? 'All beauty agent applications have been reviewed.'
+                      : 'No beauty agents in this verification group yet.'}
                   </div>
                 )}
+                </div>
               </div>
             )}
 
@@ -1982,15 +2304,25 @@ const AdminDashboard: React.FC = () => {
                       );
                     })}
                   </div>
-                  <div className="relative w-full sm:w-64">
-                    <Search className="w-4 h-4 text-[#8C859B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={userQuery}
-                      onChange={(e) => setUserQuery(e.target.value)}
-                      placeholder="Search name, email, phone..."
-                      className="w-full min-h-[42px] pl-9 pr-3 rounded-2xl bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-base sm:text-sm focus:outline-none focus:border-brand-interactive"
-                    />
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <div className="relative flex-1 sm:w-64">
+                      <Search className="w-4 h-4 text-[#8C859B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={userQuery}
+                        onChange={(e) => setUserQuery(e.target.value)}
+                        placeholder="Search name, email, phone..."
+                        className="w-full min-h-[42px] pl-9 pr-3 rounded-full bg-white dark:bg-[#16141F] border border-[#E5DCF2] dark:border-white/10 text-base sm:text-sm focus:outline-none focus:border-brand-interactive"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportUsersCsv}
+                      className="shrink-0 min-h-[42px] px-4 rounded-full bg-white dark:bg-white/[0.06] border border-[#E5DCF2] dark:border-white/10 hover:border-brand-interactive/50 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                    >
+                      <Download className="w-3.5 h-3.5 text-brand-interactive dark:text-brand-accent" />
+                      <span className="hidden sm:inline">Export CSV</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2016,9 +2348,22 @@ const AdminDashboard: React.FC = () => {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <p className="font-bold truncate">{member.name}</p>
-                              <span className="text-[11px] font-semibold text-brand-interactive">
+                              <span className="text-[11px] font-semibold text-brand-interactive dark:text-brand-accent">
                                 {member.userType === 'agent' ? 'Beauty Agent' : 'Customer'}
                               </span>
+                              {member.userType === 'agent' && (
+                                <span
+                                  className={`text-[11px] font-semibold capitalize ${
+                                    member.verificationStatus === 'verified'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : member.verificationStatus === 'rejected'
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-amber-600 dark:text-amber-400'
+                                  }`}
+                                >
+                                  · {member.verificationStatus}
+                                </span>
+                              )}
                               {member.isBanned && (
                                 <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
                                   · Banned
@@ -2029,6 +2374,9 @@ const AdminDashboard: React.FC = () => {
                               {[member.email, member.phone, member.location || member.specialty]
                                 .filter(Boolean)
                                 .join(' · ')}
+                            </p>
+                            <p className="text-[11px] text-[#8C859B] mt-0.5">
+                              Joined {formatInstagramPostTime(member.createdAt)}
                             </p>
                             {member.isBanned && member.bannedReason && (
                               <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 border-l-2 border-rose-500 pl-2">
@@ -2070,30 +2418,49 @@ const AdminDashboard: React.FC = () => {
                               )}
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openDirectEmailModal({
-                                id: member.id,
-                                name: member.name,
-                                specialty: member.specialty,
-                                location: member.location,
-                                image: member.avatar,
-                                banner: '',
-                                rating: 0,
-                                reviews: 0,
-                                bio: '',
-                                experience: 0,
-                                verificationStatus: VerificationStatus.PENDING,
-                                services: [],
-                                gallery: [],
-                              })
-                            }
-                            className="text-[11px] font-bold text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <Mail className="w-3 h-3" />
-                            <span>Email {member.userType === 'agent' ? 'Beauty Agent' : 'Customer'}</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditUserModal(member)}
+                              className="text-[11px] font-bold text-brand-interactive dark:text-brand-accent hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit Profile</span>
+                            </button>
+                            {member.userType === 'agent' && (
+                              <Link
+                                to={`/${member.slug || member.id}`}
+                                className="text-[11px] font-bold text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive inline-flex items-center gap-1 transition-colors"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Public Page</span>
+                              </Link>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDirectEmailModal({
+                                  id: member.id,
+                                  name: member.name,
+                                  specialty: member.specialty,
+                                  location: member.location,
+                                  image: member.avatar,
+                                  banner: '',
+                                  rating: 0,
+                                  reviews: 0,
+                                  bio: '',
+                                  experience: 0,
+                                  verificationStatus: VerificationStatus.PENDING,
+                                  services: [],
+                                  gallery: [],
+                                })
+                              }
+                              className="text-[11px] font-bold text-[#5E586B] dark:text-[#A09BAE] hover:text-brand-interactive inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Mail className="w-3 h-3" />
+                              <span>Email</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))
@@ -2355,10 +2722,14 @@ const AdminDashboard: React.FC = () => {
           zIndexClass="z-[120]"
           disableBackdropClose={Boolean(processingId)}
           ariaLabelledBy="decline-agent-heading"
-          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
         >
           {agentPendingReject && (
-            <div className="p-6 space-y-5 overflow-y-auto">
+            <div
+              data-lenis-prevent
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3
@@ -2430,7 +2801,7 @@ const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={Boolean(processingId)}
                   onClick={() => setAgentPendingReject(null)}
-                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-[#191521] dark:text-white text-sm font-bold active:scale-95 transition-all cursor-pointer"
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-full bg-[#F4F2F8] dark:bg-[#252433] text-[#191521] dark:text-white text-sm font-bold active:scale-95 transition-all cursor-pointer"
                 >
                   Go Back
                 </button>
@@ -2438,7 +2809,7 @@ const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={Boolean(processingId)}
                   onClick={() => void handleConfirmReject()}
-                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
                 >
                   {processingId ? (
                     <>
@@ -2469,10 +2840,16 @@ const AdminDashboard: React.FC = () => {
           zIndexClass="z-[120]"
           disableBackdropClose={sendingDirectEmail}
           ariaLabelledBy="email-agent-heading"
-          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
         >
           {agentToEmail && (
-            <form onSubmit={(e) => void handleSendDirectEmail(e)} className="p-6 space-y-4 overflow-y-auto" noValidate>
+            <form
+              onSubmit={(e) => void handleSendDirectEmail(e)}
+              data-lenis-prevent
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
+              noValidate
+            >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3
@@ -2558,14 +2935,14 @@ const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={sendingDirectEmail}
                   onClick={() => setAgentToEmail(null)}
-                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-[#191521] dark:text-white text-sm font-bold active:scale-95 transition-all cursor-pointer"
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-full bg-[#F4F2F8] dark:bg-[#252433] text-[#191521] dark:text-white text-sm font-bold active:scale-95 transition-all cursor-pointer"
                 >
                   Go Back
                 </button>
                 <button
                   type="submit"
                   disabled={sendingDirectEmail}
-                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-brand-interactive hover:bg-[#5B2A90] text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                  className="flex-1 min-h-[46px] px-4 py-2.5 rounded-full bg-brand-interactive hover:bg-[#5B2A90] text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
                 >
                   {sendingDirectEmail ? (
                     <>
@@ -2655,7 +3032,6 @@ const AdminDashboard: React.FC = () => {
           onClose={() => {
             if (!processingBan) {
               setUserPendingBan(null);
-              setBanModalError(null);
             }
           }}
           placement="bottom-sheet"
@@ -2665,10 +3041,14 @@ const AdminDashboard: React.FC = () => {
           zIndexClass="z-[125]"
           disableBackdropClose={processingBan}
           ariaLabelledBy="admin-ban-modal-heading"
-          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
         >
           {userPendingBan && (
-            <div className="p-6 space-y-5 overflow-y-auto">
+            <div
+              data-lenis-prevent
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5"
+            >
               <div>
                 <h3
                   id="admin-ban-modal-heading"
@@ -2699,10 +3079,7 @@ const AdminDashboard: React.FC = () => {
                       <button
                         key={preset}
                         type="button"
-                        onClick={() => {
-                          setBanReason(preset);
-                          setBanModalError(null);
-                        }}
+                        onClick={() => setBanReason(preset)}
                         className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${banReason.trim() === preset
                           ? 'border-rose-500 bg-rose-500/10 font-semibold text-[#191521] dark:text-white'
                           : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0]'
@@ -2722,22 +3099,14 @@ const AdminDashboard: React.FC = () => {
                 <textarea
                   rows={3}
                   value={banReason}
-                  onChange={(e) => {
-                    setBanReason(e.target.value);
-                    setBanModalError(null);
-                  }}
+                  onChange={(e) => setBanReason(e.target.value)}
                   placeholder={
                     userPendingBan.isBanned
                       ? 'Optional note about restoring this account...'
                       : 'Explain clearly why this account is being banned...'
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
                 />
-                {banModalError && (
-                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                    {banModalError}
-                  </p>
-                )}
               </div>
 
               <div className="flex items-center gap-2.5">
@@ -2745,7 +3114,7 @@ const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={processingBan}
                   onClick={() => setUserPendingBan(null)}
-                  className="flex-1 min-h-[46px] rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
+                  className="flex-1 min-h-[46px] rounded-full bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
                 >
                   Go Back
                 </button>
@@ -2753,7 +3122,7 @@ const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={processingBan}
                   onClick={() => void handleConfirmBanToggle()}
-                  className={`flex-1 min-h-[46px] rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 ${userPendingBan.isBanned
+                  className={`flex-1 min-h-[46px] rounded-full text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 ${userPendingBan.isBanned
                     ? 'bg-brand-interactive hover:bg-[#5B2A90]'
                     : 'bg-rose-600 hover:bg-rose-700'
                     }`}
@@ -2769,13 +3138,310 @@ const AdminDashboard: React.FC = () => {
           )}
         </OriginMorphModal>
 
+        {/* Edit User / Beauty Agent Profile Modal (iOS Safari Safe Sheet) */}
+        <OriginMorphModal
+          isOpen={Boolean(editingUser)}
+          onClose={() => {
+            if (!savingUserEdit) setEditingUser(null);
+          }}
+          placement="bottom-sheet"
+          estimatedWidth={540}
+          estimatedHeight={580}
+          targetRadius={28}
+          zIndexClass="z-[125]"
+          disableBackdropClose={savingUserEdit}
+          ariaLabelledBy="admin-edit-user-heading"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
+        >
+          {editingUser && (
+            <form onSubmit={(e) => void handleSaveUserEdit(e)} className="flex flex-col flex-1 min-h-0" noValidate>
+              <div className="shrink-0 px-6 pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3
+                    id="admin-edit-user-heading"
+                    className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
+                  >
+                    Edit {editingUser.userType === 'agent' ? 'Beauty Agent' : 'Customer'} Profile
+                  </h3>
+                  <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-0.5 truncate">
+                    {editingUser.email || editingUser.id}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingUserEdit}
+                  onClick={() => setEditingUser(null)}
+                  aria-label="Close edit profile dialog"
+                  className="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#5E586B] dark:text-[#A09BAE] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div
+                data-lenis-prevent
+                style={{ WebkitOverflowScrolling: 'touch' }}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5 space-y-4"
+              >
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                    Full name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editUserName}
+                    onChange={(e) => setEditUserName(e.target.value)}
+                    placeholder="First and last name"
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                      Address / Area
+                    </label>
+                    <input
+                      type="text"
+                      value={editUserLocation}
+                      onChange={(e) => setEditUserLocation(e.target.value)}
+                      placeholder="City or area"
+                      className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                      Phone number
+                    </label>
+                    <input
+                      type="tel"
+                      value={editUserPhone}
+                      onChange={(e) => setEditUserPhone(e.target.value)}
+                      placeholder="Enter 11-digit number"
+                      className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                    />
+                  </div>
+                </div>
+
+                {editingUser.userType === 'agent' && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                          Primary category
+                        </label>
+                        <select
+                          value={editUserSpecialty}
+                          onChange={(e) => setEditUserSpecialty(e.target.value)}
+                          className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                        >
+                          {CANONICAL_SERVICE_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                          Years of experience
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={editUserYearsExp}
+                          onChange={(e) => setEditUserYearsExp(e.target.value)}
+                          className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                        Verification status
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: 'verified', label: 'Verified' },
+                            { id: 'pending', label: 'Pending' },
+                            { id: 'rejected', label: 'Declined' },
+                          ] as const
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => setEditUserVerification(st.id)}
+                            className={`min-h-[40px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                              editUserVerification === st.id
+                                ? st.id === 'verified'
+                                  ? 'bg-emerald-600 text-white'
+                                  : st.id === 'rejected'
+                                    ? 'bg-rose-600 text-white'
+                                    : 'bg-brand-interactive text-white'
+                                : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                        Bio
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editUserBio}
+                        onChange={(e) => setEditUserBio(e.target.value)}
+                        placeholder="Short profile bio..."
+                        className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive resize-none"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* Separated Destructive Action Row */}
+                <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserPendingDelete(editingUser);
+                      setDeleteUserReason('');
+                    }}
+                    className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete This Account Permanently</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="shrink-0 px-6 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingUserEdit}
+                  onClick={() => setEditingUser(null)}
+                  className="flex-1 min-h-[46px] px-4 rounded-full bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUserEdit}
+                  className="flex-1 min-h-[46px] px-4 rounded-full bg-brand-interactive hover:bg-[#5B2A90] text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {savingUserEdit ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <span>Save Changes</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+        </OriginMorphModal>
+
+        {/* Custom Confirmation: Delete User Account Permanently */}
+        <OriginMorphModal
+          isOpen={Boolean(userPendingDelete)}
+          onClose={() => {
+            if (!deletingUser) setUserPendingDelete(null);
+          }}
+          placement="bottom-sheet"
+          estimatedWidth={500}
+          estimatedHeight={380}
+          targetRadius={28}
+          zIndexClass="z-[135]"
+          disableBackdropClose={deletingUser}
+          ariaLabelledBy="admin-delete-user-heading"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
+        >
+          {userPendingDelete && (
+            <div className="flex flex-col flex-1 min-h-0">
+              <div className="shrink-0 px-6 pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
+                <h3
+                  id="admin-delete-user-heading"
+                  className="text-lg font-bold text-[#191521] dark:text-white leading-snug"
+                >
+                  Are you sure you want to delete {userPendingDelete.name}&apos;s account?
+                </h3>
+                <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] mt-1">
+                  This removes their profile, services, uploaded media, and login permanently. Accounts with active paid bookings in escrow cannot be deleted.
+                </p>
+              </div>
+
+              <div
+                data-lenis-prevent
+                style={{ WebkitOverflowScrolling: 'touch' }}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5 space-y-3"
+              >
+                <div className="space-y-1.5">
+                  {[
+                    'Test or dummy account cleaned up before launch.',
+                    'Spam or duplicate registration removed by admin.',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setDeleteUserReason(preset)}
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer border ${
+                        deleteUserReason.trim() === preset
+                          ? 'border-rose-500 bg-rose-500/10 font-semibold text-[#191521] dark:text-white'
+                          : 'border-transparent bg-[#F4F2F8] dark:bg-[#201F2B] text-[#4C4757] dark:text-[#C4BFD0]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={2}
+                  value={deleteUserReason}
+                  onChange={(e) => setDeleteUserReason(e.target.value)}
+                  placeholder="Reason for deleting this account..."
+                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-rose-500 resize-none"
+                />
+              </div>
+
+              <div className="shrink-0 px-6 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={deletingUser}
+                  onClick={() => setUserPendingDelete(null)}
+                  className="flex-1 min-h-[46px] px-4 rounded-full bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingUser}
+                  onClick={() => void handleConfirmDeleteUser()}
+                  className="flex-1 min-h-[46px] px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {deletingUser ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span>Yes, Delete Account</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </OriginMorphModal>
+
         {/* Admin Manual Money Transfer Modal (Paystack NUBAN Payout / Refund / Goodwill) */}
         <OriginMorphModal
           isOpen={Boolean(transferRecipient)}
           onClose={() => {
             if (!sendingTransfer) {
               setTransferRecipient(null);
-              setTransferModalError(null);
             }
           }}
           placement="bottom-sheet"
@@ -2785,10 +3451,16 @@ const AdminDashboard: React.FC = () => {
           zIndexClass="z-[125]"
           disableBackdropClose={sendingTransfer}
           ariaLabelledBy="admin-send-money-heading"
-          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+          surfaceClassName="w-full sm:max-w-lg bg-white dark:bg-[#16151D] rounded-t-[2rem] sm:rounded-[2rem] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden max-h-[90%] flex flex-col"
         >
           {transferRecipient && (
-            <form onSubmit={(e) => void handleConfirmSendMoney(e)} className="p-6 space-y-4 overflow-y-auto">
+            <form
+              onSubmit={(e) => void handleConfirmSendMoney(e)}
+              data-lenis-prevent
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
+              noValidate
+            >
               <div>
                 <h3
                   id="admin-send-money-heading"
@@ -2813,7 +3485,7 @@ const AdminDashboard: React.FC = () => {
                     key={opt.id}
                     type="button"
                     onClick={() => setTransferType(opt.id)}
-                    className={`min-h-[38px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${transferType === opt.id
+                    className={`min-h-[40px] rounded-full text-xs font-bold transition-colors cursor-pointer ${transferType === opt.id
                       ? 'bg-brand-interactive text-white'
                       : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
                       }`}
@@ -2834,12 +3506,9 @@ const AdminDashboard: React.FC = () => {
                     min={100}
                     max={2000000}
                     value={transferAmount}
-                    onChange={(e) => {
-                      setTransferAmount(e.target.value);
-                      setTransferModalError(null);
-                    }}
-                    placeholder="e.g. 12500"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                    onChange={(e) => setTransferAmount(e.target.value)}
+                    placeholder="Enter amount in Naira"
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
                   />
                 </div>
                 <div className="space-y-1">
@@ -2852,7 +3521,7 @@ const AdminDashboard: React.FC = () => {
                       setTransferBank(e.target.value);
                       setTransferAccountName('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                    className="w-full min-h-[44px] px-3 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
                   >
                     {NIGERIAN_ADMIN_TRANSFER_BANKS.map((b) => (
                       <option key={b} value={b}>
@@ -2877,16 +3546,15 @@ const AdminDashboard: React.FC = () => {
                     onChange={(e) => {
                       setTransferAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 10));
                       setTransferAccountName('');
-                      setTransferModalError(null);
                     }}
-                    placeholder="0123456789"
-                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                    placeholder="Enter 10-digit account number"
+                    className="flex-1 min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm font-bold tabular-nums text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
                   />
                   <button
                     type="button"
                     disabled={resolvingTransferAcct || transferAccountNumber.length !== 10}
                     onClick={() => void handleResolveTransferAccount()}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#191521] dark:bg-white text-white dark:text-[#111] text-xs font-bold disabled:opacity-45 cursor-pointer shrink-0"
+                    className="min-h-[44px] px-4 rounded-full bg-[#191521] dark:bg-white text-white dark:text-[#111] text-xs font-bold disabled:opacity-45 cursor-pointer shrink-0"
                   >
                     {resolvingTransferAcct ? 'Checking...' : 'Verify Name'}
                   </button>
@@ -2906,34 +3574,25 @@ const AdminDashboard: React.FC = () => {
                   type="text"
                   required
                   value={transferReason}
-                  onChange={(e) => {
-                    setTransferReason(e.target.value);
-                    setTransferModalError(null);
-                  }}
-                  placeholder="e.g. Manual dispute refund for booking EB-8B4F78AF"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F4F2F8] dark:bg-[#201F2B] text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
+                  onChange={(e) => setTransferReason(e.target.value)}
+                  placeholder="Brief reason for this transfer"
+                  className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#F4F2F8] dark:bg-[#201F2B] text-base sm:text-sm text-[#191521] dark:text-white outline-none focus:ring-2 focus:ring-brand-interactive"
                 />
               </div>
-
-              {transferModalError && (
-                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                  {transferModalError}
-                </p>
-              )}
 
               <div className="flex items-center gap-2.5 pt-1">
                 <button
                   type="button"
                   disabled={sendingTransfer}
                   onClick={() => setTransferRecipient(null)}
-                  className="flex-1 min-h-[46px] rounded-xl bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
+                  className="flex-1 min-h-[46px] rounded-full bg-[#F4F2F8] dark:bg-[#252433] text-sm font-bold text-[#191521] dark:text-white active:scale-95 transition-all cursor-pointer"
                 >
                   Go Back
                 </button>
                 <button
                   type="submit"
                   disabled={sendingTransfer}
-                  className="flex-1 min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                  className="flex-1 min-h-[46px] rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
                 >
                   {sendingTransfer ? (
                     <Loader2 className="w-4 h-4 animate-spin" />

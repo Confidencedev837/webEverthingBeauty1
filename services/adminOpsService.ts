@@ -36,9 +36,15 @@ export interface AdminProfileSafetySummary {
 export interface AdminBookingRecord {
   id: string;
   shortCode: string;
+  serviceId?: string;
   serviceName: string;
+  customerId?: string;
   customerName: string;
+  customerAvatar?: string;
+  agentId?: string;
+  agentSlug?: string;
   agentName: string;
+  agentAvatar?: string;
   date: string;
   time: string;
   status: string;
@@ -47,6 +53,7 @@ export interface AdminBookingRecord {
   amountNgn: number;
   servicePriceNgn?: number;
   platformFeeNgn?: number;
+  address?: string;
   addressType?: string;
   bookingCity?: string;
   arrivedAt?: string;
@@ -90,6 +97,9 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       .from('bookings')
       .select(`
         id,
+        service_id,
+        customer_id,
+        agent_id,
         date,
         time,
         status,
@@ -100,6 +110,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
         payment_status,
         payment_reference,
         payout_status,
+        address,
         address_type,
         booking_city,
         arrived_at,
@@ -107,8 +118,8 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
         unsafe_flagged_at,
         created_at,
         service:service_id ( name ),
-        customer:customer_id ( full_name ),
-        agent:agent_id ( full_name )
+        customer:customer_id ( full_name, avatar_url ),
+        agent:agent_id ( full_name, avatar_url, slug )
       `)
       .order('created_at', { ascending: false })
       .limit(200),
@@ -224,9 +235,15 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
     return {
       id: String(b.id),
       shortCode: `EB-${String(b.id).slice(0, 8).toUpperCase()}`,
+      serviceId: b.service_id ? String(b.service_id) : undefined,
       serviceName: String(serviceObj?.name || 'Beauty Service'),
+      customerId: b.customer_id ? String(b.customer_id) : undefined,
       customerName: String(customerObj?.full_name || 'Customer'),
+      customerAvatar: customerObj?.avatar_url ? String(customerObj.avatar_url) : undefined,
+      agentId: b.agent_id ? String(b.agent_id) : undefined,
+      agentSlug: agentObj?.slug ? String(agentObj.slug) : undefined,
       agentName: String(agentObj?.full_name || 'Beauty Agent'),
+      agentAvatar: agentObj?.avatar_url ? String(agentObj.avatar_url) : undefined,
       date: String(b.date || ''),
       time: String(b.time || ''),
       status,
@@ -235,6 +252,7 @@ export async function fetchAdminLiveSnapshot(): Promise<AdminLiveSnapshot> {
       amountNgn: displayNgn,
       servicePriceNgn: typeof b.service_price_ngn === 'number' ? Math.round(b.service_price_ngn) : undefined,
       platformFeeNgn: commissionNgn > 0 ? commissionNgn : undefined,
+      address: b.address ? String(b.address) : undefined,
       addressType: b.address_type || undefined,
       bookingCity: b.booking_city || undefined,
       arrivedAt: b.arrived_at || undefined,
@@ -444,18 +462,52 @@ export async function markAllAdminAlertsRead(): Promise<boolean> {
 
 export interface AdminManagedUser {
   id: string;
+  slug?: string;
   name: string;
   email: string;
   phone: string;
   location: string;
   avatar: string;
   specialty: string;
+  bio: string;
+  yearsExp: number;
   userType: 'agent' | 'customer';
   verificationStatus: string;
   isBanned: boolean;
   bannedAt: string | null;
   bannedReason: string | null;
   createdAt: string;
+}
+
+export interface AdminServiceRecord {
+  id: string;
+  slug?: string;
+  name: string;
+  category: string;
+  price: number;
+  durationMins: number;
+  description: string;
+  imageUrl: string;
+  mediaCount: number;
+  viewsCount: number;
+  agentId: string;
+  agentSlug?: string;
+  agentName: string;
+  agentAvatar?: string;
+  agentLocation?: string;
+  createdAt: string;
+}
+
+export interface AdminReviewRecord {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  serviceId?: string;
+  serviceName: string;
+  customerId?: string;
+  customerName: string;
+  customerAvatar?: string;
 }
 
 export interface AdminManualTransferRecord {
@@ -505,7 +557,7 @@ export async function fetchAllUsersForAdmin(): Promise<AdminManagedUser[]> {
   const { data, error } = await supabase
     .from('profiles')
     .select(
-      'id, full_name, email, phone, location, avatar_url, specialization, user_type, verification_status, is_banned, banned_at, banned_reason, created_at'
+      'id, slug, full_name, email, phone, location, avatar_url, specialization, bio, years_exp, user_type, verification_status, is_banned, banned_at, banned_reason, created_at'
     )
     .in('user_type', ['agent', 'customer'])
     .order('created_at', { ascending: false })
@@ -514,12 +566,15 @@ export async function fetchAllUsersForAdmin(): Promise<AdminManagedUser[]> {
   if (error || !Array.isArray(data)) return [];
   return data.map((row) => ({
     id: String(row.id),
+    slug: row.slug ? String(row.slug) : undefined,
     name: String(row.full_name || 'Member'),
     email: String(row.email || ''),
     phone: String(row.phone || ''),
     location: String(row.location || ''),
     avatar: String(row.avatar_url || ''),
     specialty: String(row.specialization || ''),
+    bio: String(row.bio || ''),
+    yearsExp: Math.max(0, Number(row.years_exp || 0)),
     userType: String(row.user_type || '').toLowerCase() === 'agent' ? 'agent' : 'customer',
     verificationStatus: String(row.verification_status || 'pending'),
     isBanned: Boolean(row.is_banned),
@@ -527,6 +582,90 @@ export async function fetchAllUsersForAdmin(): Promise<AdminManagedUser[]> {
     bannedReason: row.banned_reason ? String(row.banned_reason) : null,
     createdAt: String(row.created_at || new Date().toISOString()),
   }));
+}
+
+export async function fetchAllServicesForAdmin(limit = 300): Promise<AdminServiceRecord[]> {
+  const { data, error } = await supabase
+    .from('services')
+    .select(`
+      id,
+      slug,
+      agent_id,
+      name,
+      category,
+      price,
+      duration_mins,
+      description,
+      image_url,
+      views_count,
+      created_at,
+      agent:agent_id ( id, slug, full_name, avatar_url, location )
+    `)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row: any) => {
+    const agentObj = Array.isArray(row.agent) ? row.agent[0] : row.agent;
+    const rawMedia: string[] = Array.isArray(row.image_url)
+      ? row.image_url.filter((u: unknown): u is string => typeof u === 'string' && u.trim().length > 0)
+      : typeof row.image_url === 'string' && row.image_url.trim()
+        ? [row.image_url.trim()]
+        : [];
+
+    return {
+      id: String(row.id),
+      slug: row.slug ? String(row.slug) : undefined,
+      name: String(row.name || 'Untitled Service'),
+      category: String(row.category || 'General'),
+      price: Math.round(Number(row.price || 0)),
+      durationMins: Math.max(15, Number(row.duration_mins || 60)),
+      description: String(row.description || ''),
+      imageUrl: rawMedia[0] || '',
+      mediaCount: rawMedia.length,
+      viewsCount: Math.max(0, Number(row.views_count || 0)),
+      agentId: String(row.agent_id || agentObj?.id || ''),
+      agentSlug: agentObj?.slug ? String(agentObj.slug) : undefined,
+      agentName: String(agentObj?.full_name || 'Beauty Agent'),
+      agentAvatar: agentObj?.avatar_url ? String(agentObj.avatar_url) : undefined,
+      agentLocation: agentObj?.location ? String(agentObj.location) : undefined,
+      createdAt: String(row.created_at || new Date().toISOString()),
+    };
+  });
+}
+
+export async function fetchAllReviewsForAdmin(limit = 200): Promise<AdminReviewRecord[]> {
+  const { data, error } = await supabase
+    .from('reviews')
+    .select(`
+      id,
+      rating,
+      comment,
+      created_at,
+      service_id,
+      customer_id,
+      service:service_id ( name ),
+      customer:customer_id ( full_name, avatar_url )
+    `)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row: any) => {
+    const svcObj = Array.isArray(row.service) ? row.service[0] : row.service;
+    const custObj = Array.isArray(row.customer) ? row.customer[0] : row.customer;
+    return {
+      id: String(row.id),
+      rating: Math.max(1, Math.min(5, Number(row.rating || 5))),
+      comment: String(row.comment || ''),
+      createdAt: String(row.created_at || new Date().toISOString()),
+      serviceId: row.service_id ? String(row.service_id) : undefined,
+      serviceName: String(svcObj?.name || 'Beauty Service'),
+      customerId: row.customer_id ? String(row.customer_id) : undefined,
+      customerName: String(custObj?.full_name || 'Customer'),
+      customerAvatar: custObj?.avatar_url ? String(custObj.avatar_url) : undefined,
+    };
+  });
 }
 
 export async function fetchAdminManualTransfers(limit = 30): Promise<AdminManualTransferRecord[]> {
@@ -616,4 +755,124 @@ export async function adminSendMoney(params: {
     return { success: false, error: data?.error || 'Could not initiate transfer right now.' };
   }
   return { success: true, reference: data.reference };
+}
+
+async function invokeAdminOps<T extends Record<string, unknown>>(
+  body: Record<string, unknown>
+): Promise<{ success: boolean; data?: T; error?: string }> {
+  const { data, error } = await supabase.functions.invoke<
+    { success?: boolean; error?: string } & T
+  >('admin-ops', { body });
+
+  if (error) {
+    return { success: false, error: 'Could not complete that admin action right now. Please try again.' };
+  }
+  if (!data?.success) {
+    return { success: false, error: data?.error || 'Could not complete that admin action right now.' };
+  }
+  return { success: true, data };
+}
+
+export async function adminUpdateService(params: {
+  serviceId: string;
+  name: string;
+  category: string;
+  price: number;
+  durationMins: number;
+  description: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const res = await invokeAdminOps({ action: 'update_service', ...params });
+  return { success: res.success, error: res.error };
+}
+
+export async function adminDeleteService(params: {
+  serviceId: string;
+  reason?: string;
+  notifyAgent?: boolean;
+}): Promise<{ success: boolean; cleanedFiles?: number; error?: string }> {
+  const res = await invokeAdminOps<{ cleanedFiles?: number }>({
+    action: 'delete_service',
+    ...params,
+  });
+  return { success: res.success, cleanedFiles: res.data?.cleanedFiles, error: res.error };
+}
+
+export async function adminUpdateBookingStatus(params: {
+  bookingId: string;
+  nextStatus: 'pending' | 'confirmed' | 'completed' | 'cancelled';
+  reason: string;
+  unlockRefund?: boolean;
+  notifyParties?: boolean;
+}): Promise<{ success: boolean; error?: string }> {
+  const res = await invokeAdminOps({ action: 'update_booking_status', ...params });
+  return { success: res.success, error: res.error };
+}
+
+export async function adminDeleteReview(params: {
+  reviewId: string;
+  reason: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const res = await invokeAdminOps({ action: 'delete_review', ...params });
+  return { success: res.success, error: res.error };
+}
+
+export async function adminUpdateUserProfile(params: {
+  targetUserId: string;
+  fullName: string;
+  location?: string;
+  specialty?: string;
+  phone?: string;
+  bio?: string;
+  yearsExp?: number;
+  verificationStatus?: 'verified' | 'pending' | 'rejected';
+  notifyVerificationChange?: boolean;
+}): Promise<{ success: boolean; error?: string }> {
+  const res = await invokeAdminOps({ action: 'update_user_profile', ...params });
+  return { success: res.success, error: res.error };
+}
+
+export async function adminDeleteUser(params: {
+  targetUserId: string;
+  reason: string;
+}): Promise<{ success: boolean; cleanedFiles?: number; error?: string }> {
+  const res = await invokeAdminOps<{ cleanedFiles?: number }>({
+    action: 'delete_user',
+    ...params,
+  });
+  return { success: res.success, cleanedFiles: res.data?.cleanedFiles, error: res.error };
+}
+
+/** Escapes CSV cell values safely and neutralizes spreadsheet formula injection. */
+function escapeCsvCell(raw: unknown): string {
+  let str = raw === null || raw === undefined ? '' : String(raw);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/** Triggers a clean client-side UTF-8 CSV download for accounting or operations exports. */
+export function exportRowsToCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<unknown>>
+): void {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ];
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

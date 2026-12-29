@@ -331,6 +331,7 @@ async function executeFetchServices(CACHE_KEY: string): Promise<{ data: Service[
         agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
         agentLocation: agentProfile?.location || 'Nigeria',
         viewsCount: Math.max(0, Number(s.views_count || 0)),
+        createdAt: s.created_at || undefined,
         gallery
       };
     });
@@ -453,6 +454,7 @@ async function executeFetchServiceById(idOrSlug: string, CACHE_KEY: string): Pro
       agentImage: getOptimizedImageUrl(agentProfile?.avatar_url, { width: 160, height: 160, quality: 80 }),
       agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
       agentLocation: agentProfile?.location || 'Nigeria',
+      createdAt: s.created_at || undefined,
       gallery
     };
 
@@ -811,6 +813,7 @@ async function executeFetchServicesByAgentId(agentId: string, CACHE_KEY: string)
         agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
         agentLocation: agentProfile?.location || 'Nigeria',
         viewsCount: Math.max(0, Number(s.views_count || 0)),
+        createdAt: s.created_at || undefined,
         gallery
       };
     });
@@ -984,6 +987,7 @@ export async function getServicesByIds(ids: string[]): Promise<{ data: Service[]
           agentSpecialty: agentProfile?.specialization || s.category || 'Beauty Agent',
           agentLocation: agentProfile?.location || 'Nigeria',
           viewsCount: Math.max(0, Number(s.views_count || 0)),
+          createdAt: s.created_at || undefined,
           gallery
         });
       }

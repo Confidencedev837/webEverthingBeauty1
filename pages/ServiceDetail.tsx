@@ -29,6 +29,8 @@ import InstagramMediaCarousel, {
   CarouselMediaSlide,
   InstagramCarouselDots,
 } from '../components/InstagramMediaCarousel';
+import ServiceCaptionText from '../components/ServiceCaptionText';
+import { formatInstagramPostTime, formatExactPostTooltip } from '../services/dateFormatter';
 import {
   setLastServiceId,
   clearLastServiceId,
@@ -977,6 +979,20 @@ const ServiceDetail: React.FC = () => {
                     </span>
                   </div>
                 )}
+
+                {/* Humanized Posted Timestamp */}
+                {service.createdAt && formatInstagramPostTime(service.createdAt) && (
+                  <>
+                    <span className="text-gray-300 dark:text-[#333] font-black select-none text-xs">•</span>
+                    <time
+                      dateTime={service.createdAt}
+                      title={formatExactPostTooltip(service.createdAt)}
+                      className="text-xs sm:text-sm font-medium text-[#6C757D] dark:text-[#9A95A6]"
+                    >
+                      Posted {formatInstagramPostTime(service.createdAt)}
+                    </time>
+                  </>
+                )}
               </div>
 
               {/* Specialist Row with Direct Pre-Booking / Unified Chat Trigger */}
@@ -1041,18 +1057,13 @@ const ServiceDetail: React.FC = () => {
                     About this service
                   </div>
                   <div className="glass-panel p-6 sm:p-7 overflow-hidden">
-                    <p className={`text-base sm:text-lg lg:text-[19px] leading-relaxed font-normal text-[#2A2A2A] dark:text-[#E2DCE8] tracking-normal break-words [overflow-wrap:anywhere] ${isDescExpanded ? '' : 'line-clamp-3 sm:line-clamp-4'}`}>
-                      {service.description}
-                    </p>
-                    {service.description.length > 150 && (
-                      <button
-                        type="button"
-                        onClick={() => setIsDescExpanded(!isDescExpanded)}
-                        className="mt-3 text-xs sm:text-sm font-black text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer inline-flex items-center gap-1 active:scale-95 transition-transform"
-                      >
-                        <span>{isDescExpanded ? 'Show less' : 'Read more'}</span>
-                      </button>
-                    )}
+                    <ServiceCaptionText
+                      description={service.description}
+                      maxChars={220}
+                      isExpanded={isDescExpanded}
+                      onToggleExpand={setIsDescExpanded}
+                      className="text-base sm:text-lg lg:text-[19px] leading-relaxed font-normal text-[#2A2A2A] dark:text-[#E2DCE8] tracking-normal break-words [overflow-wrap:anywhere]"
+                    />
                   </div>
                 </div>
               )}

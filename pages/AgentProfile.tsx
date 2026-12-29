@@ -39,6 +39,8 @@ import InstagramMediaCarousel, {
   CarouselMediaSlide,
   InstagramCarouselDots,
 } from '../components/InstagramMediaCarousel';
+import ServiceCaptionText from '../components/ServiceCaptionText';
+import { formatInstagramPostTime, formatExactPostTooltip } from '../services/dateFormatter';
 import { formatPhoneNumberForWhatsApp } from '../services/whatsappService';
 import {
   getAgentById,
@@ -661,29 +663,25 @@ const InstagramServicePostCard: React.FC<InstagramServicePostCardProps> = ({
           </span>
         </div>
 
-        <p className="text-[14px] leading-[1.48] text-[#191521] dark:text-[#EDEDED] break-words [overflow-wrap:anywhere]">
-          <span className="font-bold text-[#111111] dark:text-white mr-1.5">{cleanHandle}</span>
-          <span className="font-semibold text-[#111111] dark:text-white">{service.name}</span>
-          {service.description && (
-            <>
-              <span className="text-[#6C6578] dark:text-[#9A95A6]"> — </span>
-              <span>
-                {isExpanded || service.description.length <= 125
-                  ? service.description
-                  : `${service.description.slice(0, 125).trimEnd()}...`}
-              </span>
-              {service.description.length > 125 && (
-                <button
-                  type="button"
-                  onClick={() => setIsExpanded(!isExpanded)}
-                  className="ml-1 text-[13px] font-semibold text-[#6C6578] dark:text-[#9A95A6] hover:text-[#111111] dark:hover:text-white cursor-pointer inline"
-                >
-                  {isExpanded ? 'less' : 'more'}
-                </button>
-              )}
-            </>
-          )}
-        </p>
+        <ServiceCaptionText
+          description={service.description}
+          maxChars={120}
+          isExpanded={isExpanded}
+          onToggleExpand={setIsExpanded}
+          prefixHandle={cleanHandle}
+          prefixTitle={service.name}
+          className="text-[14px] leading-[1.48] text-[#191521] dark:text-[#EDEDED] break-words [overflow-wrap:anywhere]"
+        />
+
+        {service.createdAt && formatInstagramPostTime(service.createdAt) && (
+          <time
+            dateTime={service.createdAt}
+            title={formatExactPostTooltip(service.createdAt)}
+            className="block text-[11.5px] font-medium text-[#7A7485] dark:text-[#8E8999] pt-0.5"
+          >
+            {formatInstagramPostTime(service.createdAt)}
+          </time>
+        )}
 
         {/* 5. COMPACT GOOGLE-ROUNDED BOOK CTA + DETAILS LINK */}
         <div className="pt-2.5 flex items-center justify-between gap-3">

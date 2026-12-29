@@ -44,6 +44,7 @@ const Services: React.FC = () => {
   const [searchParams] = useSearchParams();
   const isViewAllExplicit = searchParams.get('all') === 'true' || searchParams.get('view') === 'all';
   const urlCategoryParam = searchParams.get('category');
+  const urlQueryParam = searchParams.get('q');
 
   const savedFilters = useMemo(() => getServicesFilterState(), []);
   const initialCachedServices = useMemo(() => getCached<Service[]>('services:all'), []);
@@ -53,7 +54,9 @@ const Services: React.FC = () => {
   const [agents, setAgents] = useState<Agent[]>(() => initialCachedAgents || []);
   const [loading, setLoading] = useState<boolean>(() => !initialCachedServices);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState(urlCategoryParam ? '' : (savedFilters?.search || ''));
+  const [search, setSearch] = useState(
+    urlQueryParam ? urlQueryParam : urlCategoryParam ? '' : (savedFilters?.search || '')
+  );
   const [selectedCategory, setSelectedCategory] = useState(() => {
     if (urlCategoryParam) {
       return canonicalizeCategory(urlCategoryParam) || 'All';
@@ -84,6 +87,16 @@ const Services: React.FC = () => {
     setVisibleCount(BATCH_SIZE);
     setDiscoveryVisibleCount(0);
   }, [urlCategoryParam]);
+
+  // Sync URL ?q=... when navigated from clickable #hashtags or shared search links
+  useEffect(() => {
+    if (!urlQueryParam) return;
+    setSearch(urlQueryParam);
+    setSelectedCategory('All');
+    setSpecialFilter('all');
+    setVisibleCount(BATCH_SIZE);
+    setDiscoveryVisibleCount(0);
+  }, [urlQueryParam]);
 
   const handleToggleNearMe = async () => {
     if (nearMeActive) {
