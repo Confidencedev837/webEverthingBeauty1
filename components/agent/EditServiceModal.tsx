@@ -19,7 +19,7 @@ import {
   deleteMediaFromStorage,
   isVideoUrl,
 } from '../../services/supabaseService';
-import { prepareMediaForUpload, formatCompressionSummary } from '../../services/mediaCompressor';
+import { prepareMediaForUpload } from '../../services/mediaCompressor';
 import { CANONICAL_SERVICE_CATEGORIES } from '../../constants';
 import { useAuth } from '../../context/AuthContext';
 import { useSnackbar } from '../Snackbar';
@@ -121,29 +121,25 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
     }
 
     setUploadingMedia(true);
-    setUploadStatusLabel('Preparing media...');
+    setUploadStatusLabel('Uploading...');
     setError(null);
     const chosen = Array.from(files).slice(0, remainingSlots);
     const addedUrls: string[] = [];
-    let totalOrigBytes = 0;
-    let totalCompressedBytes = 0;
 
     for (let i = 0; i < chosen.length; i += 1) {
       const file = chosen[i];
-      const prefix = chosen.length > 1 ? `(${i + 1}/${chosen.length}) ` : '';
+      const prefix = chosen.length > 1 ? `Uploading ${i + 1}/${chosen.length}...` : 'Uploading...';
       try {
         const prepared = await prepareMediaForUpload(file, {
           imagePreset: 'service',
           videoOptions: {
-            onProgress: (pct, stage) => {
-              setUploadStatusLabel(`${prefix}${stage || `Optimizing... ${pct}%`}`);
+            onProgress: (pct) => {
+              setUploadStatusLabel(`${prefix} ${Math.min(95, Math.max(5, pct))}%`);
             },
           },
         });
-        totalOrigBytes += prepared.originalBytes;
-        totalCompressedBytes += prepared.compressedBytes;
 
-        setUploadStatusLabel(`${prefix}Uploading...`);
+        setUploadStatusLabel(prefix);
         const res = await uploadMedia(ownerId, prepared.file, 'gallery');
         if (res.url) {
           addedUrls.push(res.url);
@@ -151,7 +147,7 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
           showSnackbar(res.error || 'One file could not be uploaded. Please try again.', 'error');
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'One file could not be processed.';
+        const msg = err instanceof Error ? err.message : 'One file could not be uploaded.';
         showSnackbar(msg, 'error');
       }
     }
@@ -159,12 +155,8 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
     if (addedUrls.length > 0) {
       setMediaUrls((prev) => [...prev, ...addedUrls]);
       setUploadedSessionUrls((prev) => [...prev, ...addedUrls]);
-      const savingsNote =
-        totalOrigBytes > totalCompressedBytes && totalOrigBytes - totalCompressedBytes >= 40 * 1024
-          ? ` (${formatCompressionSummary(totalOrigBytes, totalCompressedBytes)})`
-          : '';
       showSnackbar(
-        `${addedUrls.length} ${addedUrls.length === 1 ? 'file' : 'files'} added${savingsNote}. Tap Save Changes to keep.`,
+        `${addedUrls.length} ${addedUrls.length === 1 ? 'file' : 'files'} added. Tap Save Changes to keep.`,
         'success'
       );
     }
@@ -329,7 +321,7 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
                   className="min-h-[36px] px-3.5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-brand-interactive" />
-                  <span>{uploadingMedia ? (uploadStatusLabel || 'Optimizing...') : 'Add Photo or Video'}</span>
+                  <span>{uploadingMedia ? (uploadStatusLabel || 'Uploading...') : 'Add Photo or Video'}</span>
                 </button>
                 <input
                   ref={fileInputRef}

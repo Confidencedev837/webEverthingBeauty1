@@ -30,7 +30,7 @@ import { useSnackbar } from '../Snackbar';
 import ConfirmActionModal from '../ConfirmActionModal';
 import AuthenticWorkNotice from './AuthenticWorkNotice';
 import { updateAgentProfile, isVideoUrl, uploadMedia, deleteMediaFromStorage } from '../../services/supabaseService';
-import { prepareMediaForUpload, formatCompressionSummary } from '../../services/mediaCompressor';
+import { prepareMediaForUpload } from '../../services/mediaCompressor';
 import { isValidNigerianPhone11 } from '../../services/safetyService';
 
 export function getInitialsSvg(name: string) {
@@ -154,14 +154,14 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
     if (!file || !user?.id) return;
 
     setUploadingTarget(target);
-    setUploadStatusText('Optimizing...');
+    setUploadStatusText('Uploading...');
     try {
       const imagePreset = target === 'avatar' ? 'avatar' : target === 'banner' ? 'banner' : 'service';
       const prepared = await prepareMediaForUpload(file, {
         imagePreset,
         videoOptions: {
-          onProgress: (_pct, stage) => {
-            setUploadStatusText(stage || 'Optimizing video...');
+          onProgress: (pct) => {
+            setUploadStatusText(`Uploading... ${Math.min(95, Math.max(5, pct))}%`);
           },
         },
       });
@@ -208,14 +208,10 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
         gallery: nextGallery,
       });
       if (saved) {
-        const note =
-          prepared.savedPercent >= 15
-            ? ` (${formatCompressionSummary(prepared.originalBytes, prepared.compressedBytes)})`
-            : '';
-        showSnackbar(`Uploaded and saved to your profile${note}.`, 'success');
+        showSnackbar('Uploaded and saved to your profile.', 'success');
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not optimize or upload that file.';
+      const msg = err instanceof Error ? err.message : 'Could not upload that file.';
       showSnackbar(msg, 'error');
     } finally {
       setUploadingTarget(null);
@@ -1094,7 +1090,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                 <label className="block p-5 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
                   <Upload className="w-6 h-6 text-brand-interactive mx-auto mb-2" />
                   <span className="text-xs font-bold text-brand-interactive block">
-                    {uploadingTarget === 'gallery' ? (uploadStatusText || 'Optimizing media...') : 'Upload Photo or Video from Device'}
+                    {uploadingTarget === 'gallery' ? (uploadStatusText || 'Uploading media...') : 'Upload Photo or Video from Device'}
                   </span>
                   <span className="text-[11px] text-[#6E657A] dark:text-[#9892A8] mt-1 block">
                     Real photos or short clips of your own work

@@ -33,7 +33,7 @@ Follow these procedures for both editorial studio cutout assets and user-uploade
 ## 3. Zero Storage Waste (Cleanup Lifecycle)
 - Whenever a specialist **replaces or removes** media on an existing service (`EditServiceModal.tsx`), call `deleteMediaFromStorage(removedUrls)` after saving.
 - Whenever a user **removes a freshly uploaded file** or **discards an unsaved form**, immediately call `deleteMediaFromStorage` on those newly uploaded URLs so orphan files never pile up in Supabase Storage.
-- Compress photos client-side with `compressImageForUpload` before upload; validate file sizes (photos `<= 12 MB`, videos `<= 30 MB`) with humanized snackbar errors.
+- Compress photos and videos silently client-side (`prepareMediaForUpload` / `compressImageForUpload`) before upload; **never** tell users in UI labels, progress states, or snackbars that their media is being compressed, shrunk, or optimized (never show `"Optimizing..."` or `"14 MB -> 2 MB (85% smaller)"` — just show calm `"Uploading..."` and `"Added"` so users never worry their photo/video quality is being degraded). Validate file signatures and size caps with humanized snackbar errors.
 
 ## 4. Consistent Media Framing Across the App
 - **Mobile booking/feed rows**: Maintain a consistent `4:3` ratio (or full-height left edge thumbnail in horizontal ledger rows) so text never orphans.

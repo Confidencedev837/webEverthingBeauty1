@@ -22,7 +22,7 @@ import {
   isVideoUrl,
   invalidateCache,
 } from '../../services/supabaseService';
-import { prepareMediaForUpload, formatCompressionSummary } from '../../services/mediaCompressor';
+import { prepareMediaForUpload } from '../../services/mediaCompressor';
 import { CanonicalServiceCategory } from '../../constants';
 import { SERVICE_CATEGORY_VISUALS, ServiceCategoryVisual } from '../ServiceCategoryShelf';
 import { useSnackbar } from '../Snackbar';
@@ -543,16 +543,14 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
     const selectedFiles = Array.from(files).slice(0, remainingSlots);
     setIsUploading(true);
     setUploadProgress(8);
-    setUploadStageLabel('Preparing media...');
+    setUploadStageLabel('Uploading...');
 
     const addedUrls: string[] = [];
-    let totalOrigBytes = 0;
-    let totalCompressedBytes = 0;
 
     try {
       for (let i = 0; i < selectedFiles.length; i += 1) {
         const rawFile = selectedFiles[i];
-        const filePrefix = selectedFiles.length > 1 ? `File ${i + 1}/${selectedFiles.length} · ` : '';
+        const filePrefix = selectedFiles.length > 1 ? `Uploading ${i + 1}/${selectedFiles.length}...` : 'Uploading...';
         const baseSliceStart = (i / selectedFiles.length) * 100;
         const sliceSpan = 100 / selectedFiles.length;
 
@@ -560,22 +558,20 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
           const prepared = await prepareMediaForUpload(rawFile, {
             imagePreset: 'service',
             videoOptions: {
-              onProgress: (pct, stage) => {
+              onProgress: (pct) => {
                 const overall = Math.min(
                   96,
                   Math.round(baseSliceStart + (pct / 100) * sliceSpan * 0.72)
                 );
                 setUploadProgress(Math.max(8, overall));
-                setUploadStageLabel(`${filePrefix}${stage}`);
+                setUploadStageLabel(`${filePrefix} ${Math.max(8, overall)}%`);
               },
             },
           });
 
-          totalOrigBytes += prepared.originalBytes;
-          totalCompressedBytes += prepared.compressedBytes;
-
-          setUploadProgress(Math.min(97, Math.round(baseSliceStart + sliceSpan * 0.82)));
-          setUploadStageLabel(`${filePrefix}Uploading...`);
+          const uploadMark = Math.min(97, Math.round(baseSliceStart + sliceSpan * 0.85));
+          setUploadProgress(uploadMark);
+          setUploadStageLabel(`${filePrefix} ${uploadMark}%`);
 
           const res = await uploadMedia(agentId, prepared.file, 'gallery');
           if (res.url) {
@@ -587,26 +583,22 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
           const message =
             fileErr instanceof Error
               ? fileErr.message
-              : `Could not optimize ${rawFile.name}. Please try another file.`;
+              : `Could not upload ${rawFile.name}. Please try another file.`;
           showSnackbar(message, 'error');
         }
       }
 
       setUploadProgress(100);
-      setUploadStageLabel('Done');
+      setUploadStageLabel('Uploading... 100%');
 
       if (addedUrls.length > 0) {
         setMediaUrls((prev) => [...prev, ...addedUrls]);
         setNewlyUploadedUrls((prev) => [...prev, ...addedUrls]);
-        const savingsNote =
-          totalOrigBytes > totalCompressedBytes && totalOrigBytes - totalCompressedBytes >= 40 * 1024
-            ? ` · ${formatCompressionSummary(totalOrigBytes, totalCompressedBytes)}`
-            : '';
         showSnackbar(
           addedUrls.length === 1
-            ? `Added to your service${savingsNote}.`
-            : `${addedUrls.length} items added${savingsNote}.`,
-          'success'
+            ? 'Added to your service.'
+            : `${addedUrls.length} items added to your service.`,
+          'info'
         );
       }
     } catch {
@@ -1399,7 +1391,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     <div>
                       <span className="block text-sm font-bold text-[#191521] dark:text-white">
                         {isUploading
-                          ? uploadStageLabel || `Optimizing & uploading... ${uploadProgress}%`
+                          ? uploadStageLabel || `Uploading... ${uploadProgress}%`
                           : 'Upload Photos or Videos'}
                       </span>
                       <span className="block text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5">

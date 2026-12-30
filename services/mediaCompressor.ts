@@ -752,7 +752,7 @@ async function transcodeViaMediabunny(
     return null;
   }
 
-  onProgress?.(6, 'Starting fast video optimizer...');
+  onProgress?.(6, 'Uploading...');
 
   // Dynamic import ensures browsing visitors NEVER download mediabunny
   const mb = await import('mediabunny');
@@ -826,7 +826,7 @@ async function transcodeViaMediabunny(
     if (signal) {
       if (signal.aborted) {
         await conversion.cancel();
-        throw new Error('Video optimization was cancelled.');
+        throw new Error('Upload was cancelled.');
       }
       signal.addEventListener(
         'abort',
@@ -839,7 +839,7 @@ async function transcodeViaMediabunny(
 
     conversion.onProgress = (progress: number) => {
       const pct = Math.min(96, Math.max(8, Math.round(8 + progress * 88)));
-      onProgress?.(pct, `Optimizing video... ${pct}%`);
+      onProgress?.(pct, `Uploading... ${pct}%`);
     };
 
     await conversion.execute();
@@ -942,7 +942,7 @@ async function transcodeViaMediaRecorder(
       ctx.drawImage(video, 0, 0, targetW, targetH);
       if (probe.durationSec > 0) {
         const pct = Math.min(96, Math.max(8, Math.round((video.currentTime / probe.durationSec) * 92)));
-        onProgress?.(pct, `Optimizing video... ${pct}%`);
+        onProgress?.(pct, `Uploading... ${pct}%`);
       }
       rafId = window.requestAnimationFrame(drawLoop);
     };
@@ -1015,7 +1015,7 @@ export async function compressVideoSmart(
     throw new Error(`This video is over ${maxRawInputMb} MB. Please trim it to a shorter highlight clip first.`);
   }
 
-  options.onProgress?.(3, 'Checking video...');
+  options.onProgress?.(3, 'Uploading...');
   const probe = await probeVideoAndExtractPoster(file);
 
   if (probe.durationSec > maxDurationSec + 1.5) {
@@ -1090,7 +1090,7 @@ export async function compressVideoSmart(
 
   if (finalFile.size > maxFinalOutputMb * 1024 * 1024) {
     throw new Error(
-      `This video is still over ${maxFinalOutputMb} MB after optimization. Please trim it to a shorter clip.`
+      `This video is too large to upload (limit ${maxFinalOutputMb} MB). Please trim it to a shorter clip.`
     );
   }
 
@@ -1099,7 +1099,7 @@ export async function compressVideoSmart(
       ? Math.max(0, Math.round((1 - finalFile.size / originalBytes) * 100))
       : 0;
 
-  options.onProgress?.(100, 'Optimized');
+  options.onProgress?.(100, 'Uploading...');
 
   return {
     file: finalFile,
@@ -1139,8 +1139,8 @@ export async function prepareMediaForUpload(
     throw new Error('This photo is over 20 MB. Please choose a smaller image.');
   }
 
-  options.videoOptions?.onProgress?.(25, 'Optimizing photo...');
+  options.videoOptions?.onProgress?.(25, 'Uploading...');
   const imgResult = await compressImageSmart(file, options.imagePreset ?? 'service');
-  options.videoOptions?.onProgress?.(100, 'Ready');
+  options.videoOptions?.onProgress?.(100, 'Uploading...');
   return imgResult;
 }
