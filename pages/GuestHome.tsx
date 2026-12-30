@@ -10,6 +10,7 @@ import {
 } from '../components/motion/MotionPrimitives';
 import ServiceCard from '../components/ServiceCard';
 import Typewriter, { TypewriterPhrase } from '../components/Typewriter';
+import InstallAppSection from '../components/InstallAppSection';
 import {
   getPlatformMetrics,
   getServices,
@@ -741,6 +742,9 @@ const GuestHome: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Quiet install-as-app band (blends between partnership and FAQ) */}
+      <InstallAppSection />
 
       {/* Support FAQ */}
       <section id="faq" className="relative py-20 sm:py-32 bg-brand-surface dark:bg-[#0D0D0D] overflow-hidden">
