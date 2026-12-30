@@ -121,7 +121,7 @@ async function resolveViewerAreaForEmail(req: Request, rawHint?: unknown): Promi
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-monitor-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -148,6 +148,7 @@ export type EmailTemplateType =
   | "ADMIN_TRANSFER_SENT"
   | "AGENT_VERIFIED"
   | "AGENT_REJECTED"
+  | "AGENT_ACCOUNT_UPGRADED"
   | "WELCOME_CLIENT"
   | "WELCOME_AGENT"
   | "COMPLETE_PROFILE_NUDGE"
@@ -1083,6 +1084,99 @@ function renderTemplate(template: EmailTemplateType, data: Record<string, any> =
       };
     }
 
+    case "AGENT_ACCOUNT_UPGRADED": {
+      const displayName = String(data.agentName || data.name || "there").trim();
+      const areaLabel = String(data.areaLabel || "Lagos").trim();
+      const alreadySaved = String(data.alreadySaved || "your name, phone number, and profile details").trim();
+      const authMethod = String(data.authMethod || "email").toLowerCase() === "google" ? "google" : "email";
+      const userEmail = typeof data.userEmail === "string" ? data.userEmail.trim() : "";
+      const rawCtaUrl = typeof data.ctaUrl === "string" ? data.ctaUrl.trim() : "";
+      const defaultPath = `/auth?redirect=${encodeURIComponent("/agent/dashboard?tab=profile&complete=1")}${
+        authMethod === "google"
+          ? "&hint=google"
+          : `${userEmail ? `&email=${encodeURIComponent(userEmail)}` : ""}&hint=email`
+      }`;
+      const ctaUrl = sanitizeHttpUrl(rawCtaUrl) || `${APP_URL}${defaultPath}`;
+
+      const rawMissing = Array.isArray(data.missingItems)
+        ? (data.missingItems as Array<{ title?: string; detail?: string }>).filter(
+            (item) => item && typeof item.title === "string" && item.title.trim().length > 0
+          )
+        : [
+            {
+              title: "Primary beauty category & years of experience",
+              detail: "Helps customers searching for your exact craft find you right away.",
+            },
+            {
+              title: "Short studio bio",
+              detail: "Lets new customers know your style and standards before they book.",
+            },
+            {
+              title: "Services & transparent pricing",
+              detail: "Customers book much faster when they can see your prices and real photos of your work.",
+            },
+            {
+              title: "Quick ID verification",
+              detail: "Unlocks your verified badge so customers feel confident booking you.",
+            },
+          ];
+
+      const checklistHtml = rawMissing
+        .map((item, idx) => {
+          const borderRule = idx < rawMissing.length - 1 ? "border-bottom:1px solid #EFEAF6;" : "";
+          return `
+            <tr>
+              <td style="padding:12px 0;${borderRule}vertical-align:top;">
+                <div style="font-size:14px;font-weight:700;color:#191421;line-height:1.4;">
+                  ${escapeHtml(item.title || "")}
+                </div>
+                ${
+                  item.detail
+                    ? `<div style="font-size:13px;color:#5E586B;line-height:1.55;margin-top:3px;">${escapeHtml(item.detail)}</div>`
+                    : ""
+                }
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      const signInGuide =
+        authMethod === "google"
+          ? `When you tap the button below, tick the agreement box and tap <strong>Sign in with Google</strong> using ${
+              userEmail ? `<strong>${escapeHtml(userEmail)}</strong>` : "this Gmail address"
+            }. The link remembers your destination and will take you straight to your Beauty Agent profile editor.`
+          : `When you tap the button below, ${
+              userEmail ? `your email (<strong>${escapeHtml(userEmail)}</strong>) will already be filled in — ` : ""
+            }just sign in with your password (or tap Forgot password if needed) and it will take you straight to your Beauty Agent profile editor.`;
+
+      return {
+        subject: "We switched your Everything Beauty account to a Beauty Agent profile",
+        html: renderEmailShell({
+          preheader: `Your Beauty Agent studio is now active — finish a few quick details so customers in ${areaLabel} can find and book you.`,
+          heading: "Your Beauty Agent account is now active",
+          bodyHtml: `
+            <p style="margin:0 0 14px;">Hi ${escapeHtml(displayName)},</p>
+            <p style="margin:0 0 14px;">Thank you for joining Everything Beauty. We noticed your account was created under our customer signup option — our previous signup screen made the Beauty Agent option easy to miss, so our team has already switched your account to a <strong>Beauty Agent</strong> profile for you.</p>
+            <p style="margin:0 0 16px;">Everything you already added (${escapeHtml(alreadySaved)}) is safely saved, so you do not need to start over.</p>
+            <div style="border-left:3px solid #6C35A6;padding:6px 0 6px 16px;margin:16px 0 18px;font-size:14px;line-height:1.6;color:#191421;">
+              Complete Beauty Agent profiles with clear pricing and real photos of your work naturally stand out and attract more bookings from customers looking around <strong>${escapeHtml(areaLabel)}</strong>.
+            </div>
+            <p style="margin:0 0 6px;font-size:14px;font-weight:700;color:#191421;">Just a few quick fields left to finish:</p>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;border-top:1px solid #EFEAF6;border-bottom:1px solid #EFEAF6;">
+              ${checklistHtml}
+            </table>
+            <p style="margin:0 0 14px;font-size:13.5px;line-height:1.6;color:#5E586B;">${signInGuide}</p>
+            <p style="margin:0;font-size:14px;line-height:1.6;color:#3E3749;">Warm regards,<br /><strong style="color:#191421;">Confidence &amp; the Everything Beauty Team</strong></p>
+          `,
+          ctaLabel: "Complete Your Beauty Agent Profile",
+          ctaUrl,
+          footerNote:
+            "Need help adding your services, photos, or pricing? Reply directly to this email and our team will assist you right away.",
+        }),
+      };
+    }
+
     case "ADMIN_DIRECT_NOTE": {
       const noteSubject =
         typeof data.subject === "string" && data.subject.trim()
@@ -1524,7 +1618,11 @@ serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const isInternalService = isServiceRoleBearer(req, serviceRoleKey);
+    const monitorCronSecret = (Deno.env.get("MONITOR_CRON_SECRET") || "").trim();
+    const reqMonitorSecret = (req.headers.get("x-monitor-secret") || "").trim();
+    const isInternalService =
+      isServiceRoleBearer(req, serviceRoleKey) ||
+      Boolean(monitorCronSecret && reqMonitorSecret === monitorCronSecret);
 
     let callerUserId: string | null = null;
     if (!isInternalService && supabaseUrl && supabaseAnonKey) {

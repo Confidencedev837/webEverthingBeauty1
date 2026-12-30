@@ -19,7 +19,10 @@ import {
   Upload,
   Save,
   Briefcase,
-  AlertCircle
+  AlertCircle,
+  CheckCircle2,
+  ArrowRight,
+  Circle,
 } from 'lucide-react';
 import { Agent, Service, VerificationStatus } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -39,10 +42,25 @@ export function getInitialsSvg(name: string) {
 interface AgentProfileEditorProps {
   services: Service[];
   onOpenCreateService: () => void;
+  onOpenVerification?: () => void;
+  isVerificationSubmitted?: boolean;
+  highlightCompletion?: boolean;
   onProfileUpdated?: () => void;
 }
 
-const NIGERIAN_STATES = ['Lagos', 'Ibadan'];
+const POPULAR_AGENT_SPECIALTIES = [
+  'Barbering & Grooming',
+  'Hair Styling & Braids',
+  'Wig Installation & Styling',
+  'Makeup Artistry',
+  'Nail Care & Art',
+  'Lashes & Brows',
+  'Skincare & Facials',
+  'Spa & Massage',
+  'Waxing & Threading',
+  "Men's Grooming",
+  'Bridal Glam',
+];
 
 function normalizeAgentServiceType(raw?: string | null): 'mobile' | 'studio' | 'hybrid' {
   const val = (raw || '').toLowerCase();
@@ -62,23 +80,26 @@ function sanitizeNgPhone11(raw: string): string {
 const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   services,
   onOpenCreateService,
+  onOpenVerification,
+  isVerificationSubmitted = false,
+  highlightCompletion = false,
   onProfileUpdated
 }) => {
   const { user, currentUser, profile, refreshProfile } = useAuth();
   const { showSnackbar } = useSnackbar();
 
-  const normalizeCity = (rawCity?: string | null) => {
-    const raw = (rawCity || '').trim();
-    if (!raw || raw.toLowerCase() === 'lagos, nigeria' || raw.toLowerCase() === 'nigeria') {
+  const normalizeAddress = (rawAddress?: string | null) => {
+    const raw = (rawAddress || '').trim();
+    if (!raw || raw.toLowerCase() === 'nigeria') {
       return 'Lagos';
     }
-    return NIGERIAN_STATES.includes(raw) ? raw : 'Lagos';
+    return raw;
   };
 
   // Profile Form States (no fabricated defaults)
   const [fullName, setFullName] = useState(profile?.full_name || currentUser?.name || '');
   const [specialization, setSpecialization] = useState(profile?.specialization || '');
-  const [location, setLocation] = useState(() => normalizeCity(profile?.location));
+  const [location, setLocation] = useState(() => normalizeAddress(profile?.location));
   const [yearsExp, setYearsExp] = useState(
     profile?.years_exp !== undefined && profile?.years_exp !== null ? String(profile.years_exp) : ''
   );
@@ -100,7 +121,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
     if (!profile) return;
     setFullName(profile.full_name || currentUser?.name || '');
     setSpecialization(profile.specialization || '');
-    setLocation(normalizeCity(profile.location));
+    setLocation(normalizeAddress(profile.location));
     setYearsExp(
       profile.years_exp !== undefined && profile.years_exp !== null ? String(profile.years_exp) : ''
     );
@@ -144,8 +165,13 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
         return;
       }
 
+      let nextAvatar = avatarUrl;
+      let nextBanner = bannerUrl;
+      let nextGallery = gallery;
+
       if (target === 'avatar') {
         const previous = avatarUrl;
+        nextAvatar = res.url;
         setAvatarUrl(res.url);
         setActiveEditModal(null);
         if (previous && previous !== res.url) {
@@ -153,6 +179,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
         }
       } else if (target === 'banner') {
         const previous = bannerUrl;
+        nextBanner = res.url;
         setBannerUrl(res.url);
         setBannerFailed(false);
         setActiveEditModal(null);
@@ -160,28 +187,41 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
           void deleteMediaFromStorage([previous]);
         }
       } else if (target === 'gallery') {
-        setGallery(prev => [...prev, { type: isVideo ? 'video' : 'image', url: res.url! }]);
+        nextGallery = [...gallery, { type: isVideo ? 'video' : 'image', url: res.url! }];
+        setGallery(nextGallery);
         setActiveEditModal(null);
       }
-      showSnackbar('Uploaded and ready. Tap Save Changes to publish your profile.', 'success');
+
+      const saved = await persistProfileUpdate({
+        avatarUrl: nextAvatar,
+        bannerUrl: nextBanner,
+        gallery: nextGallery,
+      });
+      if (saved) {
+        showSnackbar('Uploaded and saved to your profile.', 'success');
+      }
     } finally {
       setUploadingTarget(null);
     }
   };
 
-  // Save all profile changes to Supabase
-  const handleSaveProfile = async () => {
-    if (!user?.id) return;
+  // Save all profile changes to Supabase (shared by main Save button + modal saves so mobile edits never get lost)
+  const persistProfileUpdate = async (overrides?: {
+    avatarUrl?: string;
+    bannerUrl?: string;
+    gallery?: Array<{ type: 'image' | 'video'; url: string; thumbnail?: string }>;
+  }): Promise<boolean> => {
+    if (!user?.id) return false;
     const trimmedName = fullName.trim();
     if (trimmedName.length < 2) {
       showSnackbar('Please enter your full name before saving.', 'error');
-      return;
+      return false;
     }
 
     const cleanedPhone = sanitizeNgPhone11(phone);
     if (cleanedPhone.length > 0 && !isValidNigerianPhone11(cleanedPhone)) {
       showSnackbar('Enter a valid 11-digit Nigerian phone number starting with 0 (e.g. 08012345678).', 'error');
-      return;
+      return false;
     }
 
     setIsSaving(true);
@@ -190,30 +230,87 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
       const parsedYears = yearsExp.trim() === '' ? 0 : Math.max(0, Math.min(60, parseInt(yearsExp, 10) || 0));
       const res = await updateAgentProfile(user.id, {
         fullName: trimmedName,
-        avatarUrl,
-        bannerUrl,
+        avatarUrl: overrides?.avatarUrl ?? avatarUrl,
+        bannerUrl: overrides?.bannerUrl ?? bannerUrl,
         specialization: specialization.trim(),
-        location: location.trim(),
+        location: location.trim() || 'Lagos',
         yearsExp: parsedYears,
         serviceType,
         bio: bio.trim(),
         phone: cleanedPhone,
-        gallery
+        gallery: overrides?.gallery ?? gallery
       });
 
       if (res.success) {
-        showSnackbar('Profile updated successfully!', 'success');
         if (refreshProfile) await refreshProfile();
         if (onProfileUpdated) onProfileUpdated();
+        return true;
       } else {
         showSnackbar(res.error || 'Could not update your profile right now.', 'error');
+        return false;
       }
     } catch {
       showSnackbar('Something went wrong while saving your profile. Please try again.', 'error');
+      return false;
     } finally {
       setIsSaving(false);
     }
   };
+
+  const handleSaveProfile = async () => {
+    const ok = await persistProfileUpdate();
+    if (ok) {
+      showSnackbar('Profile updated successfully.', 'success');
+    }
+  };
+
+  const completionSteps = [
+    {
+      id: 'specialty',
+      label: 'Primary beauty category & experience',
+      done: specialization.trim().length >= 2 && Number(yearsExp) > 0,
+      actionLabel: specialization.trim() ? 'Add Experience' : 'Choose Category',
+      onClick: () => setActiveEditModal('basicInfo'),
+    },
+    {
+      id: 'bio',
+      label: 'Short bio describing your work',
+      done: bio.trim().length >= 12,
+      actionLabel: 'Write Bio',
+      onClick: () => setActiveEditModal('bio'),
+    },
+    {
+      id: 'banner',
+      label: 'Studio cover photo',
+      done: Boolean(bannerUrl && bannerUrl.trim() && !bannerFailed),
+      actionLabel: 'Add Cover',
+      onClick: () => {
+        setBannerFailed(false);
+        setActiveEditModal('banner');
+      },
+    },
+    {
+      id: 'service',
+      label: 'At least one listed service with pricing',
+      done: services.length > 0,
+      actionLabel: 'Add Service',
+      onClick: onOpenCreateService,
+    },
+    ...(onOpenVerification
+      ? [
+          {
+            id: 'kyc',
+            label: 'Identity verification (needed to go live)',
+            done: isVerified || isVerificationSubmitted,
+            actionLabel: 'Verify ID',
+            onClick: onOpenVerification,
+          },
+        ]
+      : []),
+  ];
+  const completedStepCount = completionSteps.filter((step) => step.done).length;
+  const hasIncompleteSteps = completedStepCount < completionSteps.length;
+  const completionPct = Math.round((completedStepCount / Math.max(1, completionSteps.length)) * 100);
 
   const handleRemoveGalleryItem = (indexToRemove: number) => {
     const removed = gallery[indexToRemove];
@@ -224,7 +321,70 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
   };
 
   return (
-    <div className="relative">
+    <div className="relative space-y-6">
+      {(hasIncompleteSteps || highlightCompletion) && hasIncompleteSteps && (
+        <section className="pl-4 border-l-2 border-brand-interactive pb-5 border-b border-[#EFEAF6] dark:border-white/[0.08]">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-[#191521] dark:text-white tracking-tight">
+                Finish your Beauty Agent profile
+              </h2>
+              <p className="text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE] mt-0.5 leading-relaxed max-w-2xl">
+                Customers check your category, experience, bio, and service list before booking. Tap any remaining item below to complete it in under two minutes.
+              </p>
+            </div>
+            <span className="text-xs font-bold tabular-nums text-brand-interactive shrink-0">
+              {completedStepCount} of {completionSteps.length} complete
+            </span>
+          </div>
+
+          <div className="mt-3 h-1.5 w-full rounded-full bg-brand-surface dark:bg-white/[0.08] overflow-hidden">
+            <motion.div
+              initial={false}
+              animate={{ width: `${Math.max(12, completionPct)}%` }}
+              transition={{ type: 'spring', stiffness: 320, damping: 30 }}
+              className="h-full rounded-full bg-brand-interactive"
+            />
+          </div>
+
+          <div className="mt-3.5 divide-y divide-[#EFEAF6] dark:divide-white/[0.06]">
+            {completionSteps.map((step) => (
+              <div
+                key={step.id}
+                className="py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {step.done ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  ) : (
+                    <Circle className="w-4 h-4 text-[#A9A2B8] dark:text-[#5E586B] shrink-0" />
+                  )}
+                  <span
+                    className={`text-xs sm:text-[13px] leading-snug ${
+                      step.done
+                        ? 'text-[#7A7288] dark:text-[#8E89A0] line-through'
+                        : 'font-semibold text-[#191521] dark:text-white'
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                </div>
+                {!step.done && (
+                  <button
+                    type="button"
+                    onClick={step.onClick}
+                    className="shrink-0 min-h-[36px] px-3.5 rounded-full bg-brand-interactive hover:bg-brand-interactive/90 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer active:scale-95"
+                  >
+                    <span>{step.actionLabel}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Top Cover Banner */}
       <div className="relative h-48 sm:h-64 md:h-80 overflow-hidden rounded-3xl bg-gradient-to-r from-[#32104D] via-[#6C35A6] to-[#A78BCE] group">
         {bannerUrl && bannerUrl.trim() !== '' && !bannerFailed ? (
@@ -552,7 +712,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                     {gallery.map((item, idx) => (
                       <div
                         key={idx}
-                        className="relative aspect-square rounded-2xl overflow-hidden bg-black group"
+                        className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-black group"
                       >
                         {item.type === 'video' || isVideoUrl(item.url) ? (
                           <div className="relative w-full h-full">
@@ -716,63 +876,84 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-lg bg-white dark:bg-[#1A1A1A] rounded-3xl p-6 shadow-2xl border border-[#E9ECEF] dark:border-[#2D2D2D]"
+              className="relative w-full max-w-lg max-h-[90%] flex flex-col bg-white dark:bg-[#1A1A1A] rounded-3xl shadow-2xl border border-[#E9ECEF] dark:border-[#2D2D2D] overflow-hidden"
             >
-              <div className="flex justify-between items-center mb-4">
+              <div className="flex justify-between items-center px-6 pt-5 pb-3 border-b border-[#EFEAF6] dark:border-white/[0.08]">
                 <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">Edit Profile Details</h3>
-                <button onClick={() => setActiveEditModal(null)}><X className="w-5 h-5 text-[#6C757D]" /></button>
+                <button
+                  type="button"
+                  onClick={() => setActiveEditModal(null)}
+                  className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  aria-label="Close details dialog"
+                >
+                  <X className="w-5 h-5 text-[#6C757D]" />
+                </button>
               </div>
 
-              <div className="space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-4 space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">Full Name</label>
+                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1.5">Business or Full Name</label>
                   <input
                     type="text"
                     value={fullName}
                     onChange={e => setFullName(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
+                    placeholder="Your business or full name"
+                    className="w-full min-h-[44px] px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">Specialization</label>
+                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1.5">Primary Beauty Category</label>
+                  <select
+                    value={POPULAR_AGENT_SPECIALTIES.includes(specialization) ? specialization : ''}
+                    onChange={e => {
+                      if (e.target.value) setSpecialization(e.target.value);
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white cursor-pointer"
+                  >
+                    <option value="">Select your main category</option>
+                    {POPULAR_AGENT_SPECIALTIES.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     value={specialization}
                     onChange={e => setSpecialization(e.target.value)}
-                    placeholder="e.g. Bridal Makeup & Hairstyling"
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
+                    placeholder="Or type your exact craft (e.g. Precision Haircuts & Beard Grooming)"
+                    className="mt-2 w-full min-h-[44px] px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">Location / State</label>
-                    <select
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1.5">Address / Area (Lagos or Ibadan)</label>
+                    <input
+                      type="text"
                       value={location}
                       onChange={e => setLocation(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white cursor-pointer"
-                    >
-                      {NIGERIAN_STATES.map(st => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
+                      placeholder="Street, estate, or area in Lagos or Ibadan"
+                      className="w-full min-h-[44px] px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white"
+                    />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">Years Experience</label>
+                    <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1.5">Years Experience</label>
                     <input
                       type="number"
+                      inputMode="numeric"
                       value={yearsExp}
                       onChange={e => setYearsExp(e.target.value)}
                       min="0"
-                      className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
+                      max="60"
+                      placeholder="e.g. 3"
+                      className="w-full min-h-[44px] px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1">WhatsApp / Phone (11 digits)</label>
+                  <label className="block text-xs font-bold text-[#1A1A1A] dark:text-white mb-1.5">Phone Number (11 digits)</label>
                   <input
                     type="tel"
                     inputMode="numeric"
@@ -780,24 +961,33 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                     value={phone}
                     onChange={e => setPhone(sanitizeNgPhone11(e.target.value))}
                     placeholder="08012345678"
-                    className="w-full px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-xl text-xs tabular-nums border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white"
+                    className="w-full min-h-[44px] px-4 py-2.5 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm tabular-nums border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white"
                   />
                 </div>
+              </div>
 
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button
-                    onClick={() => setActiveEditModal(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => setActiveEditModal(null)}
-                    className="px-5 py-2 bg-brand-interactive text-white rounded-xl text-xs font-black shadow-md"
-                  >
-                    Apply Changes
-                  </button>
-                </div>
+              <div className="px-6 py-4 border-t border-[#EFEAF6] dark:border-white/[0.08] flex items-center justify-end gap-2.5 bg-white dark:bg-[#1A1A1A]">
+                <button
+                  type="button"
+                  onClick={() => setActiveEditModal(null)}
+                  className="min-h-[44px] px-5 rounded-full text-xs sm:text-sm font-bold text-[#6C757D] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={async () => {
+                    const ok = await persistProfileUpdate();
+                    if (ok) {
+                      showSnackbar('Profile details saved.', 'success');
+                      setActiveEditModal(null);
+                    }
+                  }}
+                  className="min-h-[44px] px-6 bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-60 text-white rounded-full text-xs sm:text-sm font-bold shadow-md cursor-pointer active:scale-95 transition-all"
+                >
+                  {isSaving ? 'Saving...' : 'Save Details'}
+                </button>
               </div>
             </motion.div>
           </div>
@@ -816,7 +1006,14 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
             >
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-serif font-bold text-lg text-[#1A1A1A] dark:text-white">Edit Beauty Agent Bio</h3>
-                <button onClick={() => setActiveEditModal(null)}><X className="w-5 h-5 text-[#6C757D]" /></button>
+                <button
+                  type="button"
+                  onClick={() => setActiveEditModal(null)}
+                  className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  aria-label="Close bio dialog"
+                >
+                  <X className="w-5 h-5 text-[#6C757D]" />
+                </button>
               </div>
 
               <div className="space-y-4">
@@ -824,22 +1021,31 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                   rows={5}
                   value={bio}
                   onChange={e => setBio(e.target.value)}
-                  className="w-full p-4 bg-brand-surface dark:bg-[#121212] rounded-2xl text-xs sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] outline-none text-[#1A1A1A] dark:text-white resize-none"
-                  placeholder="Tell customers about your background, training, favorite beauty styles, and passion..."
+                  className="w-full p-4 bg-brand-surface dark:bg-[#121212] rounded-2xl text-base sm:text-sm border border-[#E9ECEF] dark:border-[#2D2D2D] focus:border-brand-interactive outline-none text-[#1A1A1A] dark:text-white resize-none"
+                  placeholder="Tell customers about your craft, favorite styles, hygiene standards, and what they can expect when they book you."
                 />
 
-                <div className="flex justify-end space-x-2">
+                <div className="flex justify-end gap-2.5">
                   <button
+                    type="button"
                     onClick={() => setActiveEditModal(null)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-[#6C757D]"
+                    className="min-h-[44px] px-5 rounded-full text-xs sm:text-sm font-bold text-[#6C757D] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
-                    onClick={() => setActiveEditModal(null)}
-                    className="px-5 py-2 bg-brand-interactive text-white rounded-xl text-xs font-black shadow-md"
+                    type="button"
+                    disabled={isSaving}
+                    onClick={async () => {
+                      const ok = await persistProfileUpdate();
+                      if (ok) {
+                        showSnackbar('Studio bio saved.', 'success');
+                        setActiveEditModal(null);
+                      }
+                    }}
+                    className="min-h-[44px] px-6 bg-brand-interactive hover:bg-brand-interactive/90 disabled:opacity-60 text-white rounded-full text-xs sm:text-sm font-bold shadow-md cursor-pointer active:scale-95 transition-all"
                   >
-                    Apply
+                    {isSaving ? 'Saving...' : 'Save Bio'}
                   </button>
                 </div>
               </div>

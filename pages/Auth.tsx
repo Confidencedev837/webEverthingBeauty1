@@ -22,7 +22,8 @@ import { humanizeError } from '../services/errorFormatter';
 import {
   setPostAuthRedirect,
   consumePostAuthRedirect,
-  sanitizeInternalRedirect
+  sanitizeInternalRedirect,
+  resolveRoleSafePostAuthDestination,
 } from '../services/navigationState';
 import LoadingState from '../components/LoadingState';
 import { validateAdultDob } from '../services/safetyService';
@@ -112,6 +113,14 @@ const Auth: React.FC = () => {
   const { showSnackbar, dismissSnackbar } = useSnackbar();
   const [searchParams] = useSearchParams();
   const queryRedirect = sanitizeInternalRedirect(searchParams.get('redirect'));
+  const rawQueryEmail = (searchParams.get('email') || '').trim();
+  const queryEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawQueryEmail) ? rawQueryEmail : '';
+  const queryHint = (searchParams.get('hint') || '').trim().toLowerCase();
+  const isAgentProfileUpgradeLink = Boolean(
+    queryRedirect &&
+      queryRedirect.includes('/agent/dashboard') &&
+      (queryRedirect.includes('complete=1') || queryRedirect.includes('tab=profile'))
+  );
   const isOnboardingPreview = searchParams.get('preview') === 'onboarding';
   const initialDraft = useRef<SavedSignupDraft>(readSignupDraft()).current;
   const queryRole = searchParams.get('role');
@@ -158,10 +167,10 @@ const Auth: React.FC = () => {
     dismissSnackbar('auth-error');
   };
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(queryEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotEmail, setForgotEmail] = useState(queryEmail);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsErrorFlash, setTermsErrorFlash] = useState(false);
 
@@ -218,6 +227,14 @@ const Auth: React.FC = () => {
     }
   }, [queryMode, queryRole, isOnboardingPreview]);
 
+  // Sync prefilled email from email deep-links (e.g. ?email=...)
+  useEffect(() => {
+    if (queryEmail) {
+      setEmail((prev) => (prev.trim() ? prev : queryEmail));
+      setForgotEmail((prev) => (prev.trim() ? prev : queryEmail));
+    }
+  }, [queryEmail]);
+
   // Persist explicit ?redirect= query target so even full-page Google OAuth returns to the intended action
   useEffect(() => {
     if (queryRedirect) {
@@ -234,26 +251,14 @@ const Auth: React.FC = () => {
           : 'customer';
 
     const storedRedirect = consumePostAuthRedirect();
-    const pending = queryRedirect || storedRedirect;
+    const safeDestination = resolveRoleSafePostAuthDestination(normalized, queryRedirect || storedRedirect);
+    if (safeDestination) {
+      return safeDestination;
+    }
 
-    if (normalized === 'admin') {
-      const blockedForAdmin = ['/dashboard', '/customer', '/agent/dashboard'];
-      const isBlocked = pending
-        ? blockedForAdmin.some((p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`))
-        : false;
-      return pending && !isBlocked ? pending : '/admin/dashboard';
-    }
-    if (normalized === 'agent') {
-      const blockedForAgent = ['/book', '/booking', '/dashboard', '/customer', '/admin'];
-      const isBlocked = pending
-        ? blockedForAgent.some((p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`))
-        : false;
-      if (pending && !isBlocked) {
-        return pending;
-      }
-      return '/agent/dashboard';
-    }
-    return pending || '/';
+    if (normalized === 'admin') return '/admin/dashboard';
+    if (normalized === 'agent') return '/agent/dashboard';
+    return '/';
   };
 
   useEffect(() => {
@@ -381,6 +386,9 @@ const Auth: React.FC = () => {
       return;
     }
     try {
+      if (queryRedirect) {
+        setPostAuthRedirect(queryRedirect);
+      }
       localStorage.setItem('eb_pending_terms_consent', '1');
     } catch {
       // Ignore restricted storage environments
@@ -916,9 +924,26 @@ const Auth: React.FC = () => {
                     Welcome back
                   </h2>
                   <p className="text-sm sm:text-base text-[#6C757D] dark:text-[#A0A0A0] font-medium max-w-sm mx-auto leading-relaxed">
-                    Continue to your appointments, favorite Beauty Agents, and saved looks.
+                    {isAgentProfileUpgradeLink
+                      ? 'Your Beauty Agent account is ready — sign in to finish your studio profile.'
+                      : 'Continue to your appointments, favorite Beauty Agents, and saved looks.'}
                   </p>
                 </div>
+
+                {isAgentProfileUpgradeLink && (
+                  <div className="mb-5 pl-3.5 py-1 border-l-2 border-brand-interactive text-left">
+                    <p className="text-xs sm:text-[13px] font-semibold text-[#1A1A1A] dark:text-white leading-snug">
+                      {queryHint === 'google'
+                        ? 'Your account has been switched to a Beauty Agent account.'
+                        : 'Your Beauty Agent account is active.'}
+                    </p>
+                    <p className="text-xs text-[#5E566B] dark:text-[#A9A2B8] mt-1 leading-relaxed">
+                      {queryHint === 'google'
+                        ? 'Tick the agreement box below and tap Sign in with Google — we will take you straight to add your remaining profile details.'
+                        : 'Sign in with your email and password below — we will take you straight to add your remaining studio details.'}
+                    </p>
+                  </div>
+                )}
 
                 {bannedNotice && (
                   <div

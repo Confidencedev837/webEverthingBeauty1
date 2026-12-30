@@ -2866,6 +2866,11 @@ const AgentDashboard: React.FC = () => {
                   <AgentProfileEditor
                     services={services}
                     onOpenCreateService={() => setIsCreateServiceOpen(true)}
+                    onOpenVerification={() => setIsKycModalOpen(true)}
+                    isVerificationSubmitted={Boolean(
+                      specialistVerification?.idDocumentPath && specialistVerification?.liveSelfiePath
+                    )}
+                    highlightCompletion={searchParams.get('complete') === '1'}
                     onProfileUpdated={loadData}
                   />
                 )}

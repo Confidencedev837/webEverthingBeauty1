@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ShieldCheck, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -6,6 +6,11 @@ import { UserRole } from '../types';
 import GuestHome from './GuestHome';
 import LoadingState from '../components/LoadingState';
 import { lazyWithRetry } from '../services/lazyWithRetry';
+import {
+  getPostAuthRedirect,
+  consumePostAuthRedirect,
+  resolveRoleSafePostAuthDestination,
+} from '../services/navigationState';
 
 const CustomerHome = lazyWithRetry(() => import('./CustomerHome'));
 const AgentHome = lazyWithRetry(() => import('./AgentHome'));
@@ -13,10 +18,27 @@ const AgentHome = lazyWithRetry(() => import('./AgentHome'));
 const Home: React.FC = () => {
   const { user, profile, role, loading } = useAuth();
   const navigate = useNavigate();
+  const redirectedRef = useRef(false);
+
+  const pendingDestination =
+    !loading && user && profile?.user_type
+      ? resolveRoleSafePostAuthDestination(profile.user_type, getPostAuthRedirect())
+      : null;
 
   useEffect(() => {
-    if (!loading && user && !profile?.user_type) {
+    if (loading || !user) return;
+    if (!profile?.user_type) {
       navigate('/auth');
+      return;
+    }
+    if (redirectedRef.current) return;
+    const rawPending = getPostAuthRedirect();
+    if (!rawPending) return;
+    const consumed = consumePostAuthRedirect();
+    const safeDestination = resolveRoleSafePostAuthDestination(profile.user_type, consumed);
+    if (safeDestination && safeDestination !== '/') {
+      redirectedRef.current = true;
+      navigate(safeDestination, { replace: true });
     }
   }, [user, profile, loading, navigate]);
 
@@ -36,6 +58,14 @@ const Home: React.FC = () => {
     return (
       <div className="min-h-screen flex items-center justify-center bg-brand-surface dark:bg-[#0D0D0D]">
         <LoadingState message="Setting up your account..." />
+      </div>
+    );
+  }
+
+  if (pendingDestination && pendingDestination !== '/') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-brand-surface dark:bg-[#0D0D0D]">
+        <LoadingState message="Taking you straight to your studio..." />
       </div>
     );
   }

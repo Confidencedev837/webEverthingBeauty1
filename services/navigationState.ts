@@ -235,27 +235,91 @@ export function sanitizeInternalRedirect(rawPath?: string | null): string | null
   return cleaned;
 }
 
+const POST_AUTH_REDIRECT_TTL_MS = 30 * 60 * 1000;
+const POST_AUTH_COOKIE_NAME = 'eb_post_auth_redirect';
+
+function readCookieValue(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const prefix = `${name}=`;
+  const parts = document.cookie.split(';');
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (part.startsWith(prefix)) {
+      try {
+        return decodeURIComponent(part.slice(prefix.length));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function writePostAuthCookie(path: string): void {
+  if (typeof document === 'undefined') return;
+  try {
+    const secureFlag = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${POST_AUTH_COOKIE_NAME}=${encodeURIComponent(path)}; Max-Age=1800; Path=/; SameSite=Lax${secureFlag}`;
+  } catch {
+    // Ignore restricted cookie contexts
+  }
+}
+
+function clearPostAuthCookie(): void {
+  if (typeof document === 'undefined') return;
+  try {
+    const secureFlag = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${POST_AUTH_COOKIE_NAME}=; Max-Age=0; Path=/; SameSite=Lax${secureFlag}`;
+  } catch {
+    // Ignore restricted cookie contexts
+  }
+}
+
 export function setPostAuthRedirect(path: string): void {
   const safePath = sanitizeInternalRedirect(path);
   if (!safePath) return;
   try {
     sessionStorage.setItem(POST_AUTH_REDIRECT_KEY, safePath);
   } catch {}
+  try {
+    localStorage.setItem(
+      POST_AUTH_REDIRECT_KEY,
+      JSON.stringify({ path: safePath, expiresAt: Date.now() + POST_AUTH_REDIRECT_TTL_MS })
+    );
+  } catch {}
+  writePostAuthCookie(safePath);
 }
 
 export function getPostAuthRedirect(): string | null {
   try {
-    return sanitizeInternalRedirect(sessionStorage.getItem(POST_AUTH_REDIRECT_KEY));
-  } catch {
-    return null;
-  }
+    const fromSession = sanitizeInternalRedirect(sessionStorage.getItem(POST_AUTH_REDIRECT_KEY));
+    if (fromSession) return fromSession;
+  } catch {}
+
+  try {
+    const rawLocal = localStorage.getItem(POST_AUTH_REDIRECT_KEY);
+    if (rawLocal) {
+      const parsed = JSON.parse(rawLocal) as { path?: string; expiresAt?: number };
+      if (parsed && typeof parsed.path === 'string') {
+        if (typeof parsed.expiresAt === 'number' && parsed.expiresAt < Date.now()) {
+          localStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+        } else {
+          const safeLocal = sanitizeInternalRedirect(parsed.path);
+          if (safeLocal) return safeLocal;
+        }
+      }
+    }
+  } catch {}
+
+  const fromCookie = sanitizeInternalRedirect(readCookieValue(POST_AUTH_COOKIE_NAME));
+  if (fromCookie) return fromCookie;
+
+  return null;
 }
 
 export function consumePostAuthRedirect(): string | null {
   const safePath = getPostAuthRedirect();
-  try {
-    sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
-  } catch {}
+  clearPostAuthRedirect();
   return safePath;
 }
 
@@ -263,6 +327,45 @@ export function clearPostAuthRedirect(): void {
   try {
     sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
   } catch {}
+  try {
+    localStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+  } catch {}
+  clearPostAuthCookie();
+}
+
+/**
+ * Validates a saved or query-provided post-auth destination against the signed-in user's role.
+ * Returns null if no allowed custom destination is present so callers can fall back cleanly.
+ */
+export function resolveRoleSafePostAuthDestination(
+  targetRole?: string | null,
+  candidatePath?: string | null
+): string | null {
+  const pending = sanitizeInternalRedirect(candidatePath);
+  if (!pending) return null;
+
+  const lowerRole = (targetRole || '').toLowerCase();
+  if (lowerRole === 'admin') {
+    const blockedForAdmin = ['/dashboard', '/customer', '/agent/dashboard'];
+    const isBlocked = blockedForAdmin.some(
+      (p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`)
+    );
+    return isBlocked ? null : pending;
+  }
+
+  if (lowerRole === 'agent') {
+    const blockedForAgent = ['/book', '/booking', '/dashboard', '/customer', '/admin'];
+    const isBlocked = blockedForAgent.some(
+      (p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`)
+    );
+    return isBlocked ? null : pending;
+  }
+
+  const blockedForCustomer = ['/agent/dashboard', '/admin'];
+  const isBlocked = blockedForCustomer.some(
+    (p) => pending === p || pending.startsWith(`${p}/`) || pending.startsWith(`${p}?`)
+  );
+  return isBlocked ? null : pending;
 }
 
 /** Save an intended destination and return the `/auth?redirect=...` URL to navigate to. */
