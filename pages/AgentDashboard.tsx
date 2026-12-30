@@ -63,6 +63,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import {
+  UserRole,
   VerificationStatus,
   BookingStatus,
   Service,
@@ -115,6 +116,11 @@ import BookingChatDrawer from '../components/BookingChatDrawer';
 import SupportDeskDrawer from '../components/SupportDeskDrawer';
 import SafetySosDrawer from '../components/SafetySosDrawer';
 import SpecialistSafetyVerification from '../components/agent/SpecialistSafetyVerification';
+import AgentSafetyNotice from '../components/agent/AgentSafetyNotice';
+import {
+  dismissAgentSafetyNotice,
+  isAgentSafetyNoticeHidden,
+} from '../services/safetyNoticePreference';
 import {
   buildEmergencyContactShareUrl,
   confirmSpecialistArrival,
@@ -264,7 +270,7 @@ const SkewedBounceTypewriter: React.FC<SkewedBounceTypewriterProps> = ({ text, t
 };
 
 const AgentDashboard: React.FC = () => {
-  const { user, currentUser, signOut, refreshProfile, loading: authLoading } = useAuth();
+  const { user, currentUser, role, signOut, refreshProfile, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -273,6 +279,20 @@ const AgentDashboard: React.FC = () => {
   const [safetySosBooking, setSafetySosBooking] = useState<Booking | null>(null);
   const [isKycModalOpen, setIsKycModalOpen] = useState(false);
   const [specialistVerification, setSpecialistVerification] = useState<SpecialistVerificationRecord | null>(null);
+  const [dismissedNoticeForUserId, setDismissedNoticeForUserId] = useState<string | null>(null);
+
+  const showSafetyNotice =
+    !authLoading &&
+    role === UserRole.AGENT &&
+    Boolean(user?.id) &&
+    dismissedNoticeForUserId !== user?.id &&
+    !isAgentSafetyNoticeHidden(user);
+
+  const handleDismissSafetyNotice = useCallback(() => {
+    if (!user?.id) return;
+    setDismissedNoticeForUserId(user.id);
+    void dismissAgentSafetyNotice(user.id);
+  }, [user?.id]);
 
   // Navigation tab
   type AgentTabId = 'overview' | 'bookings' | 'insights' | 'messages' | 'availability' | 'services' | 'transactions' | 'payouts' | 'reviews' | 'profile';
@@ -1261,6 +1281,10 @@ const AgentDashboard: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-grow p-4 sm:p-8 lg:p-12 pb-32 sm:pb-16 overflow-y-auto w-full">
+        {showSafetyNotice && (
+          <AgentSafetyNotice onDismiss={handleDismissSafetyNotice} />
+        )}
+
         {/* Top Header */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8 sm:mb-10">
           <div className="flex items-center justify-between gap-3 w-full sm:w-auto">

@@ -33,6 +33,7 @@ const HowItWorks = lazyWithRetry(() => import('./pages/HowItWorks'));
 const Contact = lazyWithRetry(() => import('./pages/Contact'));
 const Legal = lazyWithRetry(() => import('./pages/Legal'));
 const FAQ = lazyWithRetry(() => import('./pages/FAQ'));
+const AgentSafety = lazyWithRetry(() => import('./pages/AgentSafety'));
 const CustomerDashboard = lazyWithRetry(() => import('./pages/CustomerDashboard'));
 const CustomerProfile = lazyWithRetry(() => import('./pages/CustomerProfile'));
 const AgentDashboard = lazyWithRetry(() => import('./pages/AgentDashboard'));
@@ -65,6 +66,7 @@ const PUBLIC_MARKETING_ROUTES = new Set([
   '/terms',
   '/privacy',
   '/partner-agreement',
+  '/agent-safety',
   '/reset-password',
   '/dashboard',
 ]);
@@ -164,6 +166,8 @@ const RouteTitleManager: React.FC = () => {
       title = 'Privacy Policy — Everything Beauty';
     } else if (cleanPath === '/partner-agreement') {
       title = 'Beauty Agent Agreement — Everything Beauty';
+    } else if (cleanPath === '/agent-safety') {
+      title = 'Beauty Agent Safety Centre — Everything Beauty';
     } else if (cleanPath === '/reset-password') {
       title = 'Reset Password — Everything Beauty';
     } else if (cleanPath.startsWith('/agent/') || cleanPath.startsWith('/agents/') || /^\/[^/]+$/.test(cleanPath)) {
@@ -251,6 +255,7 @@ const AppRoutes: React.FC = () => (
       <Route path="/terms" element={<Legal />} />
       <Route path="/privacy" element={<Legal />} />
       <Route path="/partner-agreement" element={<Legal />} />
+      <Route path="/agent-safety" element={<AgentSafety />} />
 
       {/* New Dashboard & Service Creation Routes */}
       <Route path="/dashboard" element={<CustomerDashboard />} />
@@ -445,6 +450,7 @@ const App: React.FC = () => {
                           <li><Link to="/faq" className="hover:text-brand-interactive transition-all">Help &amp; FAQ</Link></li>
                           <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Contact Support</Link></li>
                           <li><Link to="/how-it-works" className="hover:text-brand-interactive transition-all">Safety &amp; Escrow</Link></li>
+                          <li><Link to="/agent-safety" className="hover:text-brand-interactive transition-all">Beauty Agent Safety Centre</Link></li>
                           <li><Link to="/auth?mode=signup&role=agent" className="hover:text-brand-interactive transition-all">Join as a Beauty Agent</Link></li>
                         </ul>
                       </div>
