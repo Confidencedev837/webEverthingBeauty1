@@ -954,14 +954,16 @@ const CustomerDashboard: React.FC = () => {
     return resolveAreaCoordinates(currentUser?.address || savedPinLabel || undefined);
   }, [livePinCoords, currentUser?.address, savedPinLabel]);
 
-  // Real proximity-sorted Verified Beauty Agents (strictly VERIFIED only — never list unverified accounts under "Verified")
-  const nearbyVerifiedAgents = useMemo(() => {
+  // Real proximity-sorted Beauty Agents: prioritizes VERIFIED agents when available;
+  // falls back to active nearby agents with an honest non-"Verified" heading until agents are approved.
+  const { nearbyAgents, hasVerifiedNearby } = useMemo(() => {
     const verified = allAgents.filter(
       (a) => a.verificationStatus === VerificationStatus.VERIFIED
     );
-    if (verified.length === 0) return [];
+    const useVerifiedOnly = verified.length > 0;
+    const pool = useVerifiedOnly ? verified : allAgents;
 
-    return verified
+    const list = pool
       .map((agent) => {
         const distanceKm = customerCoords
           ? getDistanceKmToLocation(customerCoords, agent.location)
@@ -981,6 +983,8 @@ const CustomerDashboard: React.FC = () => {
         return (b.agent.rating || 0) - (a.agent.rating || 0);
       })
       .slice(0, 4);
+
+    return { nearbyAgents: list, hasVerifiedNearby: useVerifiedOnly };
   }, [allAgents, customerCoords]);
 
   const followedAgents = useMemo(() => {
@@ -2079,11 +2083,11 @@ const CustomerDashboard: React.FC = () => {
                         </div>
                       )}
 
-                      {nearbyVerifiedAgents.length > 0 && (
+                      {nearbyAgents.length > 0 && (
                         <section aria-label="Recommended beauty agents">
                           <div className="flex items-baseline justify-between mb-1.5">
                             <h2 className="text-sm font-bold text-[#191521] dark:text-white">
-                              Verified beauty agents near you
+                              {hasVerifiedNearby ? 'Verified beauty agents near you' : 'Beauty agents near you'}
                             </h2>
                             <Link
                               to="/agents?all=true&near=true"
@@ -2100,7 +2104,7 @@ const CustomerDashboard: React.FC = () => {
                           </p>
 
                           <div className="divide-y divide-[#E5DCF2] dark:divide-white/[0.08] border-y border-[#E5DCF2] dark:border-white/[0.08]">
-                            {nearbyVerifiedAgents.map(({ agent, distanceLabel }) => (
+                            {nearbyAgents.map(({ agent, distanceLabel }) => (
                               <Link
                                 key={agent.id}
                                 to={`/${agent.slug || agent.id}`}
