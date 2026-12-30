@@ -171,11 +171,12 @@ export async function updateSupportThreadStatus(
   status: 'open' | 'waiting_on_user' | 'resolved'
 ): Promise<boolean> {
   try {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('support_threads')
       .update({ status, updated_at: new Date().toISOString(), unread_for_admin: 0 })
-      .eq('id', threadId);
-    return !error;
+      .eq('id', threadId)
+      .select('id');
+    return !error && Array.isArray(data) && data.length > 0;
   } catch {
     return false;
   }

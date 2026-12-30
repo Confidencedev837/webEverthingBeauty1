@@ -67,7 +67,7 @@ import {
 } from '../services/safetyService';
 import {
   getAgents,
-  updateAgentVerification,
+  invalidateCache,
   getChatThreadsForUser,
 } from '../services/supabaseService';
 import {
@@ -88,6 +88,7 @@ import {
   adminResolveBankAccount,
   adminSendMoney,
   adminUpdateUserProfile,
+  adminSetAgentVerification,
   adminDeleteUser,
   exportRowsToCsv,
   NIGERIAN_ADMIN_TRANSFER_BANKS,
@@ -486,10 +487,11 @@ const AdminDashboard: React.FC = () => {
   const handleVerify = async (agentId: string) => {
     setProcessingId(agentId);
     const target = agents.find((a) => a.id === agentId);
-    const ok = await updateAgentVerification(agentId, 'verified');
-    if (ok) {
-      if (verificationsByAgent[agentId] && user?.id) {
-        void reviewSpecialistVerification(agentId, 'approved', user.id, 'Approved via Admin Verification');
+    const res = await adminSetAgentVerification({ agentId, status: 'verified' });
+    if (res.success) {
+      invalidateCache('agents:');
+      invalidateCache(`agent:${agentId}`);
+      if (verificationsByAgent[agentId]) {
         setVerificationsByAgent((prev) => ({
           ...prev,
           [agentId]: { ...prev[agentId], status: 'approved' },
@@ -500,14 +502,20 @@ const AdminDashboard: React.FC = () => {
           a.id === agentId ? { ...a, verificationStatus: VerificationStatus.VERIFIED } : a
         )
       );
-      void sendAgentVerificationEmail({
-        agentId,
-        agentName: target?.name || 'Beauty Agent',
-        status: 'verified',
-      });
-      showSnackbar(`${target?.name || 'Beauty Agent'} verified and notified.`, 'success');
+      setManagedUsers((prev) =>
+        prev.map((u) =>
+          u.id === agentId ? { ...u, verificationStatus: 'verified' } : u
+        )
+      );
+      showSnackbar(
+        res.emailSent
+          ? `${target?.name || 'Beauty Agent'} verified and notified.`
+          : `${target?.name || 'Beauty Agent'} verified.`,
+        'success'
+      );
+      void loadAdminData(true);
     } else {
-      showSnackbar('Could not verify beauty agent right now.', 'error');
+      showSnackbar(res.error || 'Could not verify beauty agent right now.', 'error');
     }
     setProcessingId(null);
   };
@@ -535,11 +543,16 @@ const AdminDashboard: React.FC = () => {
 
     const target = agentPendingReject;
     setProcessingId(target.id);
-    const ok = await updateAgentVerification(target.id, 'rejected');
+    const res = await adminSetAgentVerification({
+      agentId: target.id,
+      status: 'rejected',
+      reason: trimmedReason,
+    });
 
-    if (ok) {
-      if (verificationsByAgent[target.id] && user?.id) {
-        void reviewSpecialistVerification(target.id, 'rejected', user.id, trimmedReason);
+    if (res.success) {
+      invalidateCache('agents:');
+      invalidateCache(`agent:${target.id}`);
+      if (verificationsByAgent[target.id]) {
         setVerificationsByAgent((prev) => ({
           ...prev,
           [target.id]: { ...prev[target.id], status: 'rejected', adminNotes: trimmedReason },
@@ -550,26 +563,28 @@ const AdminDashboard: React.FC = () => {
           a.id === target.id ? { ...a, verificationStatus: VerificationStatus.REJECTED } : a
         )
       );
-      const emailRes = await sendAgentVerificationEmail({
-        agentId: target.id,
-        agentName: target.name || 'Beauty Agent',
-        status: 'rejected',
-        reason: trimmedReason,
-      });
+      setManagedUsers((prev) =>
+        prev.map((u) =>
+          u.id === target.id ? { ...u, verificationStatus: 'rejected' } : u
+        )
+      );
       setProcessingId(null);
       setAgentPendingReject(null);
       setRejectReason('');
       showSnackbar(
-        emailRes.sent
+        res.emailSent
           ? `${target.name} declined and emailed with your feedback.`
           : `${target.name} declined (note saved to their dashboard).`,
         'info'
       );
+      void loadAdminData(true);
     } else {
       setProcessingId(null);
-      showSnackbar('Could not decline this application right now. Please try again.', 'error', {
-        key: 'admin-modal-error',
-      });
+      showSnackbar(
+        res.error || 'Could not decline this application right now. Please try again.',
+        'error',
+        { key: 'admin-modal-error' }
+      );
     }
   };
 

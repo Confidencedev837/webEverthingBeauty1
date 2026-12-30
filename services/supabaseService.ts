@@ -1256,21 +1256,29 @@ export async function updateBookingStatus(bookingId: string, status: BookingStat
       updatePayload.completed_at = nowIso;
     }
 
-    let { error } = await supabase
+    let { data: updatedRows, error } = await supabase
       .from('bookings')
       .update(updatePayload)
-      .eq('id', bookingId);
+      .eq('id', bookingId)
+      .select('id, status');
 
     if (error && status === BookingStatus.COMPLETED && /completed_at|column/i.test(error.message)) {
       const retry = await supabase
         .from('bookings')
         .update({ status: dbStatus, updated_at: nowIso })
-        .eq('id', bookingId);
+        .eq('id', bookingId)
+        .select('id, status');
+      updatedRows = retry.data;
       error = retry.error;
     }
 
     if (error) {
       console.error('updateBookingStatus error:', error.message);
+      return false;
+    }
+
+    if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+      console.error('updateBookingStatus did not modify target booking row:', { bookingId, status });
       return false;
     }
 
@@ -1721,13 +1729,20 @@ export async function getAgentServicesAnalytics(
 
 export async function updateAgentVerification(agentId: string, status: 'verified' | 'rejected'): Promise<boolean> {
   try {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('profiles')
       .update({ verification_status: status, updated_at: new Date().toISOString() })
-      .eq('id', agentId);
+      .eq('id', agentId)
+      .select('id, verification_status');
 
     if (error) {
       console.error('updateAgentVerification error:', error.message);
+      return false;
+    }
+
+    // Explicitly verify Postgres actually updated the target row (never swallow 0-row RLS blocks as success)
+    if (!Array.isArray(data) || data.length === 0 || data[0]?.verification_status !== status) {
+      console.error('updateAgentVerification did not persist target row:', { agentId, status, data });
       return false;
     }
 

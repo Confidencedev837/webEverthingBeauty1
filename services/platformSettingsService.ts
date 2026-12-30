@@ -247,17 +247,20 @@ export async function updateBookingFeeSettings(params: {
     subtitle,
   };
 
-  const { error } = await supabase.from('platform_settings').upsert(
-    {
-      key: 'booking_fee',
-      value_json: payload,
-      updated_at: nowIso,
-      updated_by: params.updatedBy || null,
-    },
-    { onConflict: 'key' }
-  );
+  const { data: upsertedRows, error } = await supabase
+    .from('platform_settings')
+    .upsert(
+      {
+        key: 'booking_fee',
+        value_json: payload,
+        updated_at: nowIso,
+        updated_by: params.updatedBy || null,
+      },
+      { onConflict: 'key' }
+    )
+    .select('key');
 
-  if (error) {
+  if (error || !Array.isArray(upsertedRows) || upsertedRows.length === 0) {
     return {
       success: false,
       error: 'Could not save the new fee settings right now. Please try again.',

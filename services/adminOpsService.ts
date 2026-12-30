@@ -618,11 +618,12 @@ export async function fetchAdminAlerts(limit = 60): Promise<AdminAlertRecord[]> 
 }
 
 export async function markAdminAlertRead(alertId: string): Promise<boolean> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('admin_alerts')
     .update({ is_read: true, read_at: new Date().toISOString() })
-    .eq('id', alertId);
-  return !error;
+    .eq('id', alertId)
+    .select('id');
+  return !error && Array.isArray(data) && data.length > 0;
 }
 
 export async function markAllAdminAlertsRead(): Promise<boolean> {
@@ -1149,6 +1150,18 @@ export async function adminUpdateUserProfile(params: {
 }): Promise<{ success: boolean; error?: string }> {
   const res = await invokeAdminOps({ action: 'update_user_profile', ...params });
   return { success: res.success, error: res.error };
+}
+
+export async function adminSetAgentVerification(params: {
+  agentId: string;
+  status: 'verified' | 'rejected';
+  reason?: string;
+}): Promise<{ success: boolean; emailSent?: boolean; error?: string }> {
+  const res = await invokeAdminOps<{ emailSent?: boolean }>({
+    action: 'set_agent_verification',
+    ...params,
+  });
+  return { success: res.success, emailSent: res.data?.emailSent, error: res.error };
 }
 
 export async function adminDeleteUser(params: {

@@ -135,6 +135,12 @@ type AdminOpsPayload =
       reason?: string;
     }
   | {
+      action: "set_agent_verification";
+      agentId: string;
+      status: "verified" | "rejected";
+      reason?: string;
+    }
+  | {
       action: "bulk_restore_archive";
       entity: "service" | "profile" | "booking";
     };
@@ -882,6 +888,113 @@ serve(async (req: Request) => {
     });
 
     return jsonResponse({ success: true, entity, restoredCount });
+  }
+
+  // =========================================================================
+  // 9. VERIFY / DECLINE BEAUTY AGENT (ATOMIC SERVER-SIDE)
+  // =========================================================================
+  if (body.action === "set_agent_verification") {
+    if (!isValidUuid(body.agentId)) {
+      return jsonResponse({ success: false, error: "Valid Beauty Agent ID required." }, 400);
+    }
+    const nextStatus = body.status === "verified" || body.status === "rejected" ? body.status : null;
+    if (!nextStatus) {
+      return jsonResponse({ success: false, error: "Verification status must be verified or rejected." }, 400);
+    }
+
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
+    if (nextStatus === "rejected" && reason.length < 10) {
+      return jsonResponse(
+        { success: false, error: "Provide a brief reason (at least 10 characters) when declining verification." },
+        400
+      );
+    }
+
+    const { data: target, error: targetErr } = await admin
+      .from("profiles")
+      .select("id, full_name, email, user_type, verification_status")
+      .eq("id", body.agentId)
+      .maybeSingle();
+
+    if (targetErr || !target) {
+      return jsonResponse({ success: false, error: "Beauty Agent account not found." }, 404);
+    }
+
+    const { data: updatedRows, error: updErr } = await admin
+      .from("profiles")
+      .update({
+        verification_status: nextStatus,
+        updated_at: nowIso,
+      })
+      .eq("id", target.id)
+      .select("id, verification_status");
+
+    if (updErr || !Array.isArray(updatedRows) || updatedRows.length === 0 || updatedRows[0]?.verification_status !== nextStatus) {
+      return jsonResponse(
+        { success: false, error: "Could not save verification status right now. Please try again." },
+        500
+      );
+    }
+
+    // Sync specialist_verifications record if one exists
+    await admin
+      .from("specialist_verifications")
+      .update({
+        status: nextStatus === "verified" ? "approved" : "rejected",
+        admin_notes: nextStatus === "rejected" ? reason : "Approved via Admin Verification",
+        reviewed_at: nowIso,
+        reviewed_by: caller.id,
+        updated_at: nowIso,
+      })
+      .eq("agent_id", target.id);
+
+    await admin.from("admin_alerts").insert({
+      category: "system",
+      severity: nextStatus === "verified" ? "info" : "warning",
+      title:
+        nextStatus === "verified"
+          ? `Beauty Agent verified: ${target.full_name || "Beauty Agent"}`
+          : `Verification declined: ${target.full_name || "Beauty Agent"}`,
+      message:
+        nextStatus === "verified"
+          ? `${target.full_name || "Beauty Agent"} was approved and now shows as verified across Everything Beauty.`
+          : `${target.full_name || "Beauty Agent"} verification was declined. Reason: ${reason}`,
+      agent_id: target.id,
+      metadata: {
+        action: "set_agent_verification",
+        status: nextStatus,
+        reason: reason || null,
+        adminId: caller.id,
+      },
+    });
+
+    let emailSent = false;
+    try {
+      const emailRes = await fetch(`${supabaseUrl}/functions/v1/send-email`, {
+        method: "POST",
+        headers: buildInternalFunctionHeaders(serviceRoleKey),
+        body: JSON.stringify({
+          recipientUserId: target.id,
+          to: target.email || undefined,
+          replyTo: "ebeautyuniversal@gmail.com",
+          template: nextStatus === "verified" ? "AGENT_VERIFIED" : "AGENT_REJECTED",
+          data: {
+            agentName: target.full_name || "Beauty Agent",
+            ...(nextStatus === "rejected" ? { reason } : {}),
+          },
+        }),
+      });
+      emailSent = emailRes.ok;
+    } catch {
+      emailSent = false;
+    }
+
+    return jsonResponse({
+      success: true,
+      agentId: target.id,
+      verificationStatus: nextStatus,
+      emailSent,
+    });
   }
 
   return jsonResponse({ success: false, error: "Unsupported admin action." }, 400);
