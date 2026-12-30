@@ -41,8 +41,9 @@ function extractFriendlyArea(rawLocation?: string | null): string {
     .map((p) => p.trim())
     .filter((p) => p.length >= 2 && !/^no\.?\s*\d/i.test(p) && !/^\d/.test(p));
   if (parts.length === 0) return "Lagos";
-  const tail = parts.slice(-2).join(", ");
-  return tail.length <= 42 ? tail : parts[parts.length - 1] || "Lagos";
+  const rawTail = parts.slice(-2).join(", ");
+  const chosen = rawTail.length <= 42 ? rawTail : parts[parts.length - 1] || "Lagos";
+  return chosen.replace(/\b([a-z])([a-z]*)/g, (_m, first: string, rest: string) => `${first.toUpperCase()}${rest}`);
 }
 
 function formatNaturalList(items: string[]): string {
