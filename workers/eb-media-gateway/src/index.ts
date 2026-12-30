@@ -221,8 +221,12 @@ function parseSingleByteRange(rangeHeader: string, totalSize: number): { offset:
   return { offset: start, length: end - start + 1 };
 }
 
+interface ExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
@@ -318,8 +322,8 @@ export default {
 
       headers.set('Content-Length', String(object.size));
       const response = new Response(object.body, { status: 200, headers });
-      if (cache) {
-        await cache.put(request, response.clone()).catch(() => {});
+      if (cache && ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(cache.put(request, response.clone()).catch(() => {}));
       }
       return response;
     }

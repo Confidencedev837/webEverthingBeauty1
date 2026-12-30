@@ -21,9 +21,14 @@ const SUPABASE_DIRECT_ORIGIN = (
   (import.meta.env.VITE_SUPABASE_URL as string) || 'https://oldcuvmiwnvrtypnxwou.supabase.co'
 ).replace(/\/+$/, '');
 
+const DEFAULT_MEDIA_GATEWAY_ORIGIN = 'https://eb-media-gateway.everythingbeauty.workers.dev';
+
 export function getMediaGatewayOrigin(): string {
   const configured = ((import.meta.env.VITE_MEDIA_GATEWAY_URL as string) || '').trim();
-  return configured ? configured.replace(/\/+$/, '') : '';
+  if (configured.toLowerCase() === 'disabled' || configured.toLowerCase() === 'supabase') {
+    return '';
+  }
+  return (configured || DEFAULT_MEDIA_GATEWAY_ORIGIN).replace(/\/+$/, '');
 }
 
 export function isCloudflareR2Enabled(): boolean {
