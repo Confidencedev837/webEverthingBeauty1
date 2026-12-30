@@ -8,7 +8,7 @@ export default defineConfig(() => {
     server: {
       port: 3000,
       host: '0.0.0.0',
-      allowedHosts: ['.trycloudflare.com'],
+      allowedHosts: process.env.FIGMA ? true : ['.trycloudflare.com'],
       proxy: {
         '/api/eb': {
           target: 'https://oldcuvmiwnvrtypnxwou.supabase.co',
