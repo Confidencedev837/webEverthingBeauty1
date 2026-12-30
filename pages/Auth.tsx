@@ -120,6 +120,9 @@ const Auth: React.FC = () => {
   const [view, setView] = useState<AuthView>(
     isOnboardingPreview ? 'onboarding' : queryMode === 'signup' ? 'signup' : 'login'
   );
+  const [rolePreselected, setRolePreselected] = useState<boolean>(
+    queryRole === 'agent' || queryRole === 'customer'
+  );
   const [userType, setUserType] = useState<'customer' | 'agent'>(
     queryRole === 'agent'
       ? 'agent'
@@ -209,6 +212,9 @@ const Auth: React.FC = () => {
     else if (queryMode === 'login') setView('login');
     if (queryRole === 'agent' || queryRole === 'customer') {
       setUserType(queryRole);
+      setRolePreselected(true);
+    } else {
+      setRolePreselected(false);
     }
   }, [queryMode, queryRole, isOnboardingPreview]);
 
@@ -264,6 +270,12 @@ const Auth: React.FC = () => {
         const savedIntent = sessionStorage.getItem('eb_auth_intent_role');
         if (savedIntent === 'agent' || savedIntent === 'customer') {
           setUserType(savedIntent);
+          setRolePreselected(true);
+        } else if (queryRole === 'agent' || queryRole === 'customer') {
+          setUserType(queryRole);
+          setRolePreselected(true);
+        } else {
+          setRolePreselected(false);
         }
         if (user.user_metadata?.full_name && !fullName) {
           setFullName(user.user_metadata.full_name);
@@ -331,7 +343,9 @@ const Auth: React.FC = () => {
           clearAuthError();
           setGoogleLoading(true);
           try {
-            const res = await signInWithGoogleIdToken(response.credential, userTypeRef.current);
+            const explicitRole =
+              queryRole === 'agent' || queryRole === 'customer' ? queryRole : null;
+            const res = await signInWithGoogleIdToken(response.credential, explicitRole);
             if (!res.success) {
               notifyAuthError(humanizeError(res.error, 'Failed to authenticate with Google.'));
               setGoogleLoading(false);
@@ -374,7 +388,9 @@ const Auth: React.FC = () => {
     clearAuthError();
     setGoogleLoading(true);
     try {
-      const res = await signInWithGoogle(userType);
+      const explicitRole =
+        queryRole === 'agent' || queryRole === 'customer' ? queryRole : null;
+      const res = await signInWithGoogle(explicitRole);
       if (!res.success) {
         notifyAuthError(humanizeError(res.error, 'Failed to authenticate with Google.'));
         setGoogleLoading(false);
@@ -396,7 +412,9 @@ const Auth: React.FC = () => {
     clearAuthError();
     setGoogleLoading(true);
     try {
-      const res = await signInWithGoogle(userType);
+      const explicitRole =
+        queryRole === 'agent' || queryRole === 'customer' ? queryRole : null;
+      const res = await signInWithGoogle(explicitRole);
       if (!res.success) {
         notifyAuthError(humanizeError(res.error, 'Failed to authenticate with Google.'));
         setGoogleLoading(false);
@@ -843,6 +861,7 @@ const Auth: React.FC = () => {
               >
                 <GuidedSignupOnboarding
                   mode={view === 'onboarding' ? 'google' : 'email'}
+                  rolePreselected={rolePreselected}
                   values={{
                     userType,
                     fullName,
@@ -1099,6 +1118,7 @@ const Auth: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          setRolePreselected(false);
                           setView('signup');
                           setErrorMsg(null);
                         }}

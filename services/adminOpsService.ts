@@ -1138,6 +1138,7 @@ export async function adminDeleteReview(params: {
 export async function adminUpdateUserProfile(params: {
   targetUserId: string;
   fullName: string;
+  userType?: 'customer' | 'agent';
   location?: string;
   specialty?: string;
   phone?: string;

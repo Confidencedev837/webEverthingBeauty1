@@ -654,7 +654,7 @@ const About: React.FC = () => {
                   Book a Beauty Service
                 </Link>
                 <Link
-                  to="/auth"
+                  to="/auth?mode=signup&role=agent"
                   className="w-full sm:w-auto px-7 py-3.5 rounded-2xl bg-white/10 border border-brand-gold-soft/70 text-[#FFE8A3] hover:bg-brand-gold-soft hover:text-[#1A1124] hover:border-brand-gold-soft font-bold text-sm inline-flex items-center justify-center space-x-2 active:scale-95 transition-all"
                 >
                   <ShieldCheck className="w-4 h-4" />

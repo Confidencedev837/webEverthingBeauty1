@@ -729,7 +729,7 @@ const GuestHome: React.FC = () => {
               </div>
 
               <div className="flex flex-col sm:flex-row gap-3 sm:gap-6">
-                <Link to="/auth" className="group w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] font-black text-sm sm:text-base md:text-lg flex items-center justify-center space-x-3 hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-[0_16px_32px_rgba(108,53,166,0.4)] sm:shadow-[0_20px_40px_rgba(108,53,166,0.5)]">
+                <Link to="/auth?mode=signup&role=agent" className="group w-full sm:flex-1 px-6 py-4 sm:px-8 sm:py-5 bg-brand-interactive text-white rounded-2xl sm:rounded-[2rem] font-black text-sm sm:text-base md:text-lg flex items-center justify-center space-x-3 hover:bg-brand-interactive/90 active:scale-95 transition-all shadow-[0_16px_32px_rgba(108,53,166,0.4)] sm:shadow-[0_20px_40px_rgba(108,53,166,0.5)]">
                   <span>Join as a Beauty Agent</span>
                   <ArrowRight className="w-5 h-5 group-hover:translate-x-2 transition-transform duration-300" />
                 </Link>

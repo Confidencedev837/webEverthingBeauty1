@@ -252,6 +252,7 @@ const AdminDashboard: React.FC = () => {
 
   // Edit User Profile & Safe Account Deletion Modals
   const [editingUser, setEditingUser] = useState<AdminManagedUser | null>(null);
+  const [editUserType, setEditUserType] = useState<'customer' | 'agent'>('customer');
   const [editUserName, setEditUserName] = useState('');
   const [editUserLocation, setEditUserLocation] = useState('');
   const [editUserPhone, setEditUserPhone] = useState('');
@@ -779,6 +780,7 @@ const AdminDashboard: React.FC = () => {
 
   const openEditUserModal = (target: AdminManagedUser) => {
     setEditingUser(target);
+    setEditUserType(target.userType);
     setEditUserName(target.name);
     setEditUserLocation(target.location || '');
     setEditUserPhone(target.phone || '');
@@ -803,12 +805,13 @@ const AdminDashboard: React.FC = () => {
     const res = await adminUpdateUserProfile({
       targetUserId: editingUser.id,
       fullName: editUserName.trim(),
+      userType: editUserType,
       location: editUserLocation.trim(),
       phone: editUserPhone.trim(),
       bio: editUserBio.trim(),
-      specialty: editingUser.userType === 'agent' ? editUserSpecialty.trim() : undefined,
-      yearsExp: editingUser.userType === 'agent' ? Math.max(0, Number(editUserYearsExp) || 0) : undefined,
-      verificationStatus: editingUser.userType === 'agent' ? editUserVerification : undefined,
+      specialty: editUserType === 'agent' ? editUserSpecialty.trim() : undefined,
+      yearsExp: editUserType === 'agent' ? Math.max(0, Number(editUserYearsExp) || 0) : undefined,
+      verificationStatus: editUserType === 'agent' ? editUserVerification : undefined,
       notifyVerificationChange: true,
     });
     setSavingUserEdit(false);
@@ -3640,6 +3643,38 @@ const AdminDashboard: React.FC = () => {
                 className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5 space-y-4"
               >
                 <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
+                    Account type
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'customer', label: 'Customer' },
+                        { id: 'agent', label: 'Beauty Agent' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setEditUserType(opt.id)}
+                        className={`min-h-[42px] rounded-full text-xs font-bold transition-colors cursor-pointer ${editUserType === opt.id
+                            ? 'bg-brand-interactive text-white'
+                            : 'bg-[#F4F2F8] dark:bg-[#201F2B] text-[#5E586B] dark:text-[#A09BAE]'
+                          }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {editUserType !== editingUser.userType && (
+                    <p className="text-[11px] font-semibold text-brand-interactive dark:text-brand-accent">
+                      Switching from {editingUser.userType === 'agent' ? 'Beauty Agent' : 'Customer'} to{' '}
+                      {editUserType === 'agent' ? 'Beauty Agent' : 'Customer'} on save.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#5E586B] dark:text-[#A09BAE] block">
                     Full name <span className="text-rose-500">*</span>
                   </label>
@@ -3679,7 +3714,7 @@ const AdminDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                {editingUser.userType === 'agent' && (
+                {editUserType === 'agent' && (
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">

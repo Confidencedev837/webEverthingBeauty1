@@ -32,7 +32,7 @@
       "destination": "/api/share?type=service&id=:id"
     },
     {
-      "source": "/:id((?!api$|api/|assets/|images/|services$|services/|agents$|agents/|agent/|about$|faq$|contact$|terms$|privacy$|partner-agreement$|auth$|reset-password$|dashboard$|dashboard/|admin/|agent$|customer/|book/|booking/|create-service$|s/|a/|index\\.html$|favicon|logo\\.jpg|bimi-logo\\.svg|robots\\.txt|sitemap\\.xml|site\\.webmanifest|apple-touch-icon).*)",
+      "source": "/:id((?!api$|api/|assets/|images/|services$|services/|agents$|agents/|agent/|about$|faq$|contact$|terms$|privacy$|partner-agreement$|auth$|join$|join-agent$|onboarding$|reset-password$|dashboard$|dashboard/|admin/|agent$|customer/|book/|booking/|create-service$|s/|a/|index\\.html$|favicon|logo\\.jpg|bimi-logo\\.svg|robots\\.txt|sitemap\\.xml|site\\.webmanifest|apple-touch-icon).*)",
       "destination": "/api/share?type=agent&id=:id"
     },
     {

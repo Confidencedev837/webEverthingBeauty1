@@ -436,14 +436,14 @@ const Navbar: React.FC<NavbarProps> = ({ themeMode, toggleTheme }) => {
               ) : (
                 <>
                   <Link
-                    to="/auth"
+                    to="/auth?mode=login"
                     className="hidden md:block text-sm font-bold text-[#1A1A1A] dark:text-white hover:text-brand-interactive transition-colors"
                   >
                     Log In
                   </Link>
                   <Link
-                    to="/auth"
-                    className="p-2 md:px-5 md:py-2.5 bg-brand-interactive text-white rounded-xl md:rounded-2xl font-bold text-sm shadow-lg shadow-brand-interactive/20 hover:scale-105 active:scale-95 transition-all flex items-center space-x-1.5"
+                    to="/auth?mode=signup"
+                    className="p-2 md:px-5 md:py-2.5 bg-brand-interactive text-white rounded-full font-bold text-sm shadow-lg shadow-brand-interactive/20 hover:scale-105 active:scale-95 transition-all flex items-center space-x-1.5"
                   >
                     <span className="md:hidden text-xs font-black">Register</span>
                     <span className="hidden md:inline">Register Now</span>

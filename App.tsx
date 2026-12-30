@@ -234,6 +234,8 @@ const AppRoutes: React.FC = () => (
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/auth" element={<Auth />} />
+      <Route path="/join" element={<Navigate to="/auth?mode=signup&role=agent" replace />} />
+      <Route path="/join-agent" element={<Navigate to="/auth?mode=signup&role=agent" replace />} />
       <Route path="/onboarding" element={<Navigate to="/auth?preview=onboarding" replace />} />
       <Route path="/services" element={<Services />} />
       <Route path="/agents" element={<Agents />} />
@@ -443,7 +445,7 @@ const App: React.FC = () => {
                           <li><Link to="/faq" className="hover:text-brand-interactive transition-all">Help &amp; FAQ</Link></li>
                           <li><Link to="/contact" className="hover:text-brand-interactive transition-all">Contact Support</Link></li>
                           <li><Link to="/how-it-works" className="hover:text-brand-interactive transition-all">Safety &amp; Escrow</Link></li>
-                          <li><Link to="/auth" className="hover:text-brand-interactive transition-all">Join as a Beauty Agent</Link></li>
+                          <li><Link to="/auth?mode=signup&role=agent" className="hover:text-brand-interactive transition-all">Join as a Beauty Agent</Link></li>
                         </ul>
                       </div>
 

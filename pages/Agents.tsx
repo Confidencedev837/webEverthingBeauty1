@@ -828,7 +828,7 @@ const Agents: React.FC = () => {
                   transition={{ type: "spring", stiffness: 400, damping: 15 }}
                 >
                   <Link
-                    to="/auth"
+                    to="/auth?mode=signup&role=agent"
                     className="inline-flex items-center justify-center py-2.5 px-3.5 sm:py-3.5 sm:px-6 bg-white/95 dark:bg-white text-brand-primary rounded-xl sm:rounded-2xl font-black text-[11px] sm:text-xs md:text-sm hover:bg-white transition-all shadow-md active:scale-95 text-center cursor-pointer"
                   >
                     <span>Register as a Beauty Agent</span>

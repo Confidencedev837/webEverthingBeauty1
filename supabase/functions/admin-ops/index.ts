@@ -113,6 +113,7 @@ type AdminOpsPayload =
       action: "update_user_profile";
       targetUserId: string;
       fullName: string;
+      userType?: "customer" | "agent";
       location?: string;
       specialty?: string;
       phone?: string;
@@ -592,14 +593,27 @@ serve(async (req: Request) => {
       patch.years_exp = Math.max(0, Math.min(60, Math.round(body.yearsExp)));
     }
 
-    const isAgent = String(target.user_type || "").toLowerCase() === "agent";
+    const prevRole = String(target.user_type || "customer").toLowerCase();
+    const requestedRole =
+      body.userType === "agent" || body.userType === "customer" ? body.userType : undefined;
+    const effectiveRole = requestedRole || prevRole;
+    const isAgent = effectiveRole === "agent";
+
+    if (requestedRole && requestedRole !== prevRole) {
+      patch.user_type = requestedRole;
+    }
+
     const nextVerification =
       isAgent && typeof body.verificationStatus === "string" && VALID_VERIFICATION_STATUSES.has(body.verificationStatus)
         ? body.verificationStatus
-        : undefined;
+        : requestedRole === "agent" && prevRole !== "agent"
+          ? "pending"
+          : undefined;
 
     if (nextVerification) {
       patch.verification_status = nextVerification;
+    } else if (requestedRole === "customer" && prevRole === "agent") {
+      patch.verification_status = "verified";
     }
 
     const { error: updErr } = await admin
@@ -640,11 +654,16 @@ serve(async (req: Request) => {
       }
     }
 
+    const roleChangeNote =
+      requestedRole && requestedRole !== prevRole
+        ? ` (role switched: ${prevRole} -> ${requestedRole})`
+        : "";
+
     await admin.from("admin_alerts").insert({
       category: "system",
       severity: "info",
       title: `Profile updated by Admin: ${fullName}`,
-      message: `Updated ${isAgent ? "Beauty Agent" : "Customer"} profile details${nextVerification && nextVerification !== prevVerification ? ` (verification: ${prevVerification} -> ${nextVerification})` : ""}.`,
+      message: `Updated ${isAgent ? "Beauty Agent" : "Customer"} profile details${roleChangeNote}${nextVerification && nextVerification !== prevVerification ? ` (verification: ${prevVerification} -> ${nextVerification})` : ""}.`,
       agent_id: isAgent ? target.id : null,
       customer_id: !isAgent ? target.id : null,
       metadata: {

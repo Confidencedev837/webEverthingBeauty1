@@ -15,8 +15,8 @@ interface AuthContextType {
   bannedNotice: { reason: string } | null;
   clearBannedNotice: () => void;
   signIn: (email: string, password: string) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
-  signInWithGoogle: (roleIntent?: 'customer' | 'agent') => Promise<{ success: boolean; error?: string }>;
-  signInWithGoogleIdToken: (credential: string, roleIntent?: 'customer' | 'agent') => Promise<{ success: boolean; error?: string; role?: UserRole }>;
+  signInWithGoogle: (roleIntent?: 'customer' | 'agent' | null) => Promise<{ success: boolean; error?: string }>;
+  signInWithGoogleIdToken: (credential: string, roleIntent?: 'customer' | 'agent' | null) => Promise<{ success: boolean; error?: string; role?: UserRole }>;
   signUp: (email: string, password: string, profileData: {
     fullName: string;
     userType: 'customer' | 'agent';
@@ -219,9 +219,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signInWithGoogle = async (roleIntent: 'customer' | 'agent' = 'customer') => {
+  const signInWithGoogle = async (roleIntent?: 'customer' | 'agent' | null) => {
     try {
-      sessionStorage.setItem('eb_auth_intent_role', roleIntent);
+      if (roleIntent === 'agent' || roleIntent === 'customer') {
+        sessionStorage.setItem('eb_auth_intent_role', roleIntent);
+      } else {
+        sessionStorage.removeItem('eb_auth_intent_role');
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -239,10 +243,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogleIdToken = async (
     credential: string,
-    roleIntent: 'customer' | 'agent' = 'customer'
+    roleIntent?: 'customer' | 'agent' | null
   ) => {
     try {
-      sessionStorage.setItem('eb_auth_intent_role', roleIntent);
+      if (roleIntent === 'agent' || roleIntent === 'customer') {
+        sessionStorage.setItem('eb_auth_intent_role', roleIntent);
+      } else {
+        sessionStorage.removeItem('eb_auth_intent_role');
+      }
       const { data, error } = await supabase.auth.signInWithIdToken({
         provider: 'google',
         token: credential,

@@ -142,6 +142,8 @@ export interface GuidedSignupValues {
 export interface GuidedSignupOnboardingProps {
   mode: 'email' | 'google';
   values: GuidedSignupValues;
+  /** True only when arrived via an explicit role link (e.g. /join or ?role=agent) or after picking a role pre-Google. */
+  rolePreselected?: boolean;
   onChange: (patch: Partial<GuidedSignupValues>) => void;
   onSubmit: () => Promise<void>;
   onSwitchToLogin?: () => void;
@@ -293,6 +295,7 @@ const GoogleGlyph: React.FC = () => (
 const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
   mode,
   values,
+  rolePreselected = false,
   onChange,
   onSubmit,
   onSwitchToLogin,
@@ -315,17 +318,34 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isAgent = values.userType === 'agent';
-  // Agent: 6 screens (email) or 5 (google); Customer: 4 screens (email) or 3 (google)
-  const totalSteps = isAgent ? 6 : 4;
+  // Explicit un-defaulted role state on Step 1 unless arrived via a dedicated role link (/join, ?role=agent)
+  const [selectedRole, setSelectedRole] = useState<'customer' | 'agent' | null>(
+    rolePreselected ? values.userType : null
+  );
+  const [roleChoiceFlash, setRoleChoiceFlash] = useState(false);
 
-  const [step, setStep] = useState(1);
+  // Step 1 = Role Choice (dedicated, zero inputs)
+  // Step 2 = Name (& Business Name + Google option)
+  // Agent: 1 Role -> 2 Name -> 3 Photo -> 4 Craft -> 5 City/Phone -> 6 DOB/Bio -> 7 Credentials/Terms (7 steps)
+  // Customer: 1 Role -> 2 Name -> 3 City/Phone -> 4 DOB -> 5 Credentials/Terms (5 steps)
+  const isAgent = (selectedRole ?? values.userType) === 'agent';
+  const totalSteps = selectedRole === null ? 5 : isAgent ? 7 : 5;
+
+  const [step, setStep] = useState(() => (rolePreselected ? 2 : 1));
   const [direction, setDirection] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [hasCustomizedBio, setHasCustomizedBio] = useState(Boolean(values.bio.trim()));
   const [locatingGps, setLocatingGps] = useState(false);
   const [gpsStatusNote, setGpsStatusNote] = useState<string | null>(null);
   const [localTermsFlash, setLocalTermsFlash] = useState(false);
+
+  // Keep synced if user navigates to ?role=agent while already mounted on /auth
+  useEffect(() => {
+    if (rolePreselected) {
+      setSelectedRole(values.userType);
+      setStep((prev) => (prev === 1 ? 2 : prev));
+    }
+  }, [rolePreselected, values.userType]);
 
   // Local object URLs for instant crisp image previews (cleaned up automatically)
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
@@ -426,15 +446,26 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
   const pwStrength = getPasswordStrength(pwLength, pwHasLetter, pwHasNumberOrSymbol);
 
   const stepHeader = useMemo(() => {
+    if (safeStep === 1) {
+      return {
+        title: 'How are you joining',
+        accent: 'Everything Beauty?',
+        subtitle:
+          mode === 'google'
+            ? 'Pick your account type so we set up the right dashboard for your Google account.'
+            : 'Pick your account type first so we set up the right workspace for you.',
+      };
+    }
+
     if (isAgent) {
       switch (safeStep) {
-        case 1:
+        case 2:
           return {
             title: 'Set up your',
-            accent: 'profile',
+            accent: 'Beauty Agent profile',
             subtitle: 'Tell us what to call you and your business.',
           };
-        case 2:
+        case 3:
           return {
             title: 'Add a profile photo',
             accent: '',
@@ -442,19 +473,19 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
               ? 'Photo added. You can change it anytime.'
               : 'Customers like knowing who they are booking.',
           };
-        case 3:
+        case 4:
           return {
             title: 'What service do you offer?',
             accent: '',
             subtitle: 'Choose your main category and how you take appointments.',
           };
-        case 4:
+        case 5:
           return {
             title: 'Where are you based?',
             accent: '',
             subtitle: 'Select your city and add your WhatsApp number for booking updates.',
           };
-        case 5:
+        case 6:
           return {
             title: 'A few final details',
             accent: '',
@@ -466,26 +497,26 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
             accent: '',
             subtitle:
               mode === 'email'
-                ? 'Add your email and password to create your account.'
-                : 'Review your details and accept our terms to finish.',
+                ? 'Add your email and password to create your Beauty Agent account.'
+                : 'Review your Beauty Agent details and accept our terms to finish.',
           };
       }
     }
 
     switch (safeStep) {
-      case 1:
+      case 2:
         return {
           title: 'Create your',
-          accent: 'account',
+          accent: 'customer account',
           subtitle: 'Book verified Beauty Agents in Lagos and Ibadan.',
         };
-      case 2:
+      case 3:
         return {
           title: 'Where are you located?',
           accent: '',
           subtitle: 'Helps us show Beauty Agents near you and send booking updates.',
         };
-      case 3:
+      case 4:
         return {
           title: 'Confirm your date of birth',
           accent: '',
@@ -497,7 +528,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
           accent: '',
           subtitle:
             mode === 'email'
-              ? 'Add your email and password to finish setting up your account.'
+              ? 'Add your email and password to finish setting up your customer account.'
               : 'Review your details and accept our terms to finish.',
         };
     }
@@ -630,6 +661,15 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
     clearFeedback();
 
     if (safeStep === 1) {
+      if (!selectedRole) {
+        setRoleChoiceFlash(true);
+        flagError('Pick whether you want to book beauty services or offer services as a Beauty Agent.');
+        return false;
+      }
+      return true;
+    }
+
+    if (safeStep === 2) {
       if (values.fullName.trim().length < 2) {
         flagError('Please enter your name to continue.');
         return false;
@@ -638,18 +678,18 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
     }
 
     if (isAgent) {
-      if (safeStep === 2) {
+      if (safeStep === 3) {
         // Avatar and banner are intentionally friction-free (encouraged, never blocking)
         return true;
       }
-      if (safeStep === 3) {
+      if (safeStep === 4) {
         if (!values.specialization.trim()) {
           flagError('Tap your main beauty category so customers can discover you.');
           return false;
         }
         return true;
       }
-      if (safeStep === 4) {
+      if (safeStep === 5) {
         if (!LAUNCH_CITIES.includes(values.location as (typeof LAUNCH_CITIES)[number])) {
           flagError('We are currently live in Lagos and Ibadan.');
           return false;
@@ -661,7 +701,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
         }
         return true;
       }
-      if (safeStep === 5) {
+      if (safeStep === 6) {
         const dobCheck = validateAdultDob(values.dateOfBirth);
         if (!dobCheck.valid) {
           flagError(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
@@ -670,7 +710,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
         return true;
       }
     } else {
-      if (safeStep === 2) {
+      if (safeStep === 3) {
         if (!LAUNCH_CITIES.includes(values.location as (typeof LAUNCH_CITIES)[number])) {
           flagError('We are currently live in Lagos and Ibadan.');
           return false;
@@ -682,7 +722,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
         }
         return true;
       }
-      if (safeStep === 3) {
+      if (safeStep === 4) {
         const dobCheck = validateAdultDob(values.dateOfBirth);
         if (!dobCheck.valid) {
           flagError(dobCheck.error || 'You must be at least 18 years old to join Everything Beauty.');
@@ -840,62 +880,46 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
         </div>
       </div>
 
-      {/* Step 1 Google-Style Full-Pill Role Switcher (Cleanly ABOVE the heading) */}
-      {safeStep === 1 && (
-        <div className="mb-5">
-          <LayoutGroup id={`role-toggle-${mode}`}>
-            <div
-              role="radiogroup"
-              aria-label="Account role"
-              className="grid grid-cols-2 p-1 rounded-full bg-[#F1ECF7] dark:bg-[#191722] border border-black/[0.06] dark:border-white/[0.09]"
+      {/* Persistent Role Context Strip on Steps 2+ (Impossible to lose track of account type) */}
+      {safeStep >= 2 && selectedRole && (
+        <div className="mb-5 pb-3 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isAgent
+                  ? 'bg-brand-interactive text-white'
+                  : 'bg-[#ECE5F5] dark:bg-white/[0.1] text-brand-interactive dark:text-brand-accent'
+                }`}
             >
-              {(
-                [
-                  { id: 'customer', label: 'Book Beauty', icon: UserIcon },
-                  { id: 'agent', label: 'Beauty Agent', icon: Scissors },
-                ] as const
-              ).map((opt) => {
-                const active = values.userType === opt.id;
-                const Icon = opt.icon;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => {
-                      triggerHaptic(8);
-                      clearFeedback();
-                      onChange({ userType: opt.id });
-                    }}
-                    className={`relative min-h-[44px] py-2.5 px-4 rounded-full text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${active
-                        ? 'text-[#191521] dark:text-white'
-                        : 'text-[#6A6378] dark:text-[#9D97AC] hover:text-[#191521] dark:hover:text-white'
-                      }`}
-                  >
-                    {active && (
-                      <motion.div
-                        layoutId={`onboarding-role-thumb-${mode}`}
-                        transition={prefersReduced ? { duration: 0 } : SPRING_TAB}
-                        className="absolute inset-0 rounded-full bg-white dark:bg-[#2A2538] shadow-[0_2px_8px_rgba(25,21,33,0.10)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.45)] border border-black/[0.04] dark:border-white/[0.08]"
-                      />
-                    )}
-                    <Icon
-                      className={`w-4 h-4 relative z-10 shrink-0 ${active ? 'text-brand-interactive dark:text-brand-accent' : ''
-                        }`}
-                    />
-                    <span className="relative z-10">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </LayoutGroup>
+              {isAgent ? <Scissors className="w-3.5 h-3.5" /> : <UserIcon className="w-3.5 h-3.5" />}
+            </span>
+            <p className="text-xs sm:text-[13px] font-semibold text-[#3C354A] dark:text-[#D7D1E2] truncate">
+              Setting up a{' '}
+              <span className="font-bold text-[#191521] dark:text-white">
+                {isAgent ? 'Beauty Agent' : 'Customer'}
+              </span>{' '}
+              account
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              triggerHaptic(8);
+              clearFeedback();
+              setDirection(-1);
+              setStep(1);
+              scrollToTop();
+            }}
+            className="text-xs font-bold text-brand-interactive dark:text-brand-accent hover:underline shrink-0 cursor-pointer disabled:opacity-40"
+          >
+            Switch
+          </button>
         </div>
       )}
 
-      {/* LIVE MORPHING STUDIO PREVIEW CARD (Beauty Agents — builds ownership from Step 1) */}
+      {/* LIVE MORPHING STUDIO PREVIEW CARD (Beauty Agents on Step 2+ — builds ownership immediately) */}
       <AnimatePresence initial={false}>
-        {isAgent && (
+        {isAgent && safeStep >= 2 && (
           <motion.div
             key="live-studio-preview"
             initial={prefersReduced ? false : { opacity: 0, y: -10, scale: 0.98 }}
@@ -961,7 +985,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                   {values.specialization.trim() ? ` · ${values.specialization.trim()}` : ' · Beauty Agent'}
                   {values.specificArea.trim()
                     ? ` · ${values.specificArea.trim()}, ${activeCity}`
-                    : safeStep >= 4
+                    : safeStep >= 5
                       ? ` · ${activeCity}`
                       : ''}
                 </p>
@@ -1013,8 +1037,105 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
               transition={SPRING_STEP}
               className="space-y-4"
             >
-              {/* ==================== STEP 1: NAME FIRST (BOTH ROLES) ==================== */}
+              {/* ==================== STEP 1: DEDICATED UNMISTAKABLE ROLE CHOICE (BOTH EMAIL & GOOGLE) ==================== */}
               {safeStep === 1 && (
+                <div
+                  role="radiogroup"
+                  aria-label="Choose your Everything Beauty account type"
+                  className="space-y-3"
+                >
+                  {(
+                    [
+                      {
+                        id: 'customer' as const,
+                        title: 'I want to book beauty services',
+                        roleLabel: 'Customer',
+                        description:
+                          'Discover and book verified makeup artists, hairstylists, nail techs, and barbers in Lagos and Ibadan.',
+                        icon: UserIcon,
+                      },
+                      {
+                        id: 'agent' as const,
+                        title: 'I offer beauty services',
+                        roleLabel: 'Beauty Agent',
+                        description:
+                          'Create your studio profile, list your prices, and receive upfront escrow-protected bookings.',
+                        icon: Scissors,
+                      },
+                    ] as const
+                  ).map((option) => {
+                    const active = selectedRole === option.id;
+                    const Icon = option.icon;
+                    return (
+                      <motion.button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        whileTap={prefersReduced ? undefined : { scale: 0.985 }}
+                        onClick={() => {
+                          triggerHaptic(10);
+                          clearFeedback();
+                          setRoleChoiceFlash(false);
+                          setSelectedRole(option.id);
+                          onChange({ userType: option.id });
+                        }}
+                        className={`w-full min-h-[104px] p-4 sm:p-5 rounded-3xl border-2 text-left flex items-start gap-4 transition-all cursor-pointer ${active
+                            ? 'border-brand-interactive bg-brand-interactive/[0.06] dark:bg-brand-interactive/[0.16] shadow-[0_10px_28px_-12px_rgba(108,53,166,0.32)]'
+                            : roleChoiceFlash
+                              ? 'border-amber-500/80 bg-amber-500/[0.04] dark:bg-amber-500/[0.08]'
+                              : 'border-[#E3DCF0] dark:border-white/[0.1] bg-white dark:bg-[#17161E] hover:border-brand-interactive/50'
+                          }`}
+                      >
+                        <div
+                          className={`w-12 h-12 rounded-full aspect-square flex items-center justify-center shrink-0 transition-colors ${active || option.id === 'agent'
+                              ? active
+                                ? 'bg-brand-interactive text-white'
+                                : 'bg-brand-interactive/12 dark:bg-brand-interactive/25 text-brand-interactive dark:text-brand-accent'
+                              : 'bg-[#F1ECF7] dark:bg-white/[0.08] text-[#4C435C] dark:text-[#CFC9DE]'
+                            }`}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                            <span className="text-[15px] sm:text-base font-bold text-[#191521] dark:text-white leading-snug">
+                              {option.title}
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-brand-interactive dark:text-brand-accent">
+                            {option.roleLabel} account
+                          </p>
+                          <p className="text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A49EB4] leading-relaxed">
+                            {option.description}
+                          </p>
+                        </div>
+
+                        <span
+                          aria-hidden="true"
+                          className={`mt-1 w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${active
+                              ? 'border-brand-interactive bg-brand-interactive text-white scale-105'
+                              : 'border-[#CFC5DF] dark:border-white/[0.22]'
+                            }`}
+                        >
+                          {active && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        </span>
+                      </motion.button>
+                    );
+                  })}
+
+                  {mode === 'google' && googleEmail && (
+                    <p className="text-xs text-[#6C6578] dark:text-[#9A95A6] pt-1">
+                      Signed in with Google as{' '}
+                      <span className="font-semibold text-[#191521] dark:text-white">{googleEmail}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* ==================== STEP 2: NAME FIRST (BOTH ROLES) ==================== */}
+              {safeStep === 2 && (
                 <>
                   {/* Full Name Input immediately under the heading */}
                   <div className="space-y-1.5">
@@ -1103,8 +1224,8 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                 </>
               )}
 
-              {/* ==================== AGENT STEP 2: PHOTO & OPTIONAL BANNER ==================== */}
-              {isAgent && safeStep === 2 && (
+              {/* ==================== AGENT STEP 3: PHOTO & OPTIONAL BANNER ==================== */}
+              {isAgent && safeStep === 3 && (
                 <div className="space-y-5">
                   {/* Profile Photo Picker */}
                   <div className="flex items-center gap-4 py-1">
@@ -1207,8 +1328,8 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                 </div>
               )}
 
-              {/* ==================== AGENT STEP 3: CRAFT & DELIVERY ==================== */}
-              {isAgent && safeStep === 3 && (
+              {/* ==================== AGENT STEP 4: CRAFT & DELIVERY ==================== */}
+              {isAgent && safeStep === 4 && (
                 <div className="space-y-5">
                   {/* Visual Studio-Cutout Category Cards (2+2+1 zero-void grid) */}
                   <LayoutGroup id={`onboarding-cat-${mode}`}>
@@ -1344,8 +1465,8 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                 </div>
               )}
 
-              {/* ==================== LOCATION & WHATSAPP (AGENT STEP 4 / CUSTOMER STEP 2) ==================== */}
-              {((isAgent && safeStep === 4) || (!isAgent && safeStep === 2)) && (
+              {/* ==================== LOCATION & WHATSAPP (AGENT STEP 5 / CUSTOMER STEP 3) ==================== */}
+              {((isAgent && safeStep === 5) || (!isAgent && safeStep === 3)) && (
                 <div className="space-y-4">
                   {/* Animated City Dropdown + Clear Launch Explanation */}
                   <div className="space-y-1.5">
@@ -1451,8 +1572,8 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                 </div>
               )}
 
-              {/* ==================== AGE CHECK + AUTO BIO (AGENT STEP 5 / CUSTOMER STEP 3) ==================== */}
-              {((isAgent && safeStep === 5) || (!isAgent && safeStep === 3)) && (
+              {/* ==================== AGE CHECK + AUTO BIO (AGENT STEP 6 / CUSTOMER STEP 4) ==================== */}
+              {((isAgent && safeStep === 6) || (!isAgent && safeStep === 4)) && (
                 <div className="space-y-5">
                   <DobInput
                     value={values.dateOfBirth}
@@ -1604,6 +1725,12 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                     /* Google Mode Calm Final Summary */
                     <div className="py-3 border-y border-black/[0.06] dark:border-white/[0.08] space-y-2 text-xs sm:text-[13px]">
                       <div className="flex items-center justify-between">
+                        <span className="text-[#7D758C] dark:text-[#9A95A6]">Account type</span>
+                        <span className="font-bold text-brand-interactive dark:text-brand-accent">
+                          {isAgent ? 'Beauty Agent' : 'Customer'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
                         <span className="text-[#7D758C] dark:text-[#9A95A6]">Google account</span>
                         <span className="font-semibold text-[#191521] dark:text-white truncate max-w-[210px]">
                           {googleEmail || 'Verified'}
@@ -1685,7 +1812,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
           </AnimatePresence>
         </div>
 
-        {/* Thumb-Friendly Primary Navigation Row (Max 2 Controls) */}
+        {/* Thumb-Friendly Primary Navigation Row (Max 2 Controls, Google-Rounded) */}
         <div className="pt-1 flex items-center gap-3">
           {safeStep > 1 && (
             <motion.button
@@ -1693,7 +1820,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
               whileTap={prefersReduced ? undefined : { scale: 0.96 }}
               onClick={goBack}
               disabled={loading}
-              className="min-h-[52px] px-4 sm:px-5 rounded-2xl border border-[#E3DCF0] dark:border-white/[0.12] bg-white dark:bg-[#17161E] text-sm font-bold text-[#191521] dark:text-white hover:border-brand-interactive/50 transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-40"
+              className="min-h-[52px] px-5 rounded-full border border-[#E3DCF0] dark:border-white/[0.12] bg-white dark:bg-[#17161E] text-sm font-bold text-[#191521] dark:text-white hover:border-brand-interactive/50 transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-40"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
@@ -1704,9 +1831,11 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
             type="submit"
             disabled={loading}
             whileTap={prefersReduced ? undefined : { scale: 0.975 }}
-            className={`relative overflow-hidden flex-1 min-h-[52px] py-3.5 px-5 rounded-2xl font-bold text-sm sm:text-[15px] text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-85 transition-colors shadow-[0_12px_28px_-8px_rgba(108,53,166,0.45)] ${submitSuccess
+            className={`relative overflow-hidden flex-1 min-h-[52px] py-3.5 px-6 rounded-full font-bold text-sm sm:text-[15px] text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-85 transition-colors shadow-[0_12px_28px_-8px_rgba(108,53,166,0.45)] ${submitSuccess
                 ? 'bg-emerald-600'
-                : 'bg-brand-interactive hover:bg-[#5B2B8E]'
+                : safeStep === 1 && !selectedRole
+                  ? 'bg-brand-interactive/60 hover:bg-brand-interactive/75'
+                  : 'bg-brand-interactive hover:bg-[#5B2B8E]'
               }`}
           >
             {loading && !submitSuccess && (
@@ -1729,10 +1858,21 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                   {mode === 'google' ? 'Finishing Setup...' : 'Creating Account...'} {submitProgress}%
                 </span>
               </span>
+            ) : safeStep === 1 ? (
+              <>
+                <span>
+                  {selectedRole === 'agent'
+                    ? 'Continue as Beauty Agent'
+                    : selectedRole === 'customer'
+                      ? 'Continue as Customer'
+                      : 'Choose an Account Type'}
+                </span>
+                {selectedRole && <ArrowRight className="w-4 h-4" />}
+              </>
             ) : !isFinalStep ? (
               <>
                 <span>
-                  {isAgent && safeStep === 2 && !values.avatarFile && !values.bannerFile
+                  {isAgent && safeStep === 3 && !values.avatarFile && !values.bannerFile
                     ? 'Skip for Now'
                     : 'Continue'}
                 </span>
@@ -1740,15 +1880,23 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
               </>
             ) : (
               <>
-                <span>{mode === 'google' ? 'Finish Setup' : 'Create Account'}</span>
+                <span>
+                  {mode === 'google'
+                    ? isAgent
+                      ? 'Finish Beauty Agent Setup'
+                      : 'Finish Customer Setup'
+                    : isAgent
+                      ? 'Create Beauty Agent Account'
+                      : 'Create Customer Account'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}
           </motion.button>
         </div>
 
-        {/* Continue with Google cleanly placed UNDER the name field & Continue button on Step 1 */}
-        {safeStep === 1 && mode === 'email' && onGoogleClick && (
+        {/* Continue with Google cleanly placed UNDER the name field & Continue button on Step 2 (once role is explicitly confirmed) */}
+        {safeStep === 2 && mode === 'email' && onGoogleClick && selectedRole && (
           <div className="space-y-3 pt-1">
             <div className="relative py-1">
               <div className="absolute inset-0 flex items-center">
@@ -1773,7 +1921,7 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                 <>
                   <GoogleGlyph />
                   <span>
-                    {isAgent ? 'Continue as Beauty Agent with Google' : 'Continue with Google'}
+                    {isAgent ? 'Continue as Beauty Agent with Google' : 'Continue as Customer with Google'}
                   </span>
                 </>
               )}
