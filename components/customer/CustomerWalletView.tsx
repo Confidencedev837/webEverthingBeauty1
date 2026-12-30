@@ -6,13 +6,13 @@ import {
   Copy,
   Check,
   RotateCcw,
-  Receipt,
   ChevronRight,
   Info,
   Lock,
 } from 'lucide-react';
 import { Booking, BookingStatus, PaymentTransactionRecord } from '../../types';
-import { formatHumanDate } from '../../services/dateFormatter';
+import { formatHumanDate, isUnpaidBookingExpired } from '../../services/dateFormatter';
+import { AnimatedWalletEmptyScene } from './CustomerMotionIcons';
 
 interface CustomerWalletViewProps {
   bookings: Booking[];
@@ -97,7 +97,8 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
       bookings.filter(
         (b) =>
           (b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED) &&
-          b.paymentStatus !== 'paid'
+          b.paymentStatus !== 'paid' &&
+          !isUnpaidBookingExpired(b)
       ),
     [bookings]
   );
@@ -189,10 +190,10 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
 
   return (
     <div className="max-w-4xl space-y-8">
-      {/* 1. Unboxed Editorial Financial Summary Strip with Warm Gold Escrow Accent */}
+      {/* 1. Visual Escrow & Financial Summary Card */}
       <section
         aria-label="Payment summary"
-        className="space-y-4 py-5 border-y border-[#E3D9F0] dark:border-[#231F2D]"
+        className="rounded-[2rem] bg-white dark:bg-[#16141F] border border-[#E6DCF3] dark:border-white/[0.08] p-5 sm:p-6 space-y-5 shadow-[0_12px_34px_-16px_rgba(50,16,77,0.14)]"
       >
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-4 sm:gap-8">
           <div className="min-w-0 border-l-2 border-amber-400 pl-3.5">
@@ -361,12 +362,9 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
         {receiptRows.length > 0 ? (
           <div className="divide-y divide-[#E3D9F0] dark:divide-[#231F2D] border-y border-[#E3D9F0] dark:border-[#231F2D]">
             {receiptRows.map((row) => {
-              const receiptLayoutId =
-                row.booking && !prefersReducedMotion ? `booking-receipt-${row.id}` : undefined;
               return (
-              <motion.div
+              <div
                 key={row.id}
-                layoutId={receiptLayoutId}
                 className={`py-4 flex items-center justify-between gap-3 ${
                   row.booking
                     ? 'hover:bg-brand-interactive/[0.03] dark:hover:bg-white/[0.02] px-2 -mx-2 rounded-xl transition-colors'
@@ -377,7 +375,7 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                   {row.booking ? (
                     <button
                       type="button"
-                      onClick={() => onInspectBooking(row.booking!, receiptLayoutId)}
+                      onClick={() => onInspectBooking(row.booking!)}
                       className="w-full text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
                     >
                       <p className="text-sm font-bold text-[#191521] dark:text-white group-hover:text-brand-interactive transition-colors truncate">
@@ -415,7 +413,7 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                 {row.booking ? (
                   <button
                     type="button"
-                    onClick={() => onInspectBooking(row.booking!, receiptLayoutId)}
+                    onClick={() => onInspectBooking(row.booking!)}
                     aria-label={`View receipt details for ${row.title}`}
                     className="flex items-center gap-3 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive rounded-lg"
                   >
@@ -473,18 +471,20 @@ const CustomerWalletView: React.FC<CustomerWalletViewProps> = ({
                     </div>
                   </div>
                 )}
-              </motion.div>
+              </div>
               );
             })}
           </div>
         ) : (
-          <div className="py-12 border-y border-[#E3D9F0] dark:border-[#231F2D] text-center space-y-2">
-            <Receipt className="w-7 h-7 text-brand-interactive/60 mx-auto" />
-            <p className="text-sm font-bold text-[#191521] dark:text-white">
+          <div className="rounded-[2rem] bg-white dark:bg-[#16141F] border border-[#E6DCF3] dark:border-white/[0.08] py-10 px-6 text-center shadow-[0_12px_34px_-16px_rgba(50,16,77,0.14)]">
+            <div className="mb-3">
+              <AnimatedWalletEmptyScene />
+            </div>
+            <p className="text-base sm:text-lg font-bold text-[#191521] dark:text-white">
               No payment receipts yet
             </p>
-            <p className="text-xs text-[#5E586B] dark:text-[#A09BAE] max-w-sm mx-auto">
-              Every payment and refund receipt from your beauty appointments will be saved here automatically.
+            <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] max-w-sm mx-auto mt-1.5 leading-relaxed">
+              Every Paystack-protected payment and refund receipt from your beauty visits will appear here automatically.
             </p>
           </div>
         )}

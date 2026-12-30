@@ -75,7 +75,7 @@ function formatIcsUtc(date: Date): string {
 function downloadBookingCalendarInvite(booking: Booking): boolean {
   const dateMatch = (booking.date || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!dateMatch) return false;
-  const timeMatch = (booking.time || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  const timeMatch = (booking.time || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
   let hour = timeMatch ? Number(timeMatch[1]) : 10;
   const minute = timeMatch ? Number(timeMatch[2]) : 0;
   const meridiem = timeMatch?.[3]?.toUpperCase();
