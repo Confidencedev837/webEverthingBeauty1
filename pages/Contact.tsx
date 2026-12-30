@@ -6,6 +6,7 @@ import { Mail, Phone, MapPin, Send, MessageSquare, Tag, Clock, ChevronRight, Ins
 import { useSnackbar } from '../components/Snackbar';
 import { sendContactFormEmail } from '../services/emailService';
 import { consumeClientRateLimit } from '../services/rateLimitService';
+import { humanizeError } from '../services/errorFormatter';
 
 const IOS_SPRING = { type: 'spring' as const, stiffness: 250, damping: 26, mass: 0.5 };
 const IOS_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -54,10 +55,16 @@ const Contact: React.FC = () => {
         showSnackbar('Message sent successfully! We will get back to you soon.', 'success');
         setFormData({ name: '', email: '', subject: 'General Inquiry', message: '' });
       } else {
-        showSnackbar(res.reason || 'Could not send your message right now. Please try again.', 'error');
+        showSnackbar(
+          humanizeError(res.reason, 'Could not send your message right now. Please try again.'),
+          'error'
+        );
       }
     } catch (err) {
-      showSnackbar(err instanceof Error ? err.message : 'There was an error sending your message. Please try again.', 'error');
+      showSnackbar(
+        humanizeError(err, 'There was an error sending your message. Please try again.'),
+        'error'
+      );
     } finally {
       setIsSubmitting(false);
     }

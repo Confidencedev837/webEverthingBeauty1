@@ -22,7 +22,12 @@ import { Booking, BookingStatus } from '../../types';
 import { parseBookingChat } from '../../services/supabaseService';
 import { getOptimizedImageUrl } from '../../services/imageOptimizer';
 import {
+  formatHumanDate,
+  formatHumanTime,
   formatHumanDateTime,
+  formatAppointmentCountdown,
+  isUnpaidBookingExpired,
+  isPaidBookingOverdue,
   sanitizeBookingNotesForDisplay,
 } from '../../services/dateFormatter';
 import {
@@ -45,39 +50,7 @@ interface BookingDetailSheetProps {
 
 /** Computes a warm, human countdown string for an active Lagos-time appointment. */
 export function getAppointmentCountdown(dateStr?: string, timeStr?: string): string | null {
-  if (!dateStr || !timeStr) return null;
-  const dateMatch = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const timeMatch = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-  if (!dateMatch || !timeMatch) return null;
-
-  let hour = Number(timeMatch[1]);
-  const minute = Number(timeMatch[2]);
-  const meridiem = timeMatch[3]?.toUpperCase();
-  if (meridiem === 'PM' && hour < 12) hour += 12;
-  if (meridiem === 'AM' && hour === 12) hour = 0;
-
-  // Africa/Lagos is UTC+1 year-round
-  const targetMs = Date.UTC(
-    Number(dateMatch[1]),
-    Number(dateMatch[2]) - 1,
-    Number(dateMatch[3]),
-    hour - 1,
-    minute
-  );
-  const diffMs = targetMs - Date.now();
-  if (diffMs <= -60 * 60 * 1000) return null;
-  if (diffMs <= 0) return 'Starting now';
-
-  const totalMins = Math.round(diffMs / 60000);
-  if (totalMins < 60) return `Starts in ${totalMins}m`;
-  const totalHours = Math.floor(totalMins / 60);
-  const remMins = totalMins % 60;
-  if (totalHours < 24) {
-    return remMins > 0 ? `Starts in ${totalHours}h ${remMins}m` : `Starts in ${totalHours}h`;
-  }
-  const days = Math.floor(totalHours / 24);
-  if (days === 1) return `Tomorrow · ${timeStr}`;
-  return `In ${days} days · ${timeStr}`;
+  return formatAppointmentCountdown(dateStr, timeStr);
 }
 
 function getCleanNotes(rawNotes?: string): string {
@@ -229,8 +202,11 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
     return 'Session completed. Thank you for booking with Everything Beauty.';
   }, [booking]);
 
+  const isExpiredUnpaid = Boolean(booking && isUnpaidBookingExpired(booking));
+  const isOverduePaid = Boolean(booking && isPaidBookingOverdue(booking));
   const isActive = booking
-    ? booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED
+    ? (booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED) &&
+      !isExpiredUnpaid
     : false;
   const canPayNow = Boolean(booking && isActive && booking.paymentStatus !== 'paid');
   const canClaimRefund = Boolean(booking && booking.paymentStatus === 'refund_pending');
@@ -366,8 +342,8 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
             style={{ WebkitOverflowScrolling: 'touch' }}
             className="flex-1 min-h-0 overflow-y-auto touch-pan-y px-5 sm:px-6 py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-6 overscroll-contain"
           >
-            {/* 1. Live Appointment Journey Timeline (Hidden on cancelled) */}
-            {booking.status !== BookingStatus.CANCELLED ? (
+            {/* 1. Live Appointment Journey Timeline (Hidden on cancelled or expired unpaid) */}
+            {booking.status !== BookingStatus.CANCELLED && !isExpiredUnpaid ? (
               <div className="space-y-3">
                 <div className="relative flex items-center justify-between">
                   <div
@@ -416,6 +392,10 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                   </p>
                 )}
               </div>
+            ) : isExpiredUnpaid ? (
+              <div className="py-3 px-4 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] text-xs font-medium text-[#5E586B] dark:text-[#A8A3B5]">
+                This unpaid appointment expired after its scheduled date passed. Book a fresh time slot whenever you are ready.
+              </div>
             ) : (
               <div className="py-3 px-4 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] text-xs font-medium text-[#5E586B] dark:text-[#A8A3B5]">
                 This appointment was cancelled.
@@ -425,17 +405,29 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
               </div>
             )}
 
-            {/* 2. Unboxed Hairline Appointment Facts */}
+            {/* 2. Prominent Schedule & Hairline Appointment Facts */}
             <div className="divide-y divide-[#EFE9F7] dark:divide-white/[0.08] border-y border-[#EFE9F7] dark:border-white/[0.08] text-sm">
-              <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] inline-flex items-center gap-2">
-                  <Calendar className="w-3.5 h-3.5 text-brand-interactive" />
-                  <span>Date &amp; time</span>
-                </span>
-                <div className="flex flex-col items-end gap-1">
-                  <span className="font-semibold text-[#191521] dark:text-white text-right">
-                    {formatHumanDateTime(booking.date, booking.time)}
+              <div className="py-3.5 flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6] inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-brand-interactive" />
+                    <span>Scheduled date &amp; time</span>
                   </span>
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-base sm:text-lg font-extrabold tracking-tight text-[#191521] dark:text-white tabular-nums">
+                    <span>{formatHumanDate(booking.date)}</span>
+                    <span aria-hidden="true" className="text-brand-interactive/50">·</span>
+                    <span className="inline-flex items-center gap-1 text-brand-primary dark:text-brand-accent">
+                      <Clock className="w-4 h-4 text-brand-interactive shrink-0" />
+                      <span>{formatHumanTime(booking.time) || 'Time pending'}</span>
+                    </span>
+                  </div>
+                  {isOverduePaid && (
+                    <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      Scheduled time passed · Message your beauty agent in chat
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-col items-end gap-1 pt-1 shrink-0">
                   {isActive && booking.date && (
                     <button
                       type="button"
@@ -448,16 +440,16 @@ const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                           window.setTimeout(() => setCalendarSaved(false), 2600);
                         }
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer"
                     >
                       {calendarSaved ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-500" />
-                          <span className="text-emerald-600 dark:text-emerald-400">Calendar invite saved</span>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span className="text-emerald-600 dark:text-emerald-400">Saved</span>
                         </>
                       ) : (
                         <>
-                          <CalendarPlus className="w-3 h-3" />
+                          <CalendarPlus className="w-3.5 h-3.5" />
                           <span>Add to Calendar</span>
                         </>
                       )}

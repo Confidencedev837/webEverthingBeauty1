@@ -123,8 +123,18 @@ import {
   getSpecialistVerification
 } from '../services/safetyService';
 import { useSnackbar } from '../components/Snackbar';
+import { humanizeError } from '../services/errorFormatter';
 import { prepareAuthRedirect } from '../services/navigationState';
-import { formatHumanDate, formatHumanTime, formatChatListTimestamp, sanitizeBookingNotesForDisplay } from '../services/dateFormatter';
+import {
+  formatHumanDate,
+  formatHumanTime,
+  formatChatListTimestamp,
+  formatAppointmentCountdown,
+  parseLagosBookingTimestampMs,
+  isUnpaidBookingExpired,
+  isPaidBookingOverdue,
+  sanitizeBookingNotesForDisplay,
+} from '../services/dateFormatter';
 import { dispatchBookingStatusUpdate, getWhatsAppUrl } from '../services/whatsappService';
 import { sendBookingStatusEmail } from '../services/emailService';
 
@@ -429,7 +439,6 @@ const AgentDashboard: React.FC = () => {
     accountName: ''
   });
   const [savingBank, setSavingBank] = useState(false);
-  const [bankError, setBankError] = useState<string | null>(null);
   const [withdrawals, setWithdrawals] = useState<PayoutWithdrawalRecord[]>([]);
   const [isWithdrawConfirmOpen, setIsWithdrawConfirmOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -887,27 +896,29 @@ const AgentDashboard: React.FC = () => {
     }
 
     if (!bankForm.accountNumber || bankForm.accountNumber.trim().length !== 10) {
-      setBankError('Please enter your exact 10-digit bank account number.');
+      showSnackbar('Please enter your exact 10-digit bank account number.', 'error');
       return;
     }
 
     if (!bankForm.accountName || bankForm.accountName.trim().length < 3) {
-      setBankError('Please enter your full verified Account Holder Name.');
+      showSnackbar('Please enter your full verified Account Holder Name.', 'error');
       return;
     }
 
     setSavingBank(true);
-    setBankError(null);
 
     const res = await updateAgentBankDetails(agentId, bankForm, user?.created_at);
     setSavingBank(false);
 
     if (res.success) {
-      showSnackbar('Bank payout account registered successfully', 'success');
+      showSnackbar('Bank payout account saved.', 'success');
       const updated = await getAgentBankDetails(agentId, user?.created_at);
       setBankStatus(updated);
     } else {
-      setBankError(res.error || 'Failed to save payout details');
+      showSnackbar(
+        humanizeError(res.error, 'Could not save your bank details right now. Please try again.'),
+        'error'
+      );
     }
   };
 
@@ -917,20 +928,19 @@ const AgentDashboard: React.FC = () => {
   };
 
   // Metrics
-  // Priority sort so urgent/active jobs always rise to the top and declined/cancelled stay at the bottom:
-  // 0 = Paid waiting request, 1 = Confirmed visit (soonest first), 2 = Unpaid waiting, 3 = Completed, 4 = Declined/Cancelled
+  // Priority sort so urgent/active jobs always rise to the top and expired/declined stay at the bottom:
+  // 0 = Paid waiting request, 1 = Confirmed visit (soonest first), 2 = Unpaid waiting (future), 3 = Completed, 4 = Expired/Declined/Cancelled
   const sortBookingsByPriority = useCallback((list: Booking[]): Booking[] => {
     const rankOf = (b: Booking): number => {
+      if (isUnpaidBookingExpired(b)) return 4;
       if (b.status === BookingStatus.PENDING && b.paymentStatus === 'paid') return 0;
       if (b.status === BookingStatus.CONFIRMED) return 1;
       if (b.status === BookingStatus.PENDING) return 2;
       if (b.status === BookingStatus.COMPLETED) return 3;
       return 4;
     };
-    const dateStamp = (b: Booking): number => {
-      const parsed = b.date ? Date.parse(b.date) : NaN;
-      return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
-    };
+    const dateStamp = (b: Booking): number =>
+      parseLagosBookingTimestampMs(b.date, b.time) ?? Number.MAX_SAFE_INTEGER;
     const createdStamp = (b: Booking): number => {
       const parsed = b.createdAt ? Date.parse(b.createdAt) : NaN;
       return Number.isFinite(parsed) ? parsed : 0;
@@ -951,11 +961,11 @@ const AgentDashboard: React.FC = () => {
 
   const sortedBookings = useMemo(() => sortBookingsByPriority(bookings), [bookings, sortBookingsByPriority]);
   const pendingBookings = useMemo(
-    () => sortedBookings.filter(b => b.status === BookingStatus.PENDING),
+    () => sortedBookings.filter(b => b.status === BookingStatus.PENDING && !isUnpaidBookingExpired(b)),
     [sortedBookings]
   );
   const confirmedBookings = useMemo(
-    () => sortedBookings.filter(b => b.status === BookingStatus.CONFIRMED),
+    () => sortedBookings.filter(b => b.status === BookingStatus.CONFIRMED && !isUnpaidBookingExpired(b)),
     [sortedBookings]
   );
   const completedBookings = useMemo(
@@ -963,7 +973,7 @@ const AgentDashboard: React.FC = () => {
     [sortedBookings]
   );
   const cancelledBookings = useMemo(
-    () => sortedBookings.filter(b => b.status === BookingStatus.CANCELLED),
+    () => sortedBookings.filter(b => b.status === BookingStatus.CANCELLED || isUnpaidBookingExpired(b)),
     [sortedBookings]
   );
   const activePriorityBookings = useMemo(
@@ -1070,9 +1080,16 @@ const AgentDashboard: React.FC = () => {
     return { totalViews, totalLikes, totalSaves, paidBookings, totalHits, nextGoal, ringPct, encourager };
   }, [services, analyticsByService, bookings]);
 
-  const filteredBookings = bookingFilter === 'ALL'
-    ? sortedBookings
-    : sortedBookings.filter(b => b.status === bookingFilter);
+  const filteredBookings =
+    bookingFilter === 'ALL'
+      ? sortedBookings
+      : bookingFilter === BookingStatus.PENDING
+        ? pendingBookings
+        : bookingFilter === BookingStatus.CONFIRMED
+          ? confirmedBookings
+          : bookingFilter === BookingStatus.COMPLETED
+            ? completedBookings
+            : cancelledBookings;
 
   if (authLoading || (!user && loading)) {
     return (
@@ -1764,7 +1781,16 @@ const AgentDashboard: React.FC = () => {
                     <div className="flex items-center gap-5 sm:gap-6 border-b border-[#EFEAF6] dark:border-white/[0.09] overflow-x-auto no-scrollbar">
                       {(['ALL', BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.CANCELLED] as const).map(f => {
                         const active = bookingFilter === f;
-                        const count = f === 'ALL' ? bookings.length : sortedBookings.filter(b => b.status === f).length;
+                        const count =
+                          f === 'ALL'
+                            ? bookings.length
+                            : f === BookingStatus.PENDING
+                              ? pendingBookings.length
+                              : f === BookingStatus.CONFIRMED
+                                ? confirmedBookings.length
+                                : f === BookingStatus.COMPLETED
+                                  ? completedBookings.length
+                                  : cancelledBookings.length;
                         const label =
                           f === 'ALL'
                             ? 'All'
@@ -2660,13 +2686,6 @@ const AgentDashboard: React.FC = () => {
                         </p>
                       </div>
 
-                      {bankError && (
-                        <div className="p-3 bg-rose-500/10 text-rose-600 dark:text-rose-400 rounded-2xl text-xs flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 shrink-0" />
-                          <span>{bankError}</span>
-                        </div>
-                      )}
-
                       <div className="space-y-4">
                         <div>
                           <label className="block text-xs font-semibold text-[#6E657A] dark:text-[#9892A8] mb-1.5">
@@ -3513,8 +3532,16 @@ const BookingCard: React.FC<{
     const [confirmDeclineOpen, setConfirmDeclineOpen] = useState(false);
     const [confirmUnsafeDeclineOpen, setConfirmUnsafeDeclineOpen] = useState(false);
     const [confirmUnsafeArrivalOpen, setConfirmUnsafeArrivalOpen] = useState(false);
+    const isExpiredUnpaid = isUnpaidBookingExpired(booking);
+    const isOverduePaid = isPaidBookingOverdue(booking);
     const canViewExactDetails =
-      booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED;
+      !isExpiredUnpaid &&
+      (booking.status === BookingStatus.CONFIRMED || booking.status === BookingStatus.COMPLETED);
+    const rowCountdown =
+      !isExpiredUnpaid &&
+      (booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED)
+        ? formatAppointmentCountdown(booking.date, booking.time)
+        : null;
 
     const dispatchInfo = useMemo(
       () => extractDispatchNavigation(booking.notes, booking.address, canViewExactDetails),
@@ -3558,13 +3585,6 @@ const BookingCard: React.FC<{
       window.open(url, '_blank', 'noopener,noreferrer');
     };
 
-    const whenLabel = [
-      booking.date ? formatHumanDate(booking.date) : 'Flexible date',
-      booking.time ? formatHumanTime(booking.time) : null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
     const venueLabel = formatVenueTypeLabel(booking.addressType);
     const isHotelVenue = booking.addressType === 'hotel_shortlet';
     const startedTimeLabel = booking.arrivedAt
@@ -3581,7 +3601,7 @@ const BookingCard: React.FC<{
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 420, damping: 32 }}
         className={`py-5 sm:py-6 flex flex-col gap-4 transition-colors ${highlighted ? 'ring-2 ring-brand-interactive/50 rounded-2xl px-3 -mx-3 bg-brand-interactive/[0.04]' : ''
-          } ${booking.status === BookingStatus.CANCELLED ? 'opacity-70' : ''}`}
+          } ${booking.status === BookingStatus.CANCELLED || isExpiredUnpaid ? 'opacity-70' : ''}`}
       >
         {/* Top row: Circular avatar + name/service + price (no nested cards) */}
         <div className="flex items-start gap-3.5 sm:gap-4">
@@ -3602,10 +3622,14 @@ const BookingCard: React.FC<{
                 </p>
               </div>
               <div className="text-right shrink-0">
-                <div className="text-[15px] sm:text-base font-bold text-[#1A1A1A] dark:text-white tabular-nums">
+                <div className="text-base sm:text-lg font-extrabold text-[#1A1A1A] dark:text-white tabular-nums">
                   ₦{getAgentEarningsNgn(booking).toLocaleString()}
                 </div>
-                {booking.status === BookingStatus.CANCELLED ? (
+                {isExpiredUnpaid ? (
+                  <span className="text-[11px] font-semibold text-[#7A7288] dark:text-[#9690A6]">
+                    Expired · Unpaid
+                  </span>
+                ) : booking.status === BookingStatus.CANCELLED ? (
                   <span className="text-[11px] font-semibold text-[#7A7288] dark:text-[#9690A6]">
                     Declined
                   </span>
@@ -3622,12 +3646,35 @@ const BookingCard: React.FC<{
               </div>
             </div>
 
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE]">
+            {/* Prominent Date & Time Anchor Row matching earnings prominence */}
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm sm:text-[15px] font-extrabold tracking-tight text-[#191521] dark:text-white tabular-nums">
               <span className="inline-flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                <span>{whenLabel}</span>
+                <Calendar className="w-4 h-4 text-brand-interactive shrink-0" />
+                <span>{booking.date ? formatHumanDate(booking.date) : 'Flexible date'}</span>
               </span>
+              {booking.time && (
+                <>
+                  <span aria-hidden="true" className="text-brand-interactive/45">·</span>
+                  <span className="inline-flex items-center gap-1 text-brand-primary dark:text-brand-accent">
+                    <Clock className="w-4 h-4 text-brand-interactive shrink-0" />
+                    <span>{formatHumanTime(booking.time)}</span>
+                  </span>
+                </>
+              )}
+              {rowCountdown && (
+                <span className="text-xs font-semibold text-brand-interactive dark:text-brand-accent">
+                  · {rowCountdown}
+                </span>
+              )}
+            </div>
 
+            {isOverduePaid && (
+              <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Scheduled time passed · Check in or message the customer in chat
+              </p>
+            )}
+
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE]">
               {booking.address && (
                 <span className="inline-flex items-center gap-1.5 min-w-0">
                   <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
@@ -3798,7 +3845,11 @@ const BookingCard: React.FC<{
             )}
 
             <div className="flex items-center gap-2.5">
-              {booking.status === BookingStatus.PENDING ? (
+              {isExpiredUnpaid ? (
+                <span className="text-xs font-semibold text-[#7A7288] dark:text-[#8E89A0] pr-2">
+                  Expired (unpaid)
+                </span>
+              ) : booking.status === BookingStatus.PENDING ? (
                 booking.paymentStatus === 'paid' ? (
                   <motion.button
                     type="button"
@@ -3838,7 +3889,7 @@ const BookingCard: React.FC<{
               </motion.button>
             </div>
 
-            {booking.status === BookingStatus.PENDING && (
+            {booking.status === BookingStatus.PENDING && !isExpiredUnpaid && (
               <div className="pt-0.5 flex flex-wrap items-center gap-x-5 gap-y-1">
                 <motion.button
                   type="button"

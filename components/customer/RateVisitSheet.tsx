@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { X, Star, CheckCircle2, AlertCircle } from 'lucide-react';
+import { X, Star, CheckCircle2 } from 'lucide-react';
 import { Booking } from '../../types';
 import { createReview } from '../../services/supabaseService';
+import { useSnackbar } from '../Snackbar';
 
 interface RateVisitSheetProps {
   booking: Booking | null;
@@ -44,18 +45,17 @@ const RateVisitSheet: React.FC<RateVisitSheetProps> = ({
   onSubmitted,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const { showSnackbar } = useSnackbar();
   const [rating, setRating] = useState<number>(5);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [error, setError] = useState<string>('');
 
   useEffect(() => {
     if (booking) {
       setRating(5);
       setSelectedTags([]);
       setComment('');
-      setError('');
     }
   }, [booking?.id]);
 
@@ -92,7 +92,6 @@ const RateVisitSheet: React.FC<RateVisitSheetProps> = ({
       parts.join(' — ') || `${RATING_LABELS[rating]} with ${booking.agentName}.`;
 
     setSubmitting(true);
-    setError('');
 
     const ok = await createReview({
       customerId,
@@ -109,7 +108,7 @@ const RateVisitSheet: React.FC<RateVisitSheetProps> = ({
       onSubmitted(booking.serviceId, booking.id);
       onClose();
     } else {
-      setError('We could not save your review right now. Please try again.');
+      showSnackbar('We could not save your review right now. Please try again.', 'error');
     }
   };
 
@@ -273,13 +272,6 @@ const RateVisitSheet: React.FC<RateVisitSheetProps> = ({
                 className="w-full p-3.5 rounded-2xl bg-[#F6F3FB] dark:bg-[#201D29] border border-[#E5DBF2] dark:border-white/10 text-sm text-[#191521] dark:text-white placeholder:text-[#8C859B] outline-none focus:border-brand-interactive resize-none"
               />
             </div>
-
-            {error && (
-              <div className="p-3 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
 
             <div className="flex items-center gap-2.5 pt-1">
               <button

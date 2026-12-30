@@ -97,6 +97,10 @@ import {
   formatHumanTime,
   formatHumanDateTime,
   formatChatListTimestamp,
+  formatAppointmentCountdown,
+  parseLagosBookingTimestampMs,
+  isUnpaidBookingExpired,
+  isPaidBookingOverdue,
   sanitizeBookingNotesForDisplay,
 } from '../services/dateFormatter';
 import BookingChatDrawer from '../components/BookingChatDrawer';
@@ -239,7 +243,7 @@ function resolveInitialRouteState(tabParam: string | null): {
 
 const CustomerDashboard: React.FC = () => {
   const { user, profile, role, currentUser, signOut, refreshProfile, loading: authLoading } = useAuth();
-  const { showSnackbar } = useSnackbar();
+  const { showSnackbar, dismissSnackbar } = useSnackbar();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -273,7 +277,6 @@ const CustomerDashboard: React.FC = () => {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Interactive sheets & modals
   const [inspectedBooking, setInspectedBooking] = useState<{
@@ -293,7 +296,6 @@ const CustomerDashboard: React.FC = () => {
   const [refundModalBooking, setRefundModalBooking] = useState<Booking | null>(null);
   const [isSupportOpen, setIsSupportOpen] = useState<boolean>(false);
   const [pinningLocation, setPinningLocation] = useState<boolean>(false);
-  const [pinNotice, setPinNotice] = useState<string>('');
   const [savedPinLabel, setSavedPinLabel] = useState<string>('');
   const [livePinCoords, setLivePinCoords] = useState<Coordinates | null>(null);
 
@@ -355,7 +357,7 @@ const CustomerDashboard: React.FC = () => {
       } else if (bookings.length === 0) {
         setLoading(true);
       }
-      setLoadError(null);
+      dismissSnackbar('customer-dashboard-load');
 
       try {
         // Carry over any looks the user favorited or liked before signing in
@@ -383,52 +385,60 @@ const CustomerDashboard: React.FC = () => {
           getCustomerActiveCompletionCodes(user.id),
         ]);
 
-        if (bookingsRes.error) {
-          setLoadError(
+        if (bookingsRes?.error) {
+          showSnackbar(
             humanizeError(
               bookingsRes.error,
-              'We could not refresh your visits right now. Please try again.'
-            )
+              'We could not refresh your visits right now. Tap refresh to try again.'
+            ),
+            'error',
+            { key: 'customer-dashboard-load' }
           );
-        } else if (bookingsRes.data) {
+        } else if (Array.isArray(bookingsRes?.data)) {
           setBookings(bookingsRes.data);
+          dismissSnackbar('customer-dashboard-load');
         }
 
-        if (agentsRes.data) setAllAgents(agentsRes.data);
+        if (Array.isArray(agentsRes?.data)) setAllAgents(agentsRes.data);
         setFavoriteServices(favsRes || []);
         setLikedServices(likesRes || []);
-        if (threadsRes.data) setChatThreads(threadsRes.data);
+        if (Array.isArray(threadsRes?.data)) setChatThreads(threadsRes.data);
         setFollowingIds(followingRes || []);
         setReviewedServiceIds(reviewedRes || []);
         setTransactions(txRes || []);
         setCompletionCodesByBooking(codesMap || {});
 
-        if (isManualRefresh) {
+        if (isManualRefresh && !bookingsRes?.error) {
           showSnackbar('Everything is up to date.', 'info');
         }
       } catch (err) {
-        setLoadError(
+        showSnackbar(
           humanizeError(
             err,
             'Your internet connection looks weak right now. Check your connection and try again.'
-          )
+          ),
+          'error',
+          { key: 'customer-dashboard-load' }
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [user, bookings.length, showSnackbar]
+    [user, bookings.length, showSnackbar, dismissSnackbar]
   );
 
   // Directly pin the user's current doorstep location & save to Supabase without leaving this screen
   const handlePinLocationInPlace = async () => {
     if (!user || pinningLocation) return;
     triggerHaptic(10);
-    setPinNotice('');
 
     if (!navigator.geolocation) {
-      setPinNotice('Location is not available on this device. You can add your address anytime in Account.');
+      showSnackbar(
+        'Location is not available on this device. You can add your address anytime in Edit Profile.',
+        'error',
+        { key: 'customer-pin-location' }
+      );
       return;
     }
 
@@ -447,7 +457,7 @@ const CustomerDashboard: React.FC = () => {
 
       // Strictly allow doorstep pinning inside Lagos and Ibadan only
       if (!isWithinLaunchCities(lat, lng)) {
-        setPinNotice(OUTSIDE_LAUNCH_AREA_MESSAGE);
+        showSnackbar(OUTSIDE_LAUNCH_AREA_MESSAGE, 'error', { key: 'customer-pin-location' });
         return;
       }
 
@@ -493,8 +503,9 @@ const CustomerDashboard: React.FC = () => {
 
       const saveRes = await updateAgentProfile(user.id, { location: resolvedAddress });
       if (!saveRes.success) {
-        setPinNotice('We could not save your location right now. Please try again in a moment.');
-        showSnackbar('Could not save your location right now. Please try again.', 'error');
+        showSnackbar('Could not save your location right now. Please try again.', 'error', {
+          key: 'customer-pin-location',
+        });
         return;
       }
 
@@ -503,7 +514,11 @@ const CustomerDashboard: React.FC = () => {
       await refreshProfile();
       showSnackbar('Your doorstep location is saved.', 'success');
     } catch {
-      setPinNotice('Please allow location access on your phone or browser so we can save your exact doorstep spot.');
+      showSnackbar(
+        'Please allow location access on your phone or browser so we can save your doorstep spot.',
+        'error',
+        { key: 'customer-pin-location' }
+      );
     } finally {
       setPinningLocation(false);
     }
@@ -850,28 +865,26 @@ const CustomerDashboard: React.FC = () => {
     setDraftServiceId(null);
   };
 
-  // Derived data memos (sorted chronologically by soonest appointment date & time)
+  // Derived data memos (sorted chronologically by soonest appointment date & time; past unpaid bookings auto-expire out of Upcoming)
   const activeBookings = useMemo(() => {
-    const toScheduleEpoch = (b: Booking): number => {
-      const dm = (b.date || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (!dm) return Number.MAX_SAFE_INTEGER;
-      const tm = (b.time || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-      let h = tm ? Number(tm[1]) : 12;
-      const m = tm ? Number(tm[2]) : 0;
-      const mer = tm?.[3]?.toUpperCase();
-      if (mer === 'PM' && h < 12) h += 12;
-      if (mer === 'AM' && h === 12) h = 0;
-      return Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), h - 1, m);
-    };
+    const toScheduleEpoch = (b: Booking): number =>
+      parseLagosBookingTimestampMs(b.date, b.time) ?? Number.MAX_SAFE_INTEGER;
     return bookings
-      .filter((b) => b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED)
+      .filter(
+        (b) =>
+          (b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED) &&
+          !isUnpaidBookingExpired(b)
+      )
       .sort((a, b) => toScheduleEpoch(a) - toScheduleEpoch(b));
   }, [bookings]);
 
   const historyBookings = useMemo(
     () =>
       bookings.filter(
-        (b) => b.status === BookingStatus.COMPLETED || b.status === BookingStatus.CANCELLED
+        (b) =>
+          b.status === BookingStatus.COMPLETED ||
+          b.status === BookingStatus.CANCELLED ||
+          isUnpaidBookingExpired(b)
       ),
     [bookings]
   );
@@ -941,14 +954,14 @@ const CustomerDashboard: React.FC = () => {
     return resolveAreaCoordinates(currentUser?.address || savedPinLabel || undefined);
   }, [livePinCoords, currentUser?.address, savedPinLabel]);
 
-  // Real proximity-sorted Verified Beauty Agents (never unverified, never arbitrary slice)
+  // Real proximity-sorted Verified Beauty Agents (strictly VERIFIED only — never list unverified accounts under "Verified")
   const nearbyVerifiedAgents = useMemo(() => {
     const verified = allAgents.filter(
       (a) => a.verificationStatus === VerificationStatus.VERIFIED
     );
-    const pool = verified.length > 0 ? verified : allAgents;
+    if (verified.length === 0) return [];
 
-    return pool
+    return verified
       .map((agent) => {
         const distanceKm = customerCoords
           ? getDistanceKmToLocation(customerCoords, agent.location)
@@ -980,7 +993,13 @@ const CustomerDashboard: React.FC = () => {
     const q = historyQuery.trim().toLowerCase();
     return historyBookings.filter((item) => {
       if (historyFilter === 'completed' && item.status !== BookingStatus.COMPLETED) return false;
-      if (historyFilter === 'cancelled' && item.status !== BookingStatus.CANCELLED) return false;
+      if (
+        historyFilter === 'cancelled' &&
+        item.status !== BookingStatus.CANCELLED &&
+        !isUnpaidBookingExpired(item)
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.serviceName.toLowerCase().includes(q) ||
@@ -1598,26 +1617,6 @@ const CustomerDashboard: React.FC = () => {
               })}
             </nav>
 
-            {/* Offline / Error Banner with Retry */}
-            {loadError && (
-              <div
-                role="alert"
-                className="mb-6 py-3.5 px-4 rounded-xl bg-rose-500/10 text-rose-700 dark:text-rose-300 flex items-center justify-between gap-4 text-xs sm:text-sm"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{loadError}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void fetchDashboardData(true)}
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Try Again
-                </button>
-              </div>
-            )}
-
             {/* 4. MORPHING WORKSPACE CONTENT PANELS */}
             <AnimatePresence mode="wait" initial={false} custom={sectionDirection}>
               <motion.div
@@ -1695,8 +1694,8 @@ const CustomerDashboard: React.FC = () => {
                                 className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-amber-400 via-brand-interactive to-brand-accent"
                               />
 
-                              {/* Top Row: Status + Countdown + Price */}
-                              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#EFE9F7] dark:border-white/[0.08]">
+                              {/* Top Status Line */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <StatusLine status={spotlightBooking.status} prefix="Next visit" />
                                   <PaymentStatusTag
@@ -1704,9 +1703,39 @@ const CustomerDashboard: React.FC = () => {
                                     bookingStatus={spotlightBooking.status}
                                   />
                                 </div>
-                                <div className="text-right">
-                                  <span className="text-lg sm:text-xl font-bold tabular-nums text-brand-primary dark:text-white">
-                                    ₦{(spotlightBooking.price || 0).toLocaleString()}
+                              </div>
+
+                              {/* High-Prominence Schedule (Date & Time) + Price Header — Equal Typographic Weight */}
+                              <div className="pb-4 border-b border-[#EFE9F7] dark:border-white/[0.08] flex items-start justify-between gap-4">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-base sm:text-xl font-extrabold tracking-tight text-[#191521] dark:text-white tabular-nums leading-snug">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <Calendar className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-brand-interactive shrink-0" />
+                                      <span>{formatHumanDate(spotlightBooking.date)}</span>
+                                    </span>
+                                    <span aria-hidden="true" className="text-brand-interactive/45">·</span>
+                                    <span className="inline-flex items-center gap-1.5 text-brand-primary dark:text-brand-accent">
+                                      <Clock className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-brand-interactive shrink-0" />
+                                      <span>{formatHumanTime(spotlightBooking.time) || 'Time pending'}</span>
+                                    </span>
+                                  </div>
+                                  {isPaidBookingOverdue(spotlightBooking) ? (
+                                    <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                      Scheduled time passed · Message your beauty agent in chat
+                                    </p>
+                                  ) : spotlightCountdown ? (
+                                    <p className="text-xs font-semibold text-brand-interactive dark:text-brand-accent">
+                                      {spotlightCountdown}
+                                    </p>
+                                  ) : null}
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <span className="text-lg sm:text-xl font-extrabold tabular-nums text-brand-primary dark:text-white block leading-snug">
+                                    ₦{Math.round(spotlightBooking.price || 0).toLocaleString()}
+                                  </span>
+                                  <span className="text-[11px] font-medium text-[#6E677D] dark:text-[#9690A6] block">
+                                    {spotlightBooking.paymentStatus === 'paid' ? 'Paid & protected' : 'Total due'}
                                   </span>
                                 </div>
                               </div>
@@ -1751,7 +1780,7 @@ const CustomerDashboard: React.FC = () => {
                                 <div className="flex-1 min-w-0 space-y-2">
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
-                                      <h2 className="text-lg sm:text-xl font-bold text-[#191521] dark:text-white group-hover/spotlight:text-brand-interactive transition-colors leading-snug truncate">
+                                      <h2 className="text-base sm:text-lg font-bold text-[#191521] dark:text-white group-hover/spotlight:text-brand-interactive transition-colors leading-snug truncate">
                                         {spotlightBooking.serviceName}
                                       </h2>
                                       <p className="text-xs sm:text-sm text-[#5E586B] dark:text-[#A09BAE] mt-0.5">
@@ -1759,35 +1788,19 @@ const CustomerDashboard: React.FC = () => {
                                         <span className="font-semibold text-[#191521] dark:text-white">
                                           {spotlightBooking.agentName}
                                         </span>
-                                        {spotlightCountdown && (
-                                          <span className="text-brand-interactive dark:text-brand-accent font-semibold">
-                                            {' '}
-                                            · {spotlightCountdown}
-                                          </span>
-                                        )}
                                       </p>
                                     </div>
                                     <ChevronRight className="w-5 h-5 text-[#9A93AA] group-hover/spotlight:text-brand-interactive group-hover/spotlight:translate-x-0.5 transition-all shrink-0 mt-1" />
                                   </div>
 
-                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-[#463F54] dark:text-[#C0BBD0]">
-                                    <span className="inline-flex items-center gap-1.5">
-                                      <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                                      <span>{formatHumanDate(spotlightBooking.date)}</span>
-                                    </span>
-                                    <span className="inline-flex items-center gap-1.5">
-                                      <Clock className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                                      <span>{formatHumanTime(spotlightBooking.time) || 'Time pending'}</span>
-                                    </span>
-                                    {spotlightBooking.address && (
-                                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                                        <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
-                                        <span className="truncate max-w-[210px] sm:max-w-xs">
-                                          {spotlightBooking.address}
-                                        </span>
+                                  {spotlightBooking.address && (
+                                    <div className="flex items-center gap-1.5 text-xs font-medium text-[#463F54] dark:text-[#C0BBD0] min-w-0">
+                                      <MapPin className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                                      <span className="truncate">
+                                        {spotlightBooking.address}
                                       </span>
-                                    )}
-                                  </div>
+                                    </div>
+                                  )}
 
                                   {/* Compact Inline Journey Dots */}
                                   <CompactJourneyStrip booking={spotlightBooking} />
@@ -2045,11 +2058,6 @@ const CustomerDashboard: React.FC = () => {
                               ? `Saved: ${savedPinLabel}. Every future beauty agent can now find you smoothly.`
                               : 'Tap once to detect and save your current location so future beauty agents find you smoothly.'}
                           </p>
-                          {pinNotice && (
-                            <p className="text-xs text-amber-700 dark:text-amber-300 border-l-2 border-amber-400 pl-3 py-0.5 leading-relaxed">
-                              {pinNotice}
-                            </p>
-                          )}
                           <button
                             type="button"
                             disabled={pinningLocation}
@@ -2808,11 +2816,18 @@ const CompactJourneyStrip: React.FC<{ booking: Booking }> = ({ booking }) => {
   );
 };
 
-const StatusLine: React.FC<{ status: BookingStatus; prefix?: string }> = ({
+const StatusLine: React.FC<{ status: BookingStatus; prefix?: string; expired?: boolean }> = ({
   status,
   prefix,
+  expired = false,
 }) => {
-  const meta = getStatusPresentation(status);
+  const meta = expired
+    ? {
+        label: 'Expired',
+        dotClass: 'bg-[#9AA0A6]',
+        textClass: 'text-[#6C757D] dark:text-[#8E8E96]',
+      }
+    : getStatusPresentation(status);
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
       <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dotClass}`} aria-hidden="true" />
@@ -2897,17 +2912,21 @@ const BookingLedgerRow: React.FC<{
   onOpenSafetyShield,
 }) => {
     const prefersReducedMotion = useReducedMotion();
+    const isExpiredUnpaid = isUnpaidBookingExpired(booking);
+    const isOverduePaid = isPaidBookingOverdue(booking);
     const isActive =
-      booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED;
+      (booking.status === BookingStatus.PENDING || booking.status === BookingStatus.CONFIRMED) &&
+      !isExpiredUnpaid;
     const canClaimRefund = booking.paymentStatus === 'refund_pending';
     const cleanNote = parseCustomerVisibleNotes(booking.notes);
+    const rowCountdown = isActive ? formatAppointmentCountdown(booking.date, booking.time) : null;
 
     return (
       <motion.div
         layoutId={prefersReducedMotion ? undefined : `booking-row-${booking.id}`}
-        className="py-5 space-y-3.5"
+        className={`py-5 space-y-3.5 ${isExpiredUnpaid ? 'opacity-80' : ''}`}
       >
-        {/* Top Row: Consistent 4:3 Media + Clear Title, Price & Status */}
+        {/* Top Row: Consistent 4:3 Media + Clear Title, Prominent Date/Time & Price */}
         <button
           type="button"
           onClick={() => {
@@ -2935,27 +2954,60 @@ const BookingLedgerRow: React.FC<{
               <h3 className="text-[15px] sm:text-base font-bold text-[#191521] dark:text-white group-hover:text-brand-interactive transition-colors leading-snug line-clamp-2">
                 {booking.serviceName}
               </h3>
-              {/* Keep price inside Pay Now button when unpaid so it never sits stranded above the button */}
+              {/* Keep price inside Pay Now button when unpaid & active so it never sits stranded above the button */}
               {!(isActive && booking.paymentStatus !== 'paid' && onPayNow) && (
-                <span className="text-[15px] sm:text-base font-bold tabular-nums text-brand-primary dark:text-white shrink-0">
+                <span className="text-[15px] sm:text-base font-extrabold tabular-nums text-brand-primary dark:text-white shrink-0">
                   ₦{Math.round(booking.price || 0).toLocaleString()}
                 </span>
               )}
             </div>
 
+            {/* Prominent Date & Time Row matching Price visual weight */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm sm:text-[15px] font-extrabold tracking-tight text-[#191521] dark:text-white tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                <span>{formatHumanDate(booking.date)}</span>
+              </span>
+              {booking.time && (
+                <>
+                  <span aria-hidden="true" className="text-brand-interactive/45">·</span>
+                  <span className="inline-flex items-center gap-1 text-brand-primary dark:text-brand-accent">
+                    <Clock className="w-3.5 h-3.5 text-brand-interactive shrink-0" />
+                    <span>{formatHumanTime(booking.time)}</span>
+                  </span>
+                </>
+              )}
+              {rowCountdown && (
+                <span className="text-xs font-semibold text-brand-interactive dark:text-brand-accent">
+                  · {rowCountdown}
+                </span>
+              )}
+            </div>
+
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <StatusLine status={booking.status} />
-              <PaymentStatusTag
-                paymentStatus={booking.paymentStatus}
-                bookingStatus={booking.status}
-              />
+              <StatusLine status={booking.status} expired={isExpiredUnpaid} />
+              {!isExpiredUnpaid && (
+                <PaymentStatusTag
+                  paymentStatus={booking.paymentStatus}
+                  bookingStatus={booking.status}
+                />
+              )}
+              {isExpiredUnpaid && (
+                <span className="text-xs font-medium text-[#6E677D] dark:text-[#9690A6]">
+                  · Unpaid
+                </span>
+              )}
             </div>
 
             <p className="text-xs sm:text-[13px] text-[#5E586B] dark:text-[#A09BAE] leading-snug">
               with <span className="font-semibold text-[#191521] dark:text-white">{booking.agentName}</span>
-              {' · '}
-              <span>{formatHumanDateTime(booking.date, booking.time)}</span>
             </p>
+
+            {isOverduePaid && (
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Scheduled time passed · Message your beauty agent in chat
+              </p>
+            )}
 
             {booking.arrivedAt && booking.status === BookingStatus.CONFIRMED && (
               <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">

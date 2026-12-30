@@ -231,6 +231,97 @@ export function formatExactPostTooltip(isoStr?: string): string {
   });
 }
 
+/**
+ * Parses a booking date (YYYY-MM-DD) + time (H:MM, HH:MM:SS, or 12-hour AM/PM)
+ * in Africa/Lagos (WAT, fixed UTC+1 year-round) and returns UTC epoch milliseconds.
+ */
+export function parseLagosBookingTimestampMs(dateStr?: string, timeStr?: string): number | null {
+  if (!dateStr) return null;
+  const dateMatch = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!dateMatch) return null;
+
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+
+  let hour = 23;
+  let minute = 59;
+  if (timeStr && timeStr.trim()) {
+    const timeMatch = timeStr.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+    if (timeMatch) {
+      hour = Number(timeMatch[1]);
+      minute = Number(timeMatch[2]);
+      const meridiem = timeMatch[3]?.toUpperCase();
+      if (meridiem === 'PM' && hour < 12) hour += 12;
+      if (meridiem === 'AM' && hour === 12) hour = 0;
+    }
+  }
+
+  const utcMs = Date.UTC(year, month - 1, day, hour - 1, minute, 0, 0);
+  return Number.isNaN(utcMs) ? null : utcMs;
+}
+
+/** True when a scheduled Lagos appointment timestamp + grace window has already passed. */
+export function isBookingSchedulePast(
+  dateStr?: string,
+  timeStr?: string,
+  graceMinutes = 30
+): boolean {
+  const scheduledMs = parseLagosBookingTimestampMs(dateStr, timeStr);
+  if (scheduledMs === null) return false;
+  return Date.now() > scheduledMs + graceMinutes * 60_000;
+}
+
+/** True when an unpaid booking is still marked pending/confirmed even though its appointment time has passed. */
+export function isUnpaidBookingExpired(booking: {
+  status?: string;
+  paymentStatus?: string;
+  date?: string;
+  time?: string;
+}): boolean {
+  const st = String(booking.status || '').toUpperCase();
+  if (st !== 'PENDING' && st !== 'CONFIRMED') return false;
+  if (booking.paymentStatus === 'paid') return false;
+  return isBookingSchedulePast(booking.date, booking.time, 30);
+}
+
+/** True when a paid active booking's appointment time passed by over 1 hour with no arrival check-in. */
+export function isPaidBookingOverdue(booking: {
+  status?: string;
+  paymentStatus?: string;
+  date?: string;
+  time?: string;
+  arrivedAt?: string;
+}): boolean {
+  const st = String(booking.status || '').toUpperCase();
+  if (st !== 'PENDING' && st !== 'CONFIRMED') return false;
+  if (booking.paymentStatus !== 'paid' || booking.arrivedAt) return false;
+  return isBookingSchedulePast(booking.date, booking.time, 60);
+}
+
+/** Human relative countdown for a future Lagos-time appointment (handles HH:MM:SS cleanly). */
+export function formatAppointmentCountdown(dateStr?: string, timeStr?: string): string | null {
+  const targetMs = parseLagosBookingTimestampMs(dateStr, timeStr);
+  if (targetMs === null) return null;
+
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= -60 * 60 * 1000) return null;
+  if (diffMs <= 0) return 'Starting now';
+
+  const totalMins = Math.round(diffMs / 60_000);
+  if (totalMins < 60) return `Starts in ${totalMins}m`;
+
+  const totalHours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  if (totalHours < 24) {
+    return remMins > 0 ? `Starts in ${totalHours}h ${remMins}m` : `Starts in ${totalHours}h`;
+  }
+
+  const days = Math.floor(totalHours / 24);
+  if (days === 1) return 'Tomorrow';
+  return `In ${days} days`;
+}
+
 /** Strips internal metadata & phone numbers from booking notes so phone numbers never leak in UI. */
 export function sanitizeBookingNotesForDisplay(segments: string[]): string {
   return segments

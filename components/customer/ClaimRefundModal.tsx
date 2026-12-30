@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ShieldCheck, Building, CreditCard, User, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { X, ShieldCheck, Building, CreditCard, User, CheckCircle2 } from 'lucide-react';
 import { Booking } from '../../types';
 import {
   SUPPORTED_NIGERIAN_BANKS,
   claimBookingRefund,
 } from '../../services/paymentService';
 import { humanizeError } from '../../services/errorFormatter';
+import { useSnackbar } from '../Snackbar';
 
 interface ClaimRefundModalProps {
   booking: Booking | null;
@@ -21,6 +22,7 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
   onClose,
   onRefundCompleted,
 }) => {
+  const { showSnackbar } = useSnackbar();
   const [mode, setMode] = useState<'instant_bank_transfer' | 'original_channel'>(
     'instant_bank_transfer'
   );
@@ -28,14 +30,12 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
   const [accountNumber, setAccountNumber] = useState<string>('');
   const [accountName, setAccountName] = useState<string>(defaultAccountName);
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [error, setError] = useState<string>('');
 
   useEffect(() => {
     setMode('instant_bank_transfer');
     setBankName(SUPPORTED_NIGERIAN_BANKS[0]);
     setAccountNumber('');
     setAccountName(defaultAccountName);
-    setError('');
   }, [booking?.id, defaultAccountName]);
 
   useEffect(() => {
@@ -56,15 +56,14 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
 
     if (mode === 'instant_bank_transfer') {
       if (accountNumber.trim().length !== 10) {
-        setError('Please enter your exact 10-digit bank account number.');
+        showSnackbar('Please enter your exact 10-digit bank account number.', 'error');
         return;
       }
       if (accountName.trim().length < 3) {
-        setError('Enter the full name on your bank account.');
+        showSnackbar('Enter the full name on your bank account.', 'error');
         return;
       }
     }
@@ -83,8 +82,9 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
       onRefundCompleted(booking.id, res.refundReference || 'REFUNDED');
       onClose();
     } else {
-      setError(
-        humanizeError(res.error, 'We could not complete your refund right now. Please try again.')
+      showSnackbar(
+        humanizeError(res.error, 'We could not complete your refund right now. Please try again.'),
+        'error'
       );
     }
   };
@@ -134,7 +134,6 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('instant_bank_transfer');
-                  setError('');
                 }}
                 className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${mode === 'instant_bank_transfer'
                   ? 'border-brand-interactive bg-brand-interactive/[0.07] dark:bg-brand-interactive/15'
@@ -158,7 +157,6 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('original_channel');
-                  setError('');
                 }}
                 className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${mode === 'original_channel'
                   ? 'border-brand-interactive bg-brand-interactive/[0.07] dark:bg-brand-interactive/15'
@@ -240,13 +238,6 @@ const ClaimRefundModal: React.FC<ClaimRefundModalProps> = ({
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#F6F3FB] dark:bg-[#201D29] border border-[#E5DDF2] dark:border-white/10 text-sm font-semibold text-[#191521] dark:text-white outline-none focus:border-brand-interactive"
                   />
                 </div>
-              </div>
-            )}
-
-            {error && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
               </div>
             )}
 

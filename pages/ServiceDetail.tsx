@@ -99,7 +99,6 @@ const ServiceDetail: React.FC = () => {
     setIsLightboxOpen(false);
     setIsDescExpanded(false);
     setShowReviewForm(false);
-    setReviewError(null);
     if (!routeState?.sourceMediaRect) {
       window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
     }
@@ -170,7 +169,6 @@ const ServiceDetail: React.FC = () => {
   const [newRating, setNewRating] = useState(5);
   const [newComment, setNewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
 
   useEffect(() => {
@@ -620,11 +618,10 @@ const ServiceDetail: React.FC = () => {
     e.preventDefault();
     if (!service || !newComment.trim()) return;
     if (!user) {
-      setReviewError('Please log in to submit a verified review.');
+      showSnackbar('Please sign in to share a review.', 'error');
       return;
     }
     setSubmittingReview(true);
-    setReviewError(null);
 
     const success = await createReview({
       customerId: user.id,
@@ -650,8 +647,9 @@ const ServiceDetail: React.FC = () => {
       ]);
       setNewComment('');
       setShowReviewForm(false);
+      showSnackbar('Thank you! Your review has been posted.', 'success');
     } else {
-      setReviewError('Failed to post review. Please try again.');
+      showSnackbar('We could not post your review right now. Please try again.', 'error');
     }
     setSubmittingReview(false);
   };
@@ -1119,13 +1117,6 @@ const ServiceDetail: React.FC = () => {
                     <span>{showReviewForm ? 'Cancel Review' : 'Write a review'}</span>
                   </button>
                 </div>
-
-                {reviewError && (
-                  <div className="mb-4 p-3 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 text-red-500 rounded-xl text-xs flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4" />
-                    <span>{reviewError}</span>
-                  </div>
-                )}
 
                 {/* Review Form - Exact Glassmorphic Spec */}
                 <AnimatePresence>

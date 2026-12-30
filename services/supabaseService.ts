@@ -224,9 +224,7 @@ export async function getServices(forceRefresh = false): Promise<{ data: Service
       if (isCacheFresh(CACHE_KEY)) {
         return { data: cached };
       }
-      void withInFlight(CACHE_KEY, async () => {
-        await executeFetchServices(CACHE_KEY);
-      });
+      void withInFlight(CACHE_KEY, () => executeFetchServices(CACHE_KEY));
       return { data: cached };
     }
   }
@@ -355,9 +353,7 @@ export async function getServiceById(id: string, forceRefresh = false): Promise<
         return { data: cached };
       }
       // SWR: Return instant cached service for 0ms load, revalidate silently in background!
-      void withInFlight(CACHE_KEY, async () => {
-        await executeFetchServiceById(id, CACHE_KEY);
-      });
+      void withInFlight(CACHE_KEY, () => executeFetchServiceById(id, CACHE_KEY));
       return { data: cached };
     }
   }
@@ -486,9 +482,7 @@ export async function getAgents(forceRefresh = false): Promise<{ data: Agent[]; 
         return { data: cached };
       }
       // SWR: Return instant cached agents for 0ms page load, revalidate silently in background!
-      void withInFlight(CACHE_KEY, async () => {
-        await executeFetchAgents(CACHE_KEY);
-      });
+      void withInFlight(CACHE_KEY, () => executeFetchAgents(CACHE_KEY));
       return { data: cached };
     }
   }
@@ -600,9 +594,7 @@ export async function getAgentById(id: string, forceRefresh = false): Promise<{ 
         return { data: cached };
       }
       // SWR: Return instant cached copy for 0ms load, revalidate silently in background!
-      void withInFlight(CACHE_KEY, async () => {
-        await executeFetchAgentById(id, CACHE_KEY);
-      });
+      void withInFlight(CACHE_KEY, () => executeFetchAgentById(id, CACHE_KEY));
       return { data: cached };
     }
   }
@@ -716,9 +708,7 @@ export async function getServicesByAgentId(agentId: string, forceRefresh = false
         return { data: cached };
       }
       // SWR: Return instant cached services for 0ms load, revalidate silently in background!
-      void withInFlight(CACHE_KEY, async () => {
-        await executeFetchServicesByAgentId(agentId, CACHE_KEY);
-      });
+      void withInFlight(CACHE_KEY, () => executeFetchServicesByAgentId(agentId, CACHE_KEY));
       return { data: cached };
     }
   }

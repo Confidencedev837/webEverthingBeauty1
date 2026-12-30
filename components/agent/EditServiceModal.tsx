@@ -4,7 +4,6 @@ import {
   X,
   Clock,
   CheckCircle,
-  AlertCircle,
   Trash2,
   Upload,
   Play,
@@ -20,6 +19,7 @@ import {
   isVideoUrl,
 } from '../../services/supabaseService';
 import { prepareMediaForUpload } from '../../services/mediaCompressor';
+import { humanizeError } from '../../services/errorFormatter';
 import { CANONICAL_SERVICE_CATEGORIES } from '../../constants';
 import { useAuth } from '../../context/AuthContext';
 import { useSnackbar } from '../Snackbar';
@@ -81,7 +81,6 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (service && isOpen) {
@@ -94,7 +93,6 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
       setRemovedOriginalUrls([]);
       setUploadedSessionUrls([]);
       setShowDeleteConfirm(false);
-      setError(null);
     }
   }, [service, isOpen]);
 
@@ -122,7 +120,6 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
 
     setUploadingMedia(true);
     setUploadStatusLabel('Uploading...');
-    setError(null);
     const chosen = Array.from(files).slice(0, remainingSlots);
     const addedUrls: string[] = [];
 
@@ -144,11 +141,10 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
         if (res.url) {
           addedUrls.push(res.url);
         } else if (res.error) {
-          showSnackbar(res.error || 'One file could not be uploaded. Please try again.', 'error');
+          showSnackbar(humanizeError(res.error, 'One file could not be uploaded. Please try again.'), 'error');
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'One file could not be uploaded.';
-        showSnackbar(msg, 'error');
+        showSnackbar(humanizeError(err, 'One file could not be uploaded. Please try again.'), 'error');
       }
     }
 
@@ -194,23 +190,22 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      setError('Please enter a service name.');
+      showSnackbar('Please enter a service name.', 'error');
       return;
     }
 
     const priceNum = parseFloat(price);
     if (!price || Number.isNaN(priceNum) || priceNum <= 0) {
-      setError('Please enter a valid price in Naira.');
+      showSnackbar('Please enter a valid price in Naira.', 'error');
       return;
     }
 
     if (mediaUrls.length === 0) {
-      setError('Keep at least one real photo or video of your work.');
+      showSnackbar('Keep at least one real photo or video of your work.', 'error');
       return;
     }
 
     setSaving(true);
-    setError(null);
 
     const res = await updateService(service.id, {
       name: name.trim(),
@@ -233,13 +228,15 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
       onUpdated();
       onClose();
     } else {
-      setError('Could not save your changes right now. Please try again.');
+      showSnackbar(
+        humanizeError(res.error, 'Could not save your changes right now. Please try again.'),
+        'error'
+      );
     }
   };
 
   const handleDelete = async () => {
     setDeleting(true);
-    setError(null);
 
     // Also remove any unsaved uploads from this session
     const unsavedToPurge = [...uploadedSessionUrls];
@@ -255,7 +252,10 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
       onUpdated();
       onClose();
     } else {
-      setError('We could not delete this service right now. Please try again.');
+      showSnackbar(
+        humanizeError(res.error, 'We could not delete this service right now. Please try again.'),
+        'error'
+      );
     }
   };
 
@@ -299,13 +299,6 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
               <X className="w-5 h-5" />
             </button>
           </div>
-
-          {error && (
-            <div className="mb-5 p-3.5 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Photos & Videos Editor */}

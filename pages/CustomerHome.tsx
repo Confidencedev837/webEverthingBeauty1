@@ -33,7 +33,13 @@ import {
 } from '../services/navigationState';
 import { searchServicesIntelligently, searchAgentsIntelligently } from '../services/intelligentSearch';
 import { CanonicalServiceCategory, canonicalizeCategory } from '../constants';
-import { formatHumanDateTime } from '../services/dateFormatter';
+import {
+  formatHumanDateTime,
+  isUnpaidBookingExpired,
+  parseLagosBookingTimestampMs,
+} from '../services/dateFormatter';
+import { humanizeError } from '../services/errorFormatter';
+import { useSnackbar } from '../components/Snackbar';
 import {
   getDistanceKmToLocation,
   formatDistanceAndEta,
@@ -48,6 +54,7 @@ import HeroPsychologyTypewriter from '../components/HeroPsychologyTypewriter';
 
 const CustomerHome: React.FC = () => {
   const { user, currentUser, role } = useAuth();
+  const { showSnackbar, dismissSnackbar } = useSnackbar();
   const prefersReducedMotion = useReducedMotion() ?? false;
   const navigate = useNavigate();
 
@@ -92,24 +99,30 @@ const CustomerHome: React.FC = () => {
           user ? getCustomerReviewedServiceIds(user.id) : Promise.resolve([] as string[]),
         ]);
 
-      if (servicesRes.data) setServices(servicesRes.data);
-      if (agentsRes.data) setAgents(agentsRes.data);
-      if (bookingsRes.data) setUserBookings(bookingsRes.data);
+      if (servicesRes?.data) setServices(servicesRes.data);
+      if (agentsRes?.data) setAgents(agentsRes.data);
+      if (bookingsRes?.data) setUserBookings(bookingsRes.data);
       setSavedServices(favsList || []);
       setFollowingIds(followList || []);
       setReviewedServiceIds(reviewedList || []);
       setRecentIds(getRecentlyViewedServiceIds(undefined, 10));
 
-      if (servicesRes.error && (!servicesRes.data || servicesRes.data.length === 0)) {
-        setLoadError(servicesRes.error);
+      if (servicesRes?.error && (!servicesRes?.data || servicesRes.data.length === 0)) {
+        const msg = humanizeError(servicesRes.error, 'Could not refresh your feed right now.');
+        setLoadError(msg);
+        showSnackbar(msg, 'error', { key: 'customer-home-load' });
+      } else {
+        dismissSnackbar('customer-home-load');
       }
     } catch (err) {
       console.error('CustomerHome load error:', err);
-      setLoadError('Could not refresh your feed right now.');
+      const msg = humanizeError(err, 'Could not refresh your feed right now.');
+      setLoadError(msg);
+      showSnackbar(msg, 'error', { key: 'customer-home-load' });
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, showSnackbar, dismissSnackbar]);
 
   useEffect(() => {
     void loadData();
@@ -152,17 +165,19 @@ const CustomerHome: React.FC = () => {
     [currentUser?.address]
   );
 
-  // Live personal pulse derivations
+  // Live personal pulse derivations (strictly exclude expired past-date unpaid bookings)
   const upcomingBooking = useMemo(() => {
     const active = userBookings.filter(
-      (b) => b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED
+      (b) =>
+        (b.status === BookingStatus.PENDING || b.status === BookingStatus.CONFIRMED) &&
+        !isUnpaidBookingExpired(b)
     );
     return active.sort((a, b) => {
       const aConfirmed = a.status === BookingStatus.CONFIRMED ? 0 : 1;
       const bConfirmed = b.status === BookingStatus.CONFIRMED ? 0 : 1;
       if (aConfirmed !== bConfirmed) return aConfirmed - bConfirmed;
-      const ta = new Date(`${a.date || ''} ${a.time || ''}`).getTime() || Number.MAX_SAFE_INTEGER;
-      const tb = new Date(`${b.date || ''} ${b.time || ''}`).getTime() || Number.MAX_SAFE_INTEGER;
+      const ta = parseLagosBookingTimestampMs(a.date, a.time) ?? Number.MAX_SAFE_INTEGER;
+      const tb = parseLagosBookingTimestampMs(b.date, b.time) ?? Number.MAX_SAFE_INTEGER;
       return ta - tb;
     })[0] || null;
   }, [userBookings]);

@@ -23,6 +23,7 @@ import {
   invalidateCache,
 } from '../../services/supabaseService';
 import { prepareMediaForUpload } from '../../services/mediaCompressor';
+import { humanizeError } from '../../services/errorFormatter';
 import { CanonicalServiceCategory } from '../../constants';
 import { SERVICE_CATEGORY_VISUALS, ServiceCategoryVisual } from '../ServiceCategoryShelf';
 import { useSnackbar } from '../Snackbar';
@@ -577,14 +578,16 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
           if (res.url) {
             addedUrls.push(res.url);
           } else {
-            showSnackbar(res.error || 'Could not upload that file. Please try again.', 'error');
+            showSnackbar(
+              humanizeError(res.error, 'Could not upload that file. Please try again.'),
+              'error'
+            );
           }
         } catch (fileErr: unknown) {
-          const message =
-            fileErr instanceof Error
-              ? fileErr.message
-              : `Could not upload ${rawFile.name}. Please try another file.`;
-          showSnackbar(message, 'error');
+          showSnackbar(
+            humanizeError(fileErr, `Could not upload ${rawFile.name}. Please try another file.`),
+            'error'
+          );
         }
       }
 

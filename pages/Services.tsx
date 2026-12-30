@@ -9,6 +9,7 @@ import { searchServicesIntelligently, AiNormalizedQuery } from '../services/inte
 import { shouldTriggerAiNormalization, normalizeSearchQueryWithAi } from '../services/aiSearchService';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
+import { humanizeError } from '../services/errorFormatter';
 import ServiceCard from '../components/ServiceCard';
 import IntelligentSearchBar from '../components/IntelligentSearchBar';
 import ServiceCategoryShelf from '../components/ServiceCategoryShelf';
@@ -126,9 +127,7 @@ const Services: React.FC = () => {
         );
       } else {
         showSnackbar(
-          err instanceof Error
-            ? err.message
-            : 'We could not pinpoint your area right now.',
+          humanizeError(err, 'We could not pinpoint your area right now.'),
           'error'
         );
       }

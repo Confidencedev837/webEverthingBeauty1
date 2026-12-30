@@ -67,8 +67,13 @@ export const SnackbarProvider: React.FC<SnackbarProviderProps> = ({ children }) 
     }, [clearTimer]);
 
     const showSnackbar = useCallback((rawMessage: string, type: SnackbarType, options?: SnackbarOptions) => {
-        // Automatically humanize error messages so raw database/API jargon never leaks to users
-        const message = type === 'error' ? humanizeError(rawMessage) : rawMessage;
+        // Automatically humanize error messages (and scrub accidental technical strings on any severity)
+        const message =
+            type === 'error'
+                ? humanizeError(rawMessage)
+                : /(cannot read propert|typeerror|referenceerror|syntaxerror|pgrst\d*|postgrest|supabase|stack trace)/i.test(rawMessage || '')
+                    ? humanizeError(rawMessage)
+                    : rawMessage;
         // Counter-based ids so two snackbars fired in the same millisecond never collide
         counterRef.current += 1;
         const id = `snackbar-${Date.now()}-${counterRef.current}`;

@@ -8,6 +8,7 @@ import { getAgents, getServices, getCached } from '../services/supabaseService';
 import { searchAgentsIntelligently } from '../services/intelligentSearch';
 import { useAuth } from '../context/AuthContext';
 import { useSnackbar } from '../components/Snackbar';
+import { humanizeError } from '../services/errorFormatter';
 import LoadingState from '../components/LoadingState';
 import NearMeLocationNote from '../components/NearMeLocationNote';
 import IntelligentSearchBar from '../components/IntelligentSearchBar';
@@ -86,9 +87,7 @@ const Agents: React.FC = () => {
         );
       } else {
         showSnackbar(
-          err instanceof Error
-            ? err.message
-            : 'We could not pinpoint your area right now.',
+          humanizeError(err, 'We could not pinpoint your area right now.'),
           'error'
         );
       }

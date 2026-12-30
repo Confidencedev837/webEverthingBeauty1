@@ -28,6 +28,7 @@ import {
   formatHumanDateTime,
   formatChatDayDivider,
 } from '../services/dateFormatter';
+import { useSnackbar } from './Snackbar';
 
 interface BookingChatDrawerProps {
   /** Backwards-compatible prop when opened directly from a Booking card */
@@ -113,6 +114,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
   readOnly = false,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const { showSnackbar, dismissSnackbar } = useSnackbar();
 
   const resolvedContext = useMemo(() => {
     if (target) {
@@ -186,7 +188,6 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const [sendingIds, setSendingIds] = useState<Record<string, boolean>>({});
-  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = useCallback((instant = false) => {
@@ -223,7 +224,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     async (isBackground = false) => {
       if (!resolvedContext) return;
       if (!isBackground) setLoading(true);
-      if (!isBackground) setError(null);
+      if (!isBackground) dismissSnackbar('booking-chat-error');
 
       try {
         const res = await getUnifiedChatMessages({
@@ -255,15 +256,17 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
         }
       } catch (err: unknown) {
         if (!isBackground) {
-          setError(
-            humanizeError(err, 'We could not load your messages right now. Please tap refresh.')
+          showSnackbar(
+            humanizeError(err, 'We could not load your messages right now. Please tap refresh.'),
+            'error',
+            { key: 'booking-chat-error' }
           );
         }
       } finally {
         if (!isBackground) setLoading(false);
       }
     },
-    [resolvedContext, threadId, readOnly, currentUserId, syncOutbox]
+    [resolvedContext, threadId, readOnly, currentUserId, syncOutbox, showSnackbar, dismissSnackbar]
   );
 
   useEffect(() => {
@@ -282,7 +285,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
       setServerMessages([]);
       setOutbox([]);
       setInputText('');
-      setError(null);
+      dismissSnackbar('booking-chat-error');
     }
   }, [isOpen, outboxKey]);
 
@@ -370,7 +373,7 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
   const dispatchMessageItem = async (item: QueuedOutboxItem) => {
     if (!resolvedContext) return;
     setSendingIds((prev) => ({ ...prev, [item.clientMessageId]: true }));
-    setError(null);
+    dismissSnackbar('booking-chat-error');
 
     const res = await sendUnifiedChatMessage({
       threadId,
@@ -420,11 +423,13 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
           q.clientMessageId === item.clientMessageId ? { ...q, failed: true } : q
         )
       );
-      setError(
+      showSnackbar(
         humanizeError(
           res.error,
           'Your message could not be sent right now. Tap retry on your message.'
-        )
+        ),
+        'error',
+        { key: 'booking-chat-error' }
       );
     }
   };
@@ -434,7 +439,9 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
     if (!resolvedContext || !clean || readOnly) return;
 
     if (!resolvedContext.customerId || !resolvedContext.agentId) {
-      setError('Chat details are still loading. Please refresh and try again.');
+      showSnackbar('Chat details are still loading. Please refresh and try again.', 'error', {
+        key: 'booking-chat-error',
+      });
       return;
     }
 
@@ -779,13 +786,6 @@ const BookingChatDrawer: React.FC<BookingChatDrawerProps> = ({
           {showOffPlatformHint && !isAdminAudit && (
             <div className="mx-3 mb-2 px-3.5 py-2 rounded-2xl bg-amber-500/15 text-amber-900 dark:text-amber-200 text-[11px] leading-snug shrink-0">
               Keep payments inside Everything Beauty so your booking stays protected.
-            </div>
-          )}
-
-          {error && (
-            <div className="mx-3 mb-2 p-2.5 bg-rose-500/15 text-rose-700 dark:text-rose-200 rounded-2xl text-xs flex items-center gap-2 shrink-0">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
             </div>
           )}
 

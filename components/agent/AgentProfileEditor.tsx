@@ -31,6 +31,7 @@ import ConfirmActionModal from '../ConfirmActionModal';
 import AuthenticWorkNotice from './AuthenticWorkNotice';
 import { updateAgentProfile, isVideoUrl, uploadMedia, deleteMediaFromStorage } from '../../services/supabaseService';
 import { prepareMediaForUpload } from '../../services/mediaCompressor';
+import { humanizeError } from '../../services/errorFormatter';
 import { isValidNigerianPhone11 } from '../../services/safetyService';
 
 export function getInitialsSvg(name: string) {
@@ -211,8 +212,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
         showSnackbar('Uploaded and saved to your profile.', 'success');
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not upload that file.';
-      showSnackbar(msg, 'error');
+      showSnackbar(humanizeError(err, 'Could not upload that file. Please try again.'), 'error');
     } finally {
       setUploadingTarget(null);
       setUploadStatusText('');
