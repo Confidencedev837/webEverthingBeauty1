@@ -157,6 +157,9 @@ interface SlideVideoPlayerProps {
   isActive: boolean;
   isNearActive: boolean;
   isInView: boolean;
+  isNearViewport: boolean;
+  isPriorityLcp: boolean;
+  prefersReducedMotion: boolean;
   videoControls: 'none' | 'full';
   muted: boolean;
   onToggleMute: () => void;
@@ -168,6 +171,9 @@ const SlideVideoPlayer: React.FC<SlideVideoPlayerProps> = ({
   isActive,
   isNearActive,
   isInView,
+  isNearViewport,
+  isPriorityLcp,
+  prefersReducedMotion,
   videoControls,
   muted,
   onToggleMute,
@@ -186,11 +192,12 @@ const SlideVideoPlayer: React.FC<SlideVideoPlayerProps> = ({
   const [controlsVisible, setControlsVisible] = useState(true);
 
   const effectiveMuted = videoControls === 'none' ? true : muted;
+  const shouldAttachSource = isPriorityLcp || (isNearViewport && (isActive || isNearActive));
+  const shouldAutoPlay = !prefersReducedMotion && isActive && isInView && shouldAttachSource;
 
   const attemptAutoPlay = useCallback(() => {
     const video = videoRef.current;
-    if (!video || errored || userPaused) return;
-    if (!isActive || !isInView) return;
+    if (!video || errored || userPaused || !shouldAutoPlay) return;
     video.muted = effectiveMuted;
     const playPromise = video.play();
     if (playPromise && typeof playPromise.then === 'function') {
@@ -208,7 +215,7 @@ const SlideVideoPlayer: React.FC<SlideVideoPlayerProps> = ({
           }
         });
     }
-  }, [errored, userPaused, isActive, isInView, effectiveMuted]);
+  }, [errored, userPaused, shouldAutoPlay, effectiveMuted]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -217,17 +224,17 @@ const SlideVideoPlayer: React.FC<SlideVideoPlayerProps> = ({
   }, [effectiveMuted]);
 
   useEffect(() => {
-    if (!isActive) {
-      setUserPaused(false);
+    if (!isActive || !isInView) {
+      if (!isActive) setUserPaused(false);
       const video = videoRef.current;
-      if (video) {
+      if (video && !video.paused) {
         video.pause();
       }
       setPlaying(false);
-    } else if (isInView) {
+    } else if (shouldAutoPlay) {
       attemptAutoPlay();
     }
-  }, [isActive, isInView, attemptAutoPlay]);
+  }, [isActive, isInView, shouldAutoPlay, attemptAutoPlay]);
 
   const pingControls = useCallback(() => {
     if (videoControls !== 'full') return;
@@ -307,14 +314,17 @@ const SlideVideoPlayer: React.FC<SlideVideoPlayerProps> = ({
       {!errored && (
         <video
           ref={videoRef}
-          src={slide.url}
+          src={shouldAttachSource ? slide.url : undefined}
+          width={720}
+          height={960}
+          {...(!isPriorityLcp ? ({ loading: 'lazy' } as Record<string, string>) : {})}
           poster={
-            slide.thumbnail || fallbackPoster
+            shouldAttachSource && (slide.thumbnail || fallbackPoster)
               ? getOptimizedImageUrl(slide.thumbnail || fallbackPoster || '', { width: 720, quality: 78 })
               : undefined
           }
-          preload={isActive || isNearActive ? 'auto' : 'metadata'}
-          autoPlay={isActive && isInView}
+          preload={isInView && isActive ? 'auto' : shouldAttachSource ? 'metadata' : 'none'}
+          autoPlay={shouldAutoPlay}
           muted={effectiveMuted}
           loop
           playsInline
@@ -469,11 +479,17 @@ const SlideVideoPlayer: React.FC<SlideVideoPlayerProps> = ({
 
 interface SlideImageProps {
   url: string;
-  eager: boolean;
+  isPriorityLcp: boolean;
+  isHiddenSlide: boolean;
   optimizeWidth?: number;
 }
 
-const SlideImage: React.FC<SlideImageProps> = ({ url, eager, optimizeWidth = 760 }) => {
+const SlideImage: React.FC<SlideImageProps> = ({
+  url,
+  isPriorityLcp,
+  isHiddenSlide,
+  optimizeWidth = 760,
+}) => {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
@@ -494,6 +510,14 @@ const SlideImage: React.FC<SlideImageProps> = ({ url, eager, optimizeWidth = 760
     }
   }, [src]);
 
+  // Modern Web Guidance: high priority on above-the-fold LCP image, low on hidden carousel slides, standard lazy below the fold
+  const fetchPriorityAttr = isPriorityLcp && !isHiddenSlide
+    ? 'high'
+    : isHiddenSlide
+      ? 'low'
+      : undefined;
+  const shouldLazyLoad = !(isPriorityLcp && !isHiddenSlide);
+
   return (
     <div className="relative w-full h-full bg-[#F1EEF6] dark:bg-[#0B0C0E] overflow-hidden">
       {!loaded && <InstagramRingSpinner subtle={errored} staticRing={errored} />}
@@ -503,7 +527,8 @@ const SlideImage: React.FC<SlideImageProps> = ({ url, eager, optimizeWidth = 760
           src={src}
           alt=""
           draggable={false}
-          loading={eager ? 'eager' : 'lazy'}
+          loading={shouldLazyLoad ? 'lazy' : undefined}
+          fetchPriority={fetchPriorityAttr}
           decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => {
@@ -531,6 +556,8 @@ export interface InstagramMediaCarouselProps {
   /** Container rounding/classes (e.g. '' inside card, 'rounded-[2rem]' on detail page). */
   frameClassName?: string;
   isInView?: boolean;
+  /** Mark true ONLY for the 1–2 primary above-the-fold LCP cards so their hero media loads first. */
+  isPriorityLcp?: boolean;
   /** 'none' for feed cards (pure autoplay, zero controls); 'full' for full service detail page. */
   videoControls?: 'none' | 'full';
   ariaLabel?: string;
@@ -550,6 +577,7 @@ const InstagramMediaCarousel: React.FC<InstagramMediaCarouselProps> = ({
   aspectClass = 'aspect-[3/4]',
   frameClassName = '',
   isInView = true,
+  isPriorityLcp = false,
   videoControls = 'none',
   ariaLabel = 'Service gallery',
   showCounterBadge = true,
@@ -592,6 +620,33 @@ const InstagramMediaCarousel: React.FC<InstagramMediaCarouselProps> = ({
 
   const [isDragging, setIsDragging] = useState(false);
   const [muted, setMuted] = useState(true);
+  const [isNearViewport, setIsNearViewport] = useState<boolean>(isPriorityLcp);
+
+  useEffect(() => {
+    if (isPriorityLcp) {
+      setIsNearViewport(true);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsNearViewport(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setIsNearViewport(true);
+            obs.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: '220px 0px', threshold: 0.01 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [isPriorityLcp]);
 
   const hasMultiple = slides.length > 1;
   const fallbackPoster = slides.find((s) => s.type === 'image')?.url;
@@ -857,6 +912,9 @@ const InstagramMediaCarousel: React.FC<InstagramMediaCarouselProps> = ({
                     isActive={idx === activeIndex}
                     isNearActive={isNearActive}
                     isInView={isInView}
+                    isNearViewport={isNearViewport}
+                    isPriorityLcp={isPriorityLcp && idx === 0}
+                    prefersReducedMotion={Boolean(prefersReducedMotion)}
                     videoControls={videoControls}
                     muted={muted}
                     onToggleMute={() => setMuted((m) => !m)}
@@ -865,7 +923,8 @@ const InstagramMediaCarousel: React.FC<InstagramMediaCarouselProps> = ({
                 ) : (
                   <SlideImage
                     url={slide.url}
-                    eager={isNearActive}
+                    isPriorityLcp={isPriorityLcp}
+                    isHiddenSlide={idx !== activeIndex}
                     optimizeWidth={optimizeWidth}
                   />
                 )}

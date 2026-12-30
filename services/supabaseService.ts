@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getOptimizedImageUrl } from './imageOptimizer';
 import { consumeClientRateLimit } from './rateLimitService';
+import { uploadPublicMedia, deletePublicMedia } from './mediaStorage';
 import {
   Service,
   Agent,
@@ -1598,89 +1599,22 @@ export async function updateAgentProfile(
   }
 }
 
-// Uploads a file to the public `service_media` storage bucket and returns its public URL.
-// Storing base64 data URLs in the profiles row is what broke banner/avatar loading.
+// Uploads an optimized public photo or video to Cloudflare R2 (when configured)
+// or falls back seamlessly to Supabase `service_media`.
 export async function uploadMedia(
   userId: string,
   file: File,
   folder: 'avatars' | 'banners' | 'gallery'
 ): Promise<{ url?: string; error?: string }> {
-  try {
-    const rateCheck = consumeClientRateLimit({
-      bucket: `media:upload:${userId}`,
-      maxHits: 25,
-      windowSeconds: 600,
-      actionLabel: 'upload photos or videos',
-    });
-    if (!rateCheck.allowed) {
-      return { error: rateCheck.error };
-    }
-
-    const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
-    const path = `${userId}/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const { error } = await supabase.storage.from('service_media').upload(path, file, {
-      cacheControl: '3600',
-      upsert: false,
-      contentType: file.type || undefined
-    });
-    if (error) return { error: error.message };
-    const { data } = supabase.storage.from('service_media').getPublicUrl(path);
-    const directOrigin = (import.meta.env.VITE_SUPABASE_URL || 'https://oldcuvmiwnvrtypnxwou.supabase.co').replace(/\/+$/, '');
-    const rawPublicUrl = data.publicUrl || '';
-    const proxyIdx = rawPublicUrl.indexOf('/api/eb/');
-    const normalizedUrl = proxyIdx !== -1
-      ? `${directOrigin}/${rawPublicUrl.slice(proxyIdx + '/api/eb/'.length)}`
-      : rawPublicUrl;
-    return { url: normalizedUrl };
-  } catch (err: any) {
-    return { error: err?.message || 'Upload failed' };
-  }
+  return uploadPublicMedia(userId, file, folder);
 }
 
 /**
- * Extracts bucket + object path from a Supabase Storage public or proxied URL
- * and permanently removes the files so replaced/deleted media never piles up.
+ * Permanently removes replaced or discarded media across BOTH Cloudflare R2
+ * and legacy Supabase Storage buckets so orphan files never pile up.
  */
 export async function deleteMediaFromStorage(urls: string[]): Promise<{ removed: number }> {
-  const byBucket = new Map<string, string[]>();
-
-  for (const rawUrl of urls) {
-    if (!rawUrl || typeof rawUrl !== 'string') continue;
-    const cleaned = rawUrl.split('?')[0].trim();
-    const match = cleaned.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/i);
-    if (!match) continue;
-    const bucket = match[1];
-    if (bucket !== 'media' && bucket !== 'service_media') continue;
-    let objectPath = match[2];
-    try {
-      objectPath = decodeURIComponent(objectPath);
-    } catch {
-      // Keep original path if malformed percent-encoding
-    }
-    if (!objectPath) continue;
-    const existing = byBucket.get(bucket) || [];
-    if (!existing.includes(objectPath)) {
-      existing.push(objectPath);
-      byBucket.set(bucket, existing);
-    }
-  }
-
-  let removed = 0;
-  for (const [bucket, paths] of byBucket.entries()) {
-    if (paths.length === 0) continue;
-    try {
-      const { data, error } = await supabase.storage.from(bucket).remove(paths);
-      if (error) {
-        console.warn(`deleteMediaFromStorage (${bucket}) warning:`, error.message);
-      } else {
-        removed += Array.isArray(data) ? data.length : paths.length;
-      }
-    } catch (err) {
-      console.warn(`deleteMediaFromStorage (${bucket}) exception:`, err);
-    }
-  }
-
-  return { removed };
+  return deletePublicMedia(urls);
 }
 
 export interface ServiceAnalyticsRecord {

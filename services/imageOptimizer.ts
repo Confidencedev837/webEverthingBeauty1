@@ -1,3 +1,5 @@
+import { compressImageSmart, type ImageCompressionPreset } from './mediaCompressor';
+
 interface OptimizeOptions {
   width?: number;
   height?: number;
@@ -84,52 +86,21 @@ export function getInitialsSvg(name?: string | null): string {
 
 export async function compressImageForUpload(
   file: File,
-  maxWidth = 1200,
-  quality = 0.82
+  maxWidth = 1080,
+  quality = 0.82,
+  preset?: ImageCompressionPreset
 ): Promise<File> {
   if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml') {
     return file;
   }
 
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const targetWidth = Math.round(img.width * scale);
-        const targetHeight = Math.round(img.height * scale);
+  const inferredPreset: ImageCompressionPreset =
+    preset ??
+    (maxWidth <= 560 ? 'avatar' : maxWidth >= 1360 ? 'banner' : 'service');
 
-        const canvas = document.createElement('canvas');
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(file);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-        canvas.toBlob(
-          (blob) => {
-            if (blob && blob.size < file.size) {
-              const compressed = new File([blob], file.name.replace(/\.[^.]+$/, '.webp'), {
-                type: 'image/webp'
-              });
-              resolve(compressed);
-            } else {
-              resolve(file);
-            }
-          },
-          'image/webp',
-          quality
-        );
-      };
-      img.onerror = () => resolve(file);
-      img.src = e.target?.result as string;
-    };
-    reader.onerror = () => resolve(file);
-    reader.readAsDataURL(file);
+  const result = await compressImageSmart(file, inferredPreset, {
+    maxEdge: maxWidth,
+    maxQuality: Math.min(0.88, Math.max(0.68, quality)),
   });
+  return result.file;
 }

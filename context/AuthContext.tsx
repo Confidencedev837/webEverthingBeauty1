@@ -297,7 +297,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       tasks.push(
         (async () => {
           try {
-            const compressed = await compressImageForUpload(avatarFile, 800, 0.84);
+            const compressed = await compressImageForUpload(avatarFile, 480, 0.84, 'avatar');
             const res = await uploadMedia(userId, compressed, 'avatars');
             if (res.url) out.avatarUrl = res.url;
           } catch (err) {

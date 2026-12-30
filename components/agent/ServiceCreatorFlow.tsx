@@ -22,7 +22,7 @@ import {
   isVideoUrl,
   invalidateCache,
 } from '../../services/supabaseService';
-import { compressImageForUpload } from '../../services/imageOptimizer';
+import { prepareMediaForUpload, formatCompressionSummary } from '../../services/mediaCompressor';
 import { CanonicalServiceCategory } from '../../constants';
 import { SERVICE_CATEGORY_VISUALS, ServiceCategoryVisual } from '../ServiceCategoryShelf';
 import { useSnackbar } from '../Snackbar';
@@ -321,6 +321,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
   // Secondary UI states
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStageLabel, setUploadStageLabel] = useState('');
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishDone, setPublishDone] = useState(false);
   const [publishedService, setPublishedService] = useState<Partial<Service> | null>(null);
@@ -541,62 +542,80 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
 
     const selectedFiles = Array.from(files).slice(0, remainingSlots);
     setIsUploading(true);
-    setUploadProgress(18);
-
-    const progressTimer = window.setInterval(() => {
-      setUploadProgress((prev) => {
-        if (prev < 60) return prev + 11;
-        if (prev < 88) return prev + 4;
-        if (prev < 95) return prev + 1;
-        return prev;
-      });
-    }, 110);
+    setUploadProgress(8);
+    setUploadStageLabel('Preparing media...');
 
     const addedUrls: string[] = [];
+    let totalOrigBytes = 0;
+    let totalCompressedBytes = 0;
 
     try {
-      for (const rawFile of selectedFiles) {
-        const isVideo = rawFile.type.startsWith('video/');
-        const maxMb = isVideo ? 30 : 12;
-        if (rawFile.size > maxMb * 1024 * 1024) {
-          showSnackbar(
-            `${rawFile.name} is a bit large. Keep ${isVideo ? 'videos under 30MB' : 'photos under 12MB'}.`,
-            'error'
-          );
-          continue;
-        }
+      for (let i = 0; i < selectedFiles.length; i += 1) {
+        const rawFile = selectedFiles[i];
+        const filePrefix = selectedFiles.length > 1 ? `File ${i + 1}/${selectedFiles.length} · ` : '';
+        const baseSliceStart = (i / selectedFiles.length) * 100;
+        const sliceSpan = 100 / selectedFiles.length;
 
-        const preparedFile = isVideo
-          ? rawFile
-          : await compressImageForUpload(rawFile, 1400, 0.84);
+        try {
+          const prepared = await prepareMediaForUpload(rawFile, {
+            imagePreset: 'service',
+            videoOptions: {
+              onProgress: (pct, stage) => {
+                const overall = Math.min(
+                  96,
+                  Math.round(baseSliceStart + (pct / 100) * sliceSpan * 0.72)
+                );
+                setUploadProgress(Math.max(8, overall));
+                setUploadStageLabel(`${filePrefix}${stage}`);
+              },
+            },
+          });
 
-        const res = await uploadMedia(agentId, preparedFile, 'gallery');
-        if (res.url) {
-          addedUrls.push(res.url);
-        } else {
-          showSnackbar(res.error || 'Could not upload that file. Please try again.', 'error');
+          totalOrigBytes += prepared.originalBytes;
+          totalCompressedBytes += prepared.compressedBytes;
+
+          setUploadProgress(Math.min(97, Math.round(baseSliceStart + sliceSpan * 0.82)));
+          setUploadStageLabel(`${filePrefix}Uploading...`);
+
+          const res = await uploadMedia(agentId, prepared.file, 'gallery');
+          if (res.url) {
+            addedUrls.push(res.url);
+          } else {
+            showSnackbar(res.error || 'Could not upload that file. Please try again.', 'error');
+          }
+        } catch (fileErr: unknown) {
+          const message =
+            fileErr instanceof Error
+              ? fileErr.message
+              : `Could not optimize ${rawFile.name}. Please try another file.`;
+          showSnackbar(message, 'error');
         }
       }
 
-      window.clearInterval(progressTimer);
       setUploadProgress(100);
+      setUploadStageLabel('Done');
 
       if (addedUrls.length > 0) {
         setMediaUrls((prev) => [...prev, ...addedUrls]);
         setNewlyUploadedUrls((prev) => [...prev, ...addedUrls]);
+        const savingsNote =
+          totalOrigBytes > totalCompressedBytes && totalOrigBytes - totalCompressedBytes >= 40 * 1024
+            ? ` · ${formatCompressionSummary(totalOrigBytes, totalCompressedBytes)}`
+            : '';
         showSnackbar(
-          addedUrls.length === 1 ? 'Added to your service.' : `${addedUrls.length} items added to your service.`,
-          'info'
+          addedUrls.length === 1
+            ? `Added to your service${savingsNote}.`
+            : `${addedUrls.length} items added${savingsNote}.`,
+          'success'
         );
       }
     } catch {
-      window.clearInterval(progressTimer);
       showSnackbar('Upload hiccupped. Please try again.', 'error');
     } finally {
-      window.clearInterval(progressTimer);
       setTimeout(() => {
         setIsUploading(false);
         setUploadProgress(0);
+        setUploadStageLabel('');
       }, 280);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -1380,7 +1399,7 @@ export const ServiceCreatorFlow: React.FC<ServiceCreatorFlowProps> = ({
                     <div>
                       <span className="block text-sm font-bold text-[#191521] dark:text-white">
                         {isUploading
-                          ? `Uploading... ${uploadProgress}%`
+                          ? uploadStageLabel || `Optimizing & uploading... ${uploadProgress}%`
                           : 'Upload Photos or Videos'}
                       </span>
                       <span className="block text-xs text-[#6E657A] dark:text-[#9892A8] mt-0.5">

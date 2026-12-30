@@ -753,6 +753,7 @@ const ServiceDetail: React.FC = () => {
                   onIndexChange={setCurrentMediaIndex}
                   aspectClass="aspect-[3/4] max-h-[78vh]"
                   frameClassName="rounded-[2rem] shadow-2xl"
+                  isPriorityLcp
                   videoControls="full"
                   ariaLabel={service.name}
                   optimizeWidth={1080}

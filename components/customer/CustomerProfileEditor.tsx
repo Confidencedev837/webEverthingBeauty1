@@ -27,6 +27,7 @@ import { useSnackbar } from '../Snackbar';
 import { updateAgentProfile, uploadMedia } from '../../services/supabaseService';
 import { saveProfileSafetyInfo, isValidNigerianPhone11 } from '../../services/safetyService';
 import { compressImageForUpload } from '../../services/imageOptimizer';
+import { validateMediaSignature } from '../../services/mediaCompressor';
 
 const IOS_SPRING: Transition = {
   type: 'spring',
@@ -385,7 +386,12 @@ const CustomerProfileEditor: React.FC<CustomerProfileEditorProps> = ({
 
     setUploadingAvatar(true);
     try {
-      const optimized = await compressImageForUpload(file, 720, 0.84);
+      const sig = await validateMediaSignature(file);
+      if (!sig.valid || sig.kind !== 'image') {
+        showSnackbar(sig.error || 'Please choose a real JPG, PNG, or WebP photo.', 'error');
+        return;
+      }
+      const optimized = await compressImageForUpload(file, 480, 0.84, 'avatar');
       const uploaded = await uploadMedia(user.id, optimized, 'avatars');
       if (uploaded.error || !uploaded.url) {
         showSnackbar(uploaded.error || 'Could not upload your photo right now.', 'error');

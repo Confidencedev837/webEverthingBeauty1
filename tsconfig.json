@@ -50,6 +50,7 @@
     "dist",
     "everything-beauty-native",
     "app",
-    "supabase"
+    "supabase",
+    "workers"
   ]
 }

@@ -19,7 +19,7 @@ import {
   deleteMediaFromStorage,
   isVideoUrl,
 } from '../../services/supabaseService';
-import { compressImageForUpload } from '../../services/imageOptimizer';
+import { prepareMediaForUpload, formatCompressionSummary } from '../../services/mediaCompressor';
 import { CANONICAL_SERVICE_CATEGORIES } from '../../constants';
 import { useAuth } from '../../context/AuthContext';
 import { useSnackbar } from '../Snackbar';
@@ -76,6 +76,7 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
   const [removedOriginalUrls, setRemovedOriginalUrls] = useState<string[]>([]);
   const [uploadedSessionUrls, setUploadedSessionUrls] = useState<string[]>([]);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadStatusLabel, setUploadStatusLabel] = useState<string>('');
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -120,40 +121,56 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
     }
 
     setUploadingMedia(true);
+    setUploadStatusLabel('Preparing media...');
     setError(null);
     const chosen = Array.from(files).slice(0, remainingSlots);
     const addedUrls: string[] = [];
+    let totalOrigBytes = 0;
+    let totalCompressedBytes = 0;
 
-    for (const file of chosen) {
-      const isVid = file.type.startsWith('video/');
-      if (!isVid && !file.type.startsWith('image/')) continue;
-      if (isVid && file.size > 40 * 1024 * 1024) {
-        showSnackbar('Videos must be under 40 MB.', 'error');
-        continue;
-      }
+    for (let i = 0; i < chosen.length; i += 1) {
+      const file = chosen[i];
+      const prefix = chosen.length > 1 ? `(${i + 1}/${chosen.length}) ` : '';
+      try {
+        const prepared = await prepareMediaForUpload(file, {
+          imagePreset: 'service',
+          videoOptions: {
+            onProgress: (pct, stage) => {
+              setUploadStatusLabel(`${prefix}${stage || `Optimizing... ${pct}%`}`);
+            },
+          },
+        });
+        totalOrigBytes += prepared.originalBytes;
+        totalCompressedBytes += prepared.compressedBytes;
 
-      const fileToUpload = isVid
-        ? file
-        : await compressImageForUpload(file, 1200, 0.82);
-
-      const res = await uploadMedia(ownerId, fileToUpload, 'gallery');
-      if (res.url) {
-        addedUrls.push(res.url);
-      } else if (res.error) {
-        showSnackbar('One file could not be uploaded. Please try again.', 'error');
+        setUploadStatusLabel(`${prefix}Uploading...`);
+        const res = await uploadMedia(ownerId, prepared.file, 'gallery');
+        if (res.url) {
+          addedUrls.push(res.url);
+        } else if (res.error) {
+          showSnackbar(res.error || 'One file could not be uploaded. Please try again.', 'error');
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'One file could not be processed.';
+        showSnackbar(msg, 'error');
       }
     }
 
     if (addedUrls.length > 0) {
       setMediaUrls((prev) => [...prev, ...addedUrls]);
       setUploadedSessionUrls((prev) => [...prev, ...addedUrls]);
+      const savingsNote =
+        totalOrigBytes > totalCompressedBytes && totalOrigBytes - totalCompressedBytes >= 40 * 1024
+          ? ` (${formatCompressionSummary(totalOrigBytes, totalCompressedBytes)})`
+          : '';
       showSnackbar(
-        `${addedUrls.length} ${addedUrls.length === 1 ? 'file' : 'files'} added. Tap Save Changes to keep.`,
+        `${addedUrls.length} ${addedUrls.length === 1 ? 'file' : 'files'} added${savingsNote}. Tap Save Changes to keep.`,
         'success'
       );
     }
 
     setUploadingMedia(false);
+    setUploadStatusLabel('');
     e.target.value = '';
   };
 
@@ -312,7 +329,7 @@ const EditServiceModal: React.FC<EditServiceModalProps> = ({
                   className="min-h-[36px] px-3.5 rounded-full bg-brand-surface dark:bg-white/[0.08] hover:bg-brand-interactive/15 text-brand-primary dark:text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-brand-interactive" />
-                  <span>{uploadingMedia ? 'Uploading...' : 'Add Photo or Video'}</span>
+                  <span>{uploadingMedia ? (uploadStatusLabel || 'Optimizing...') : 'Add Photo or Video'}</span>
                 </button>
                 <input
                   ref={fileInputRef}

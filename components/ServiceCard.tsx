@@ -503,6 +503,7 @@ const ServiceCard: React.FC<ServiceCardProps> = ({
               frameClassName="rounded-none"
               showCounterBadge={false}
               isInView={isInView}
+              isPriorityLcp={index === 0}
               videoControls="none"
               ariaLabel={`View ${service.name}`}
               onTapMedia={openMorphedDetail}

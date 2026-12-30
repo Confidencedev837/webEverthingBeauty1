@@ -30,7 +30,7 @@ import { useSnackbar } from '../Snackbar';
 import ConfirmActionModal from '../ConfirmActionModal';
 import AuthenticWorkNotice from './AuthenticWorkNotice';
 import { updateAgentProfile, isVideoUrl, uploadMedia, deleteMediaFromStorage } from '../../services/supabaseService';
-import { compressImageForUpload } from '../../services/imageOptimizer';
+import { prepareMediaForUpload, formatCompressionSummary } from '../../services/mediaCompressor';
 import { isValidNigerianPhone11 } from '../../services/safetyService';
 
 export function getInitialsSvg(name: string) {
@@ -144,22 +144,32 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
     'avatar' | 'banner' | 'basicInfo' | 'bio' | 'galleryAdd' | null
   >(null);
   const [uploadingTarget, setUploadingTarget] = useState<'avatar' | 'banner' | 'gallery' | null>(null);
+  const [uploadStatusText, setUploadStatusText] = useState<string>('');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Upload helper: compress images, upload to Supabase Storage, and delete replaced files
+  // Upload helper: validate magic bytes, compress images & videos fast, upload, and delete replaced files
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'banner' | 'gallery') => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !user?.id) return;
 
     setUploadingTarget(target);
+    setUploadStatusText('Optimizing...');
     try {
-      const isVideo = file.type.startsWith('video/');
-      const maxWidth = target === 'avatar' ? 512 : 1400;
-      const fileToUpload = isVideo ? file : await compressImageForUpload(file, maxWidth, 0.82);
+      const imagePreset = target === 'avatar' ? 'avatar' : target === 'banner' ? 'banner' : 'service';
+      const prepared = await prepareMediaForUpload(file, {
+        imagePreset,
+        videoOptions: {
+          onProgress: (_pct, stage) => {
+            setUploadStatusText(stage || 'Optimizing video...');
+          },
+        },
+      });
+      const isVideo = prepared.file.type.startsWith('video/');
       const folder = target === 'avatar' ? 'avatars' : target === 'banner' ? 'banners' : 'gallery';
 
-      const res = await uploadMedia(user.id, fileToUpload, folder);
+      setUploadStatusText('Uploading...');
+      const res = await uploadMedia(user.id, prepared.file, folder);
       if (!res.url) {
         showSnackbar(res.error || 'Could not upload that file right now. Please try again.', 'error');
         return;
@@ -198,10 +208,18 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
         gallery: nextGallery,
       });
       if (saved) {
-        showSnackbar('Uploaded and saved to your profile.', 'success');
+        const note =
+          prepared.savedPercent >= 15
+            ? ` (${formatCompressionSummary(prepared.originalBytes, prepared.compressedBytes)})`
+            : '';
+        showSnackbar(`Uploaded and saved to your profile${note}.`, 'success');
       }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not optimize or upload that file.';
+      showSnackbar(msg, 'error');
     } finally {
       setUploadingTarget(null);
+      setUploadStatusText('');
     }
   };
 
@@ -1076,7 +1094,7 @@ const AgentProfileEditor: React.FC<AgentProfileEditorProps> = ({
                 <label className="block p-5 rounded-2xl border-2 border-dashed border-brand-interactive/40 hover:border-brand-interactive bg-brand-interactive/5 text-center cursor-pointer transition-all">
                   <Upload className="w-6 h-6 text-brand-interactive mx-auto mb-2" />
                   <span className="text-xs font-bold text-brand-interactive block">
-                    {uploadingTarget === 'gallery' ? 'Uploading media...' : 'Upload Photo or Video from Device'}
+                    {uploadingTarget === 'gallery' ? (uploadStatusText || 'Optimizing media...') : 'Upload Photo or Video from Device'}
                   </span>
                   <span className="text-[11px] text-[#6E657A] dark:text-[#9892A8] mt-1 block">
                     Real photos or short clips of your own work
