@@ -393,15 +393,33 @@ const InstallPhoneMockup: React.FC = () => {
               <HomeIcon label="Health"><HealthGlyph /></HomeIcon>
               <HomeIcon label="Wallet"><WalletGlyph /></HomeIcon>
 
-              {/* Hero Everything Beauty App Icon — settles once on scroll, zero looping flashes */}
-              <motion.div
-                initial={reduced ? false : { opacity: 0, scale: 0.72 }}
-                whileInView={{ opacity: 1, scale: 1 }}
-                viewport={{ once: true, amount: 0.35 }}
-                transition={{ duration: 0.48, delay: 0.22, ease: EASE }}
-                className="flex flex-col items-center gap-[3px] min-w-0"
-              >
-                <div className="w-full aspect-square rounded-[22%] overflow-hidden shadow-[0_4px_12px_rgba(238,47,98,0.38)] ring-1 ring-inset ring-white/30 shrink-0">
+              {/* Hero Everything Beauty App Icon — physical looping spring bounce anchored cleanly above its label */}
+              <div className="flex flex-col items-center gap-[3px] min-w-0">
+                <motion.div
+                  animate={
+                    reduced
+                      ? undefined
+                      : {
+                          y: [0, 1.2, -8.5, 0.8, -3.5, 0.4, 0],
+                          scaleX: [1, 1.06, 0.94, 1.05, 0.97, 1.02, 1],
+                          scaleY: [1, 0.93, 1.07, 0.95, 1.04, 0.98, 1],
+                          rotate: [0, 0, -2.5, 1.2, -0.8, 0, 0],
+                        }
+                  }
+                  transition={
+                    reduced
+                      ? undefined
+                      : {
+                          duration: 1.05,
+                          repeat: Infinity,
+                          repeatDelay: 1.8,
+                          times: [0, 0.14, 0.34, 0.5, 0.68, 0.84, 1],
+                          ease: 'easeInOut',
+                        }
+                  }
+                  style={{ transformOrigin: '50% 100%' }}
+                  className="relative z-10 w-full aspect-square rounded-[22%] overflow-hidden shadow-[0_4px_12px_rgba(238,47,98,0.42)] ring-1 ring-inset ring-white/30 shrink-0 will-change-transform"
+                >
                   <img
                     src="/android-chrome-192x192.png"
                     alt="Everything Beauty app icon"
@@ -409,11 +427,11 @@ const InstallPhoneMockup: React.FC = () => {
                     height={192}
                     className="w-full h-full object-cover block"
                   />
-                </div>
+                </motion.div>
                 <span className="text-[5.8px] sm:text-[7px] font-semibold leading-none tracking-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.45)] whitespace-nowrap">
                   Everything
                 </span>
-              </motion.div>
+              </div>
             </div>
 
             {/* Subtle Page Indicator + Frosted Liquid Glass Dock */}

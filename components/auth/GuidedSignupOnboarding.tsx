@@ -627,12 +627,22 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
       onChange(patch);
       setGpsStatusNote(
         readableAddress
-          ? `Address found in ${detectedCity}. You can edit it above if needed.`
-          : `Confirmed ${detectedCity}. Type your street or area above if you like.`
+          ? `Found in ${detectedCity}. Edit below if needed.`
+          : `Confirmed ${detectedCity}. Add your street or area below.`
       );
       triggerHaptic(12);
-    } catch {
-      flagError('Could not detect your address. Allow location access or type your address below.');
+    } catch (err) {
+      const geoCode =
+        err && typeof err === 'object' && 'code' in err ? Number((err as { code: unknown }).code) : 0;
+      if (geoCode === 1) {
+        flagError(
+          'Location permission is turned off. Allow location in your browser settings, or type your address below.'
+        );
+      } else if (geoCode === 3) {
+        flagError('Location lookup took too long. Try again or type your address below.');
+      } else {
+        flagError('Could not detect your address. Allow location access or type your address below.');
+      }
     } finally {
       setLocatingGps(false);
     }
@@ -1488,56 +1498,103 @@ const GuidedSignupOnboarding: React.FC<GuidedSignupOnboardingProps> = ({
                   </div>
 
                   {/* Exact GPS Address Detection + Editable Address Field */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="eb-onboard-area"
-                        className="text-xs sm:text-[13px] font-semibold text-[#3C354A] dark:text-[#D1CBD9]"
-                      >
-                        Address
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => void handleDetectExactLocation()}
-                        disabled={locatingGps}
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-interactive dark:text-brand-accent hover:underline cursor-pointer disabled:opacity-60"
+                  <div className="space-y-2.5">
+                    <label
+                      htmlFor="eb-onboard-area"
+                      className="text-xs sm:text-[13px] font-semibold text-[#3C354A] dark:text-[#D1CBD9] block"
+                    >
+                      Address
+                    </label>
+
+                    {/* Prominent 1-tap GPS action button (impossible to miss on mobile & desktop) */}
+                    <motion.button
+                      type="button"
+                      whileTap={prefersReduced ? undefined : { scale: 0.98 }}
+                      onClick={() => void handleDetectExactLocation()}
+                      disabled={locatingGps}
+                      aria-busy={locatingGps}
+                      className={`group w-full min-h-[54px] px-2.5 pr-4 py-2 rounded-full border-[1.5px] flex items-center gap-3 transition-all cursor-pointer disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-interactive focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#121018] ${
+                        gpsStatusNote
+                          ? 'border-emerald-500/45 bg-emerald-500/[0.08] dark:bg-emerald-500/[0.12] hover:bg-emerald-500/[0.13]'
+                          : 'border-brand-interactive/45 dark:border-brand-accent/45 bg-brand-interactive/[0.06] dark:bg-brand-interactive/[0.14] hover:bg-brand-interactive/[0.11] dark:hover:bg-brand-interactive/[0.22]'
+                      }`}
+                    >
+                      <span
+                        className={`w-9 h-9 rounded-full aspect-square flex items-center justify-center shrink-0 text-white shadow-sm transition-colors ${
+                          gpsStatusNote ? 'bg-emerald-600' : 'bg-brand-interactive'
+                        }`}
                       >
                         {locatingGps ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Finding address...</span>
-                          </>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : gpsStatusNote ? (
+                          <Check className="w-4 h-4 stroke-[2.5]" />
                         ) : (
-                          <>
-                            <LocateFixed className="w-3.5 h-3.5" />
-                            <span>Use Current Address</span>
-                          </>
+                          <LocateFixed className="w-4 h-4" />
                         )}
-                      </button>
+                      </span>
+
+                      <span className="flex-1 min-w-0 text-left">
+                        <span className="block text-sm font-bold text-[#191521] dark:text-white leading-tight truncate">
+                          {locatingGps
+                            ? 'Finding your address...'
+                            : gpsStatusNote
+                              ? 'Update Current Location'
+                              : 'Use My Current Location'}
+                        </span>
+                        <span
+                          className={`block text-[11.5px] font-medium leading-tight mt-0.5 truncate ${
+                            gpsStatusNote
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-[#655D75] dark:text-[#A9A2B8]'
+                          }`}
+                        >
+                          {locatingGps
+                            ? 'Allow location access if your phone asks'
+                            : gpsStatusNote || 'Tap once to fill your street automatically'}
+                        </span>
+                      </span>
+
+                      <ArrowRight
+                        className={`w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                          gpsStatusNote
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-brand-interactive dark:text-brand-accent'
+                        }`}
+                      />
+                    </motion.button>
+
+                    {/* Editable Address Input with leading pin and 1-tap clear */}
+                    <div className="relative">
+                      <MapPin
+                        className="w-4 h-4 text-[#8C849B] dark:text-[#8E88A0] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="eb-onboard-area"
+                        type="text"
+                        autoComplete="street-address"
+                        placeholder="Or type your street, estate, or area"
+                        value={values.specificArea}
+                        onChange={(e) => {
+                          setGpsStatusNote(null);
+                          onChange({ specificArea: e.target.value });
+                        }}
+                        className="w-full min-h-[52px] pl-11 pr-10 py-3 rounded-2xl bg-white dark:bg-[#17161E] border border-[#E3DCF0] dark:border-white/[0.1] focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/15 outline-none text-base sm:text-[15px] font-semibold text-[#191521] dark:text-white placeholder:text-[#9A93A8] transition-all"
+                      />
+                      {values.specificArea && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGpsStatusNote(null);
+                            onChange({ specificArea: '' });
+                          }}
+                          aria-label="Clear address"
+                          className="w-7 h-7 rounded-full absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center justify-center text-[#8C849B] hover:text-[#191521] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-
-                    <input
-                      id="eb-onboard-area"
-                      type="text"
-                      autoComplete="street-address"
-                      placeholder="Street, estate, or area"
-                      value={values.specificArea}
-                      onChange={(e) => {
-                        setGpsStatusNote(null);
-                        onChange({ specificArea: e.target.value });
-                      }}
-                      className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-white dark:bg-[#17161E] border border-[#E3DCF0] dark:border-white/[0.1] focus:border-brand-interactive focus:ring-2 focus:ring-brand-interactive/15 outline-none text-base sm:text-[15px] font-semibold text-[#191521] dark:text-white placeholder:text-[#9A93A8] transition-all"
-                    />
-
-                    {gpsStatusNote ? (
-                      <p className="text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400 leading-snug">
-                        {gpsStatusNote}
-                      </p>
-                    ) : (
-                      <p className="text-[11.5px] text-[#7D758C] dark:text-[#9A95A6]">
-                        Tap Use Current Address to fill it automatically, then edit if needed.
-                      </p>
-                    )}
                   </div>
 
                   {/* WhatsApp Phone Number */}
